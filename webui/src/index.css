@@ -3,89 +3,100 @@
 /*
  * Course Generator design system.
  *
- * Personality: a calm study desk. Warm paper neutrals carry the surface
- * hierarchy; one indigo accent marks interactive and active states, and
- * semantic tints appear only where meaning needs them. Every value comes
- * from a fixed scale so pages never hand-pick a color, size, or shadow.
+ * Personality: a calm, modern study workspace. Clean slate neutrals carry the
+ * surface hierarchy; one indigo accent marks interactive and active states, and
+ * semantic tints appear only where meaning needs them. Every value comes from
+ * a fixed scale so pages never hand-pick a color, size, or shadow.
  *
- * Light is the base theme; [data-theme="dark"] flips every token so
- * components never branch on theme.
+ * Token names are a stable public contract for components and tests; only the
+ * palette values change between light and [data-theme="dark"].
  */
 :root {
   color-scheme: light;
 
   /* Surfaces, from page canvas up through raised, elevated panels. */
-  --canvas: #f3f1ec;
-  --surface: #fdfcfa;
-  --surface-2: #f1eee8;
+  --canvas: #f8fafc;
+  --surface: #ffffff;
+  --surface-2: #f4f4f5;
   --surface-elevated: #ffffff;
-  --hover: #e9e6df;
-  --line: #dbd6cc;
-  --line-strong: #c5bfb3;
+  --hover: #ececef;
+  --line: #e4e4e7;
+  --line-strong: #d4d4d8;
 
-  /* Text: primary, secondary, supporting, decorative. */
-  --ink: #1d1b16;
-  --ink-2: #45423a;
-  --ink-0: #575248;
-  --muted: #686258;
-  --faint: #6f695e;
+  /* Text: primary, secondary, supporting, decorative. --faint stays >= AA
+     (4.5:1) on canvas, surface, and surface-2 in this theme. */
+  --ink: #18181b;
+  --ink-2: #27272a;
+  --ink-0: #3f3f46;
+  --muted: #52525b;
+  --faint: #67676f;
 
-  --track: #e9e5dd;
-  --track-2: #cfc9bd;
+  --track: #e4e4e7;
+  --track-2: #d4d4d8;
 
-  /* One accent, used sparingly. */
+  /* One accent, used sparingly. accent-2 deepens on hover so white button
+     labels keep AA contrast instead of washing out on a lighter indigo. */
   --accent: #4f46e5;
-  --accent-2: #6366f1;
-  --accent-ink: #3f38b8;
+  --accent-2: #4338ca;
+  --accent-ink: #3730a3;
   --accent-contrast: #ffffff;
-  --accent-soft: #eef0fd;
-  --accent-line: #cdd0f5;
+  --accent-soft: #eef2ff;
+  --accent-line: #c7d2fe;
   --ring: rgb(79 70 229 / 0.22);
-  --glow: rgb(79 70 229 / 0.075);
-  --glow-2: rgb(180 83 9 / 0.06);
-  --glow-3: rgb(15 118 110 / 0.045);
+  /* Glows stay faint: two corner washes add depth without tinting content. */
+  --glow: rgb(79 70 229 / 0.05);
+  --glow-2: rgb(99 102 241 / 0.035);
+  --glow-3: rgb(14 165 233 / 0.025);
 
   /* Code stays dark in both themes so snippets keep their contrast. */
-  --code-bg: #17181c;
-  --code-bar: #202127;
+  --code-bg: #16181d;
+  --code-bar: #1e2128;
   --code-ink: #e7e7ea;
   --code-muted: #9b9ba3;
 
-  /* Semantic tints: paired background / ink / line shades. */
-  --green-bg: #edf7f0;
-  --green-ink: #1f6b40;
-  --green-line: #c9e6d3;
-  --amber-bg: #fdf6e7;
-  --amber-ink: #8a5a12;
-  --amber-line: #eddcb7;
-  --rose-bg: #fceef0;
-  --rose-ink: #a52d43;
-  --rose-line: #f0c9d0;
-  --sky-bg: #edf5fb;
-  --sky-ink: #23628f;
-  --sky-line: #c9e0f0;
-  --cyan-bg: #ebf7f7;
-  --cyan-ink: #16616a;
-  --cyan-line: #c3e5e7;
-  --violet-bg: #f2effc;
-  --violet-ink: #5b3fa8;
-  --violet-line: #dcd2f3;
-  --fuchsia-bg: #fbf0f8;
-  --fuchsia-ink: #8a2f6e;
-  --fuchsia-line: #efcde5;
+  /* Semantic state and destructive-action colors. --rose-ink is one step
+     darker than --error so error text passes AA on --rose-bg tint panels. */
+  --success: #15803d;
+  --error: #dc2626;
+  --danger: #dc2626;
+  --danger-hover: #b91c1c;
+  --danger-contrast: #ffffff;
 
-  /* Elevation: a crisp paper shadow (contact + soft ambient) plus a top
+  /* Semantic tints: paired background / ink / line shades. */
+  --green-bg: #f0fdf4;
+  --green-ink: #15803d;
+  --green-line: #bbf7d0;
+  --amber-bg: #fffbeb;
+  --amber-ink: #b45309;
+  --amber-line: #fde68a;
+  --rose-bg: #fef2f2;
+  --rose-ink: #b91c1c;
+  --rose-line: #fecaca;
+  --sky-bg: #f0f9ff;
+  --sky-ink: #0369a1;
+  --sky-line: #bae6fd;
+  --cyan-bg: #ecfeff;
+  --cyan-ink: #0e7490;
+  --cyan-line: #a5f3fc;
+  --violet-bg: #f5f3ff;
+  --violet-ink: #6d28d9;
+  --violet-line: #ddd6fe;
+  --fuchsia-bg: #fdf4ff;
+  --fuchsia-ink: #a21caf;
+  --fuchsia-line: #f5d0fe;
+
+  /* Elevation: a quiet slate shadow (contact + restrained ambient) plus a top
      specular hairline that reads subtly in both themes. */
   --shadow-panel:
-    0 1px 2px rgb(29 27 22 / 0.05),
-    0 2px 4px rgb(29 27 22 / 0.03),
-    0 12px 28px -20px rgb(29 27 22 / 0.26);
+    0 1px 2px rgb(24 24 27 / 0.04),
+    0 1px 3px rgb(24 24 27 / 0.03),
+    0 8px 20px -16px rgb(24 24 27 / 0.14);
   --shadow-pop:
-    0 1px 2px rgb(29 27 22 / 0.06),
-    0 4px 10px rgb(29 27 22 / 0.04),
-    0 26px 48px -24px rgb(29 27 22 / 0.34);
-  --panel-sheen: inset 0 1px 0 rgb(255 255 255 / 0.85);
-  --shadow-accent: 0 6px 16px -8px rgb(79 70 229 / 0.5);
+    0 1px 2px rgb(24 24 27 / 0.05),
+    0 4px 12px -6px rgb(24 24 27 / 0.08),
+    0 20px 40px -24px rgb(24 24 27 / 0.2);
+  --panel-sheen: inset 0 1px 0 rgb(255 255 255 / 0.8);
+  --shadow-accent: 0 4px 12px -6px rgb(79 70 229 / 0.35);
 
   /* Motion: one easing curve and one duration keep transitions coherent. */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -95,70 +106,77 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --canvas: #0f0e0d;
-  --surface: #171513;
-  --surface-2: #211e1b;
-  --surface-elevated: #1c1a17;
-  --hover: #292622;
-  --line: #36322c;
-  --line-strong: #48423a;
+  --canvas: #101114;
+  --surface: #191b20;
+  --surface-2: #21242b;
+  --surface-elevated: #191b20;
+  --hover: #262932;
+  --line: #2b2d33;
+  --line-strong: #3d4049;
 
-  --ink: #f4f1ec;
-  --ink-2: #d8d3c9;
-  --ink-0: #c4beb2;
-  --muted: #b2ac9f;
-  --faint: #8e887d;
+  --ink: #f4f4f5;
+  --ink-2: #d4d4d8;
+  --ink-0: #b8b8c0;
+  --muted: #a1a1aa;
+  --faint: #94949e;
 
-  --track: #2b2722;
-  --track-2: #464038;
+  --track: #2b2d33;
+  --track-2: #3f424c;
 
   --accent: #818cf8;
   --accent-2: #a5b4fc;
   --accent-ink: #c7d2fe;
-  --accent-contrast: #14121c;
+  --accent-contrast: #101114;
   --accent-soft: rgb(129 140 248 / 0.14);
   --accent-line: rgb(129 140 248 / 0.34);
   --ring: rgb(129 140 248 / 0.3);
-  --glow: rgb(129 140 248 / 0.1);
-  --glow-2: rgb(245 158 11 / 0.05);
-  --glow-3: rgb(45 212 191 / 0.035);
+  --glow: rgb(129 140 248 / 0.07);
+  --glow-2: rgb(99 102 241 / 0.045);
+  --glow-3: rgb(56 189 248 / 0.025);
 
-  --code-bg: #0e0e11;
-  --code-bar: #17171b;
+  --code-bg: #0d0e11;
+  --code-bar: #16181d;
   --code-ink: #e7e7ea;
   --code-muted: #9b9ba3;
 
-  --green-bg: rgb(52 211 153 / 0.12);
-  --green-ink: #7dd8ac;
-  --green-line: rgb(52 211 153 / 0.28);
-  --amber-bg: rgb(245 158 11 / 0.12);
-  --amber-ink: #f0c169;
-  --amber-line: rgb(245 158 11 / 0.28);
-  --rose-bg: rgb(244 63 94 / 0.12);
-  --rose-ink: #f2a1af;
-  --rose-line: rgb(244 63 94 / 0.28);
+  /* Dark destructive controls keep a deep red fill so white text stays AA;
+     semantic error text uses the brighter --error/--rose-ink value. */
+  --success: #4ade80;
+  --error: #f87171;
+  --danger: #dc2626;
+  --danger-hover: #b91c1c;
+  --danger-contrast: #ffffff;
+
+  --green-bg: rgb(74 222 128 / 0.12);
+  --green-ink: #4ade80;
+  --green-line: rgb(74 222 128 / 0.28);
+  --amber-bg: rgb(251 191 36 / 0.12);
+  --amber-ink: #fcd34d;
+  --amber-line: rgb(251 191 36 / 0.28);
+  --rose-bg: rgb(248 113 113 / 0.12);
+  --rose-ink: #f87171;
+  --rose-line: rgb(248 113 113 / 0.3);
   --sky-bg: rgb(56 189 248 / 0.12);
-  --sky-ink: #8ed0f2;
+  --sky-ink: #7dd3fc;
   --sky-line: rgb(56 189 248 / 0.28);
   --cyan-bg: rgb(34 211 238 / 0.12);
-  --cyan-ink: #82dde7;
+  --cyan-ink: #67e8f9;
   --cyan-line: rgb(34 211 238 / 0.28);
   --violet-bg: rgb(167 139 250 / 0.12);
   --violet-ink: #c4b5fd;
   --violet-line: rgb(167 139 250 / 0.28);
   --fuchsia-bg: rgb(232 121 249 / 0.12);
-  --fuchsia-ink: #eda6e2;
+  --fuchsia-ink: #f0abfc;
   --fuchsia-line: rgb(232 121 249 / 0.28);
 
   --shadow-panel:
-    0 1px 2px rgb(0 0 0 / 0.4),
-    0 1px 1px rgb(0 0 0 / 0.25),
-    0 12px 30px -20px rgb(0 0 0 / 0.66);
+    0 1px 2px rgb(0 0 0 / 0.35),
+    0 8px 24px -18px rgb(0 0 0 / 0.5);
   --shadow-pop:
-    0 1px 2px rgb(0 0 0 / 0.45),
-    0 24px 52px -22px rgb(0 0 0 / 0.8);
-  --panel-sheen: inset 0 1px 0 rgb(255 255 255 / 0.045);
-  --shadow-accent: 0 6px 18px -8px rgb(129 140 248 / 0.45);
+    0 1px 2px rgb(0 0 0 / 0.4),
+    0 18px 44px -22px rgb(0 0 0 / 0.65);
+  --panel-sheen: inset 0 1px 0 rgb(255 255 255 / 0.035);
+  --shadow-accent: 0 4px 14px -6px rgb(129 140 248 / 0.35);
 }
 
 @theme {
@@ -202,6 +220,10 @@
   --color-cyanink: var(--cyan-ink);
   --color-violetink: var(--violet-ink);
   --color-fuchsiaink: var(--fuchsia-ink);
+  /* Semantic/destructive color aliases (text-error, bg-danger, etc.). */
+  --color-success: var(--success);
+  --color-error: var(--error);
+  --color-danger: var(--danger);
 }
 
 @layer base {
@@ -216,26 +238,25 @@
   body {
     @apply bg-canvas text-ink antialiased;
     font-family: var(--font-sans);
-    /* Ultra-subtle radial corner glows keep large empty areas from reading as
-       flat grey in either theme (warm indigo / amber / teal studio light). */
+    /* Two faint indigo washes near the top corners keep large empty areas from
+       reading as flat grey without turning the canvas into a light show. */
     background-image:
-      radial-gradient(900px 520px at 8% -10%, var(--glow), transparent 62%),
-      radial-gradient(760px 440px at 96% -8%, var(--glow-2), transparent 60%),
-      radial-gradient(760px 520px at 92% 108%, var(--glow-3), transparent 64%),
-      radial-gradient(620px 420px at 0% 100%, var(--glow-2), transparent 62%);
+      radial-gradient(900px 520px at 10% -12%, var(--glow), transparent 60%),
+      radial-gradient(720px 440px at 96% -6%, var(--glow-2), transparent 58%);
     background-attachment: fixed;
     font-feature-settings: "cv11", "ss01";
   }
 
-  /* Faint fixed paper/slate grain behind #root content: pure inline SVG data
-     URI keeps the SPA fully offline, and pointer-events stay off the canvas. */
+  /* Faint fixed slate grain behind #root content: pure inline SVG data URI
+     keeps the SPA fully offline, and pointer-events stay off the canvas. The
+     low opacity keeps texture perceptible without muddying text contrast. */
   body::before {
     content: "";
     position: fixed;
     inset: 0;
     z-index: 0;
     pointer-events: none;
-    opacity: 0.022;
+    opacity: 0.012;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
     background-size: 160px 160px;
   }
@@ -322,14 +343,15 @@
     &:hover {
       border-color: var(--line-strong);
       box-shadow: var(--panel-sheen), var(--shadow-pop);
-      transform: translateY(-2px);
+      /* A 1px lift reads as tactile without making dense card grids jump. */
+      transform: translateY(-1px);
     }
   }
 
   .glass {
-    background: color-mix(in srgb, var(--canvas) 80%, transparent);
-    backdrop-filter: blur(16px) saturate(145%);
-    -webkit-backdrop-filter: blur(16px) saturate(145%);
+    background: color-mix(in srgb, var(--canvas) 86%, transparent);
+    backdrop-filter: blur(12px) saturate(120%);
+    -webkit-backdrop-filter: blur(12px) saturate(120%);
   }
 
   /* Small, quiet section label: the supporting role a heading plays in an
@@ -417,6 +439,26 @@
     }
     &:active:not(:disabled) {
       transform: scale(0.99);
+    }
+  }
+
+  /* Solid destructive action for irreversible confirmations; pair with an
+     explicit label such as "Delete course" rather than a bare icon. */
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition disabled:cursor-not-allowed;
+    background: var(--danger);
+    color: var(--danger-contrast);
+    box-shadow: 0 1px 2px rgb(24 24 27 / 0.08);
+    &:hover:not(:disabled) {
+      background: var(--danger-hover);
+    }
+    &:active:not(:disabled) {
+      transform: scale(0.99);
+    }
+    &:disabled {
+      background: var(--surface-2);
+      color: var(--faint);
+      box-shadow: inset 0 0 0 1px var(--line);
     }
   }
 
@@ -526,6 +568,8 @@
   .animate-pop {
     animation: pop var(--motion-base) var(--ease-out) both;
   }
+  /* Neutral shimmer: surface-2 with a hover-tone sweep so placeholders match
+     the content surface in both themes instead of glowing. */
   .skeleton {
     background: linear-gradient(
       100deg,
@@ -534,7 +578,7 @@
       var(--surface-2) 64%
     );
     background-size: 240% 100%;
-    animation: shimmer 1.6s var(--ease-out) infinite;
+    animation: shimmer 1.8s var(--ease-out) infinite;
     border-radius: 0.5rem;
   }
   .kbd {
@@ -552,14 +596,16 @@
   .reader-measure {
     max-width: 68ch;
   }
+  /* Default reading size (M) sits in the 19-21px long-form sweet spot; L
+     opens up to 21px for comfortable editorial reading. */
   .reader-sm {
     font-size: 0.9375rem;
   }
   .reader-md {
-    font-size: 1rem;
+    font-size: 1.1875rem;
   }
   .reader-lg {
-    font-size: 1.125rem;
+    font-size: 1.3125rem;
   }
   .reader-sans {
     font-family: var(--font-sans);
@@ -997,8 +1043,9 @@
   }
 }
 
-/* Typography & figure utilities: display headings tighten to -0.025em and
-   numeric counters lock to lining tabular figures so values never jitter. */
+/* Typography & figure utilities plus shared interaction helpers: display
+   headings tighten to -0.025em, numeric counters lock to lining tabular
+   figures, and compact controls opt into touch sizing. */
 @layer utilities {
   .text-3xl,
   .text-4xl {
@@ -1007,6 +1054,80 @@
   .stat-figure {
     font-variant-numeric: tabular-nums lining-nums;
     font-feature-settings: "tnum", "lnum";
+  }
+
+  /* Explicit keyboard focus ring for custom controls; the base layer already
+     styles every :focus-visible, this helper makes opt-in rings predictable. */
+  .focus-ring {
+    &:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+  }
+
+  /* Opt-in hit-area helper for compact links/buttons (header nav links and
+     icon buttons): desktop density stays intact, coarse pointers grow to 40px
+     of vertical target height. */
+  .touch-target {
+    touch-action: manipulation;
+  }
+
+  /* Lightweight CSS-only tooltip for elements carrying `data-tooltip`; native
+     `title` attributes remain the no-CSS fallback. The element needs
+     `position: relative` (or this class). Pointer and keyboard users reveal
+     it on hover/focus-visible; reduced motion drops the fade transition. */
+  .tooltip {
+    position: relative;
+    &::after {
+      content: attr(data-tooltip);
+      position: absolute;
+      top: calc(100% + 0.4rem);
+      left: 50%;
+      z-index: 60;
+      transform: translate(-50%, -2px);
+      padding: 0.3rem 0.5rem;
+      border: 1px solid var(--line);
+      border-radius: 0.375rem;
+      background: var(--surface-elevated);
+      color: var(--ink-2);
+      box-shadow: var(--shadow-panel);
+      font-size: 0.6875rem;
+      font-weight: 500;
+      line-height: 1.3;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      transition:
+        opacity 120ms ease,
+        transform 120ms ease;
+    }
+    &:hover::after,
+    &:focus-visible::after {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+  }
+}
+
+/* Touch ergonomics: on coarse pointers (phones/tablets) buttons, tabs, and
+   menu rows grow to at least 40px tall. The quiz navigator's tiny pagination
+   dots are excluded by their accessible label so the dot row keeps its
+   compact 10px-tall visual geometry instead of stretching into 40px bars. */
+@media (pointer: coarse) {
+  .touch-target {
+    min-height: 2.5rem;
+  }
+  button:not([aria-label^="Go to question"]),
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"],
+  .btn-primary,
+  .btn-ghost,
+  .btn-quiet,
+  .btn-danger,
+  .btn-danger-ghost {
+    min-height: 2.5rem;
   }
 }
 
@@ -1086,7 +1207,7 @@
     z-index: 70;
     display: flex;
     justify-content: flex-end;
-    background: rgb(15 14 12 / 0.42);
+    background: rgb(9 9 11 / 0.42);
     backdrop-filter: blur(2px);
   }
   .slideover-panel {
@@ -1140,8 +1261,12 @@
   .btn-primary:hover:not(:disabled),
   .btn-primary:active:not(:disabled),
   .btn-ghost:active:not(:disabled),
+  .btn-danger:active:not(:disabled),
   .btn-danger-ghost:active:not(:disabled) {
     transform: none !important;
+  }
+  .tooltip::after {
+    transition: none !important;
   }
   .cg-confetti-layer,
   .cg-confetti-piece {

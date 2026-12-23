@@ -172,14 +172,25 @@ export default function SelectPage() {
     }
   }, [storageKey]);
   const incoming = (location.state as SelectState | null) ?? null;
+  // The create-course modal (and deep links) may hand off just a playlist URL
+  // via `?url=`; prefer route-state items, then a cached snapshot for that URL.
+  const queryUrl = useMemo(() => {
+    const raw = new URLSearchParams(location.search).get("url");
+    return raw ? raw.trim() : "";
+  }, [location.search]);
   const hasIncoming = Boolean(
     incoming && Array.isArray(incoming.items) && incoming.items.length > 0,
   );
+  const incomingUrl = ((hasIncoming ? incoming?.url : "") ?? "").trim() || queryUrl;
+  // Reuse a cached snapshot only when it belongs to the requested playlist URL
+  // (or no URL was supplied), so a handoff never shows a different playlist.
+  const cachedForUrl =
+    cached && (!incomingUrl || (cached.url ?? "").trim() === incomingUrl) ? cached : null;
   const items = useMemo<PlaylistItem[]>(() => {
     if (hasIncoming && incoming?.items) return incoming.items;
-    return cached?.items ?? [];
-  }, [hasIncoming, incoming, cached]);
-  const url = (hasIncoming ? incoming?.url : cached?.url) ?? "";
+    return cachedForUrl?.items ?? [];
+  }, [hasIncoming, incoming, cachedForUrl]);
+  const url = (hasIncoming ? incoming?.url?.trim() || queryUrl : cachedForUrl?.url || queryUrl) || "";
   const [selected, setSelected] = useState<Set<string>>(() => {
     const validIds = new Set(items.map((item) => item.video_id));
     // A reload keeps history.state (items/url) but not React state; reuse the
@@ -291,6 +302,12 @@ export default function SelectPage() {
         .reduce((sum, item) => sum + (item.duration_s ?? 0), 0),
     [items, selected, existingIds],
   );
+  // Known durations across every loaded item (unknown durations count as 0).
+  const totalSeconds = useMemo(
+    () => items.reduce((sum, item) => sum + (item.duration_s ?? 0), 0),
+    [items],
+  );
+  const totalDurationLabel = totalSeconds > 0 ? formatDuration(totalSeconds) : "";
   const allChecked =
     selectableItems.length > 0 &&
     selectableItems.every((item) => selected.has(item.video_id));
@@ -398,7 +415,8 @@ export default function SelectPage() {
         </p>
         <h1 className="text-ink mt-2 text-3xl font-semibold tracking-tight">Select videos</h1>
         <p className="text-muted mt-1.5 text-sm">
-          {items.length} videos found
+          {items.length} video{items.length === 1 ? "" : "s"} found
+          {totalDurationLabel ? ` · ${totalDurationLabel} total` : ""}
           {existingCount > 0 ? ` · ${existingCount} already in this course` : ""}. Nothing is
           selected by default — choose only the lessons you want to study.
         </p>
@@ -476,7 +494,11 @@ export default function SelectPage() {
           <span className="text-muted ml-auto text-sm">
             <span className="text-ink font-semibold tabular-nums">{selected.size}</span> of{" "}
             {selectableItems.length} selected
-            {selectedSeconds > 0 ? ` · ${formatDuration(selectedSeconds)}` : ""}
+            {selectedSeconds > 0
+              ? ` · ${formatDuration(selectedSeconds)}${totalDurationLabel ? ` of ${totalDurationLabel}` : ""}`
+              : totalDurationLabel
+                ? ` · ${totalDurationLabel} total`
+                : ""}
           </span>
         </div>
 
@@ -634,7 +656,7 @@ export default function SelectPage() {
               ? "Select at least one video to continue."
               : `${selected.size} video${selected.size === 1 ? "" : "s"} selected${
                   selectedSeconds > 0 ? ` · ${formatDuration(selectedSeconds)}` : ""
-                }. Large playlists are queued automatically in batches.`}
+                }${totalDurationLabel ? ` of ${totalDurationLabel}` : ""}. Large playlists are queued automatically in batches.`}
         </p>
         <div className="ml-auto flex gap-2">
           <Link to={`/courses/${courseId}`} className="btn-ghost">

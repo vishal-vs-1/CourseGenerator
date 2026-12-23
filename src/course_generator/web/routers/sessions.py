@@ -1,11 +1,14 @@
 """Practice session routes: fetch, drafts, idempotent grading, explanations.
 
 Serves session questions with stored option shuffling, persists in-progress
-drafts, grades submissions exactly once (resubmissions replay stored outcomes
-without double-counting mastery stats), and returns cached-or-fresh styled
-explanations for one answered question. Grading updates latest-attempt mastery
-only; spaced-repetition scheduling happens solely through explicit review
-rating calls, never automatically on quiz submission.
+drafts and navigator state (current question index + flagged questions),
+grades submissions exactly once from an immutable results snapshot
+(resubmissions replay stored outcomes without double-counting mastery stats,
+and later question edits/deletions never rewrite historical results), and
+returns cached-or-fresh styled explanations for one answered question.
+Grading updates latest-attempt mastery only; spaced-repetition scheduling
+happens solely through explicit review rating calls, never automatically on
+quiz submission.
 
 Boundaries:
 - Grading helpers read/write repositories only; HTTP models stay in this module.
@@ -28,9 +31,11 @@ from ..serializers import _answers_match, _question_json
 
 
 class _DraftSave(BaseModel):
-    """POST /api/sessions/{id}/draft body: save in-progress answers."""
+    """POST /api/sessions/{id}/draft body: answers plus optional navigator state."""
 
     answers: dict[str, str] = Field(default_factory=dict)
+    current_index: int | None = Field(default=None, ge=0)
+    flags: list[str] | None = None
 
 
 class _ResultsSubmit(BaseModel):
@@ -44,11 +49,39 @@ class _ResultsSubmit(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict)
 
 
+def _result_question_json(question: Any) -> dict[str, Any]:
+    """Serialize a result's question whether it is a snapshot dict or model."""
+    if isinstance(question, dict):
+        return dict(question)
+    return _question_json(question)
+
+
+def _serialize_results(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Serialize graded result entries for API responses."""
+    return [
+        {
+            "question": _result_question_json(result["question"]),
+            "chosen": str(result["chosen"]),
+            "correct": bool(result["correct"]),
+        }
+        for result in results
+    ]
+
+
 def _grade_stored_session(
     container: AppContainer, session_id: str
 ) -> tuple[Any, list[dict[str, Any]]]:
-    """Re-grade stored submitted answers without mutating stats."""
+    """Return stored grading without mutating stats.
+
+    Snapshot rows (all modern submissions) return their frozen results so
+    edits or deletions of source questions never change history. Legacy rows
+    without a snapshot fall back to re-grading stored answers against the
+    current bank.
+    """
     session = container.sessions.get(session_id)
+    snapshot = container.sessions.get_results_snapshot(session_id)
+    if snapshot is not None:
+        return session, snapshot
     stored = container.sessions.get_answers(session_id)
     by_id = container.questions.get_many(session.question_ids)
     results: list[dict[str, Any]] = []
@@ -74,7 +107,8 @@ def _grade_session(
 ) -> tuple[Any, list[dict[str, Any]]]:
     """Grade a session once; resubmissions return the stored grading.
 
-    The first submit persists answers and records question stats only (latest
+    The first submit persists answers plus an immutable snapshot of the graded
+    questions/chosen/correct entries and records question stats only (latest
     mastery is the single source of truth). A later submit (double-click,
     retry, different body) is a no-op that returns the stored outcomes,
     preventing double-counted mastery stats.
@@ -96,7 +130,17 @@ def _grade_session(
                 "correct": _answers_match(question, chosen),
             }
         )
-    container.sessions.save_answers(session_id, answers)
+    # Freeze the serialized question text with the grade before persisting so
+    # editing/deleting the live question later cannot alter this history.
+    snapshot = [
+        {
+            "question": _question_json(result["question"]),
+            "chosen": result["chosen"],
+            "correct": result["correct"],
+        }
+        for result in results
+    ]
+    container.sessions.save_answers(session_id, answers, snapshot)
     for result in results:
         # Mastery only: no automatic SM-2 scheduling or streak activity here.
         container.questions.record_answer(result["question"].id, result["correct"])
@@ -175,49 +219,41 @@ def build_sessions_router(container: AppContainer) -> APIRouter:
             "seed": session.seed,
             "items": items,
             "draft_answers": container.sessions.get_draft(session.id),
+            "current_index": container.sessions.get_current_index(session.id),
+            "flags": container.sessions.get_flags(session.id),
             "submitted": container.sessions.is_submitted(session.id),
         }
 
     @router.post("/api/sessions/{session_id}/draft")
     def api_save_draft(session_id: str, body: _DraftSave) -> dict[str, Any]:
-        """Persist in-progress answers so a session can be resumed."""
-        container.sessions.save_draft(session_id, body.answers)
+        """Persist in-progress answers and optional navigator state."""
+        container.sessions.save_draft(
+            session_id,
+            body.answers,
+            current_index=body.current_index,
+            flags=body.flags,
+        )
         return {"ok": True}
 
     @router.post("/api/sessions/{session_id}/results")
     def api_submit_results(session_id: str, body: _ResultsSubmit) -> dict[str, Any]:
         """Grade submitted answers by question id; idempotent once submitted.
 
-        The first submit persists answers and records stats; later submits
-        return the stored grading unchanged (no double-counting).
+        The first submit persists answers, a frozen results snapshot, and
+        records stats; later submits return the stored grading unchanged (no
+        double-counting).
         """
         _session, results = _grade_session(container, session_id, body.answers)
-        return {
-            "results": [
-                {
-                    "question": _question_json(result["question"]),
-                    "chosen": result["chosen"],
-                    "correct": result["correct"],
-                }
-                for result in results
-            ]
-        }
+        return {"results": _serialize_results(results)}
 
     @router.get("/api/sessions/{session_id}/results")
     def api_get_results(session_id: str) -> dict[str, Any]:
-        """Re-grade the stored answers (empty when never submitted)."""
+        """Stored frozen results (re-grading legacy rows; empty when unsubmitted)."""
         if not container.sessions.is_submitted(session_id):
             return {"results": [], "submitted": False}
         _session, graded = _grade_stored_session(container, session_id)
         return {
-            "results": [
-                {
-                    "question": _question_json(result["question"]),
-                    "chosen": result["chosen"],
-                    "correct": result["correct"],
-                }
-                for result in graded
-            ],
+            "results": _serialize_results(graded),
             "submitted": True,
         }
 

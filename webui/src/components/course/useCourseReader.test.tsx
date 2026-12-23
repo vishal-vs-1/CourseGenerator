@@ -45,6 +45,7 @@ function makeTopic(id: string, status: TopicSummary["status"]): TopicSummary {
     topic_quiz_best_score: null,
     topic_quiz_latest_score: null,
     topic_quiz_count: 0,
+    manually_completed: false,
   };
 }
 
@@ -119,7 +120,7 @@ describe("useCourseReader topic views", () => {
     expect(api.markTopicViewed).toHaveBeenCalledTimes(1);
   });
 
-  it("skips topics that are already started or complete, and skips Settings", async () => {
+  it("skips topics that are already started or complete, and skips non-Learn tabs", async () => {
     renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
       wrapper: Wrapper,
       initialProps: makeArgs({
@@ -136,7 +137,7 @@ describe("useCourseReader topic views", () => {
     });
     renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
       wrapper: Wrapper,
-      initialProps: makeArgs({ view: "settings" }),
+      initialProps: makeArgs({ view: "generate" }),
     });
 
     await waitFor(() => {
@@ -169,5 +170,27 @@ describe("useCourseReader topic views", () => {
       expect(api.markTopicViewed).toHaveBeenCalledTimes(2);
       expect(first.reloadCourse).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe("useCourseReader reading-position scroll fallback", () => {
+  it("does not force scroll-to-top when the selected topic has a saved position", () => {
+    window.localStorage.setItem(
+      `cg-scroll:${COURSE_ID}`,
+      JSON.stringify({ t1: 0.45 }),
+    );
+    renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: makeArgs(),
+    });
+    expect(window.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("scrolls to the top for topics without a saved position", () => {
+    renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: makeArgs(),
+    });
+    expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
   });
 });

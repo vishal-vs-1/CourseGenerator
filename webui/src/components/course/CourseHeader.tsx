@@ -2,9 +2,9 @@
  * failure chips, honest scope-aware progress summary (topics complete,
  * course-wide mastery, full-course quiz best when available, question count),
  * Curate content action, Flashcards link, multi-format Export menu, Practice
- * CTA, refresh button, and the Learn/Settings tablist with a sliding active
- * underline. Purely presentational; CoursePage owns routing, refresh requests,
- * and detail state. */
+ * CTA, refresh button, and the Learn/Materials/Generate/Practice/More tablist
+ * with a sliding active underline. Purely presentational; CoursePage owns
+ * routing, refresh requests, and detail state. */
 
 import { Layers, Pencil, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -17,10 +17,13 @@ import type { SegmentedOption } from "../motion";
 import { Spinner } from "../ui";
 import type { View } from "./useCourseData";
 
-/** Learn/Settings tab options for the workspace underline tab bar. */
+/** Workspace tab options for the header underline tab bar. */
 const COURSE_VIEW_TABS: Array<SegmentedOption<View>> = [
   { value: "learn", label: "Learn" },
-  { value: "settings", label: "Settings" },
+  { value: "materials", label: "Materials" },
+  { value: "generate", label: "Generate" },
+  { value: "practice", label: "Practice" },
+  { value: "more", label: "More" },
 ];
 
 export interface CourseHeaderProps {
@@ -42,7 +45,7 @@ export interface CourseHeaderProps {
 }
 
 /**
- * Render the course header and Learn/Settings tab switcher.
+ * Render the course header and workspace tab switcher.
  *
  * Args:
  *   courseId: Active course id for the Practice/Flashcards links and exports.
@@ -209,7 +212,7 @@ export function CourseHeader({
         </div>
       </div>
 
-      <div className="border-line mt-5 border-b">
+      <div className="border-line mt-5 overflow-x-auto border-b">
         <SlidingUnderline<View>
           options={COURSE_VIEW_TABS}
           value={view}

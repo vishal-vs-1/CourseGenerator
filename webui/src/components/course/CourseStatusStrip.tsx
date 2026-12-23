@@ -1,16 +1,19 @@
-/* Actionable course status strip rendered on both Learn and Settings:
- * - slim running-build strip with the compact BuildStepper and Cancel action
- * - source readiness strip ("3 of 5 sources ready — Build now")
- * - recovery cards for dead jobs parsed by errorDiagnosis
+/* Actionable course status strip rendered above every workspace tab:
+ * - slim AI-generation build strip with compact BuildStepper, timing, View
+ *   details shortcut, and Cancel action
+ * - source-processing readiness strip ("3 of 5 sources ready for AI generation")
+ * - recovery cards for dead jobs parsed by errorDiagnosis, listing each failed
+ *   source title/error and retrying only dead sources
  * Presentational only; CoursePage owns all API calls and polling. */
 
 import { useMemo } from "react";
-import { Check } from "lucide-react";
+import { Check, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { BuildStepper } from "../BuildStepper";
 import { Spinner } from "../ui";
 import type { CourseDetail } from "../../types";
+import type { View } from "./courseTabs";
 import { groupDeadSources } from "./errorDiagnosis";
 import type { DeadJobGroup, RecoveryKind } from "./errorDiagnosis";
 
@@ -26,8 +29,8 @@ const ACTIVE_JOB_STATES = new Set([
 
 export interface CourseStatusStripProps {
   detail: CourseDetail;
-  /** Which view the strip is rendered above; Learn adds a Settings shortcut. */
-  view: "learn" | "settings";
+  /** Active workspace tab; non-generate views get a View details shortcut. */
+  view: View;
   buildBusy: boolean;
   cancelling: boolean;
   /** True when a build should start automatically once sources finish processing. */
@@ -36,6 +39,7 @@ export interface CourseStatusStripProps {
   onBuildNow: () => void;
   onRetryDead: () => void | Promise<void>;
   onCancelBuild: () => void;
+  /** Open the Generate tab (build controls, status, and recovery details). */
   onOpenSettings: () => void;
   onOpenVisualSettings: () => void;
   onEnableVisualAndRetry: () => void | Promise<void>;
@@ -44,7 +48,7 @@ export interface CourseStatusStripProps {
 const RECOVERY_COPY: Record<RecoveryKind, { title: string; body: string; chip: string }> = {
   asr: {
     title: "Speech-to-Text model missing",
-    body: "Videos without captions need the local Parakeet ASR model. Open Settings → Speech-to-Text, download the model once, then retry the failed sources.",
+    body: "Videos without captions need the local Parakeet ASR model. Open Global Settings → Speech-to-Text, download the model once, then retry only the failed sources.",
     chip: "tint-amber",
   },
   scanned_pdf: {
@@ -59,7 +63,7 @@ const RECOVERY_COPY: Record<RecoveryKind, { title: string; body: string; chip: s
   },
   generic: {
     title: "Source processing failed",
-    body: "These sources stopped while processing. Check the last error below, fix the cause, then retry the failed sources.",
+    body: "These sources stopped while processing and are skipped by AI generation. Check each source's error below, fix the cause, then retry only the failed sources.",
     chip: "tint-rose",
   },
 };
@@ -87,7 +91,7 @@ function RecoveryCard({
 }) {
   const copy = RECOVERY_COPY[group.kind];
   const count = group.sources.length;
-  const retryLabel = `Retry failed (${totalDead})`;
+  const retryLabel = `Retry ${totalDead} failed source${totalDead === 1 ? "" : "s"}`;
 
   return (
     <div className="border-line bg-surface rounded-xl border p-4" role="region" aria-label={copy.title}>
@@ -98,12 +102,25 @@ function RecoveryCard({
         </span>
       </div>
       <p className="text-ink2 mt-1.5 text-xs leading-relaxed">{copy.body}</p>
-      {group.sampleError ? (
-        <p className="text-muted mt-2 line-clamp-2 text-[11px] leading-relaxed">
-          <span className="font-medium">Last error:</span>{" "}
-          <span className="font-mono">{group.sampleError}</span>
-        </p>
-      ) : null}
+      <ul className="mt-2 space-y-1.5" aria-label="Failed sources">
+        {group.sources.map((source) => (
+          <li
+            key={source.id}
+            className="border-line bg-surface2/60 rounded-md border px-2.5 py-1.5 text-[11px] leading-relaxed"
+          >
+            <p className="text-ink2 truncate font-medium" title={source.title}>
+              {source.title}
+            </p>
+            {source.job?.error ? (
+              <p className="text-roseink mt-0.5 font-mono break-words whitespace-pre-wrap">
+                {source.job.error}
+              </p>
+            ) : (
+              <p className="text-faint mt-0.5">No error detail recorded.</p>
+            )}
+          </li>
+        ))}
+      </ul>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {group.kind === "asr" ? (
           <Link to="/settings?tab=stt" className="btn-ghost !px-3 !py-1.5 text-xs">
@@ -135,14 +152,14 @@ function RecoveryCard({
         ) : null}
         {group.kind === "generic" ? (
           <button type="button" className="btn-quiet text-xs" onClick={onOpenSettings}>
-            Open Course settings
+            Open Generate tab
           </button>
         ) : null}
         <button
           type="button"
           className="btn-ghost !px-3 !py-1.5 text-xs"
           onClick={() => void onRetryDead()}
-          title="Re-queue every failed source in this course"
+          title="Re-queue only the failed (dead) sources in this course"
         >
           {retryLabel}
         </button>
@@ -210,6 +227,10 @@ export function CourseStatusStrip({
         <div className="tint-indigo rounded-xl border px-4 py-3" role="status" aria-live="polite">
           <div className="flex flex-wrap items-center gap-2">
             <Spinner className="h-4 w-4 shrink-0" />
+            <span className="chip tint-indigo shrink-0 !py-0.5 text-[10px]">
+              <Sparkles className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+              AI generation
+            </span>
             <span className="min-w-0 text-sm font-semibold">
               {progress?.mode === "regenerate" ? "Regenerating course" : "Building course"}
               {progress?.model ? (
@@ -219,9 +240,14 @@ export function CourseStatusStrip({
               ) : null}
             </span>
             <span className="ml-auto inline-flex items-center gap-1.5">
-              {view === "learn" ? (
-                <button type="button" className="btn-quiet text-xs" onClick={onOpenSettings}>
-                  Build settings
+              {view !== "generate" ? (
+                <button
+                  type="button"
+                  className="btn-quiet text-xs"
+                  onClick={onOpenSettings}
+                  title="Open the Generate tab for full build status"
+                >
+                  View details
                 </button>
               ) : null}
               <button
@@ -239,7 +265,7 @@ export function CourseStatusStrip({
             {progress ? (
               <BuildStepper progress={progress} compact />
             ) : (
-              <p className="text-xs opacity-80">Starting build…</p>
+              <p className="text-xs opacity-80">Starting AI generation…</p>
             )}
           </div>
         </div>
@@ -250,10 +276,11 @@ export function CourseStatusStrip({
           className="border-line bg-surface flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-4 py-2.5 text-sm"
           role="status"
         >
+          <span className="chip tint-sky shrink-0 !py-0.5 text-[10px]">Source processing</span>
           <span className="text-ink font-medium tabular-nums">
             {allReady
-              ? `All ${totalSources} source${totalSources === 1 ? "" : "s"} ready`
-              : `${readyCount} of ${totalSources} source${totalSources === 1 ? "" : "s"} ready`}
+              ? `All ${totalSources} source${totalSources === 1 ? "" : "s"} ready for AI generation`
+              : `${readyCount} of ${totalSources} source${totalSources === 1 ? "" : "s"} ready for AI generation`}
           </span>
           {processingCount > 0 ? (
             <span className="text-muted inline-flex items-center gap-1.5 text-xs">
@@ -275,7 +302,7 @@ export function CourseStatusStrip({
               className={`chip transition ${
                 autoBuild ? "tint-indigo" : "hover:text-ink"
               }`}
-              title="Start a build automatically once the processing sources finish"
+              title="Start AI generation automatically once the processing sources finish"
             >
               {autoBuild ? (
                 <Check className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -293,13 +320,19 @@ export function CourseStatusStrip({
             onClick={onBuildNow}
             title={
               buildDisabled
-                ? "Wait until at least one source finishes processing before building."
-                : "Run a build with the selected model"
+                ? "Wait until at least one source finishes processing before generating."
+                : "Run AI generation with the selected model"
             }
           >
             {buildBusy ? <Spinner className="h-3.5 w-3.5" /> : null}
             {actionLabel}
           </button>
+          {processingCount > 0 && !allReady ? (
+            <p className="text-faint w-full text-[11px] leading-relaxed">
+              Source processing (download, transcript/OCR, extraction) finishes first; AI
+              generation then writes notes and quiz.
+            </p>
+          ) : null}
         </div>
       ) : null}
 

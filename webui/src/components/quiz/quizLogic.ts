@@ -6,15 +6,18 @@
  * - Mirror backend `_answers_match` so instant feedback grades a question
  *   exactly like the final submission does.
  * - Persist and validate the practice builder's saved configuration
- *   (`cg-practice:<courseId>`) and the per-session feedback mode in browser
- *   storage without throwing when storage is blocked.
+ *   (`cg-practice:<courseId>`), the per-session feedback mode, and the
+ *   optional per-session timer marker without throwing when storage is
+ *   blocked.
  * - Derive honest, scope-aware UI helpers (weak-topic ids, scope pill
  *   labels/colors, session score text, mastery percentage, topic search).
+ * - Provide small session-navigation helpers (blank-answer detection, resume
+ *   index resolution, next-unanswered lookup) shared by the runner and tests.
  *
  * Boundaries: no React, no network calls, no backend writes. Only the storage
  * helpers touch `sessionStorage` (session mode) and `localStorage` (saved
- * practice settings), and every storage read/write tolerates blocked or
- * malformed data.
+ * practice settings and timer markers), and every storage read/write tolerates
+ * blocked or malformed data.
  */
 
 import type {
@@ -39,13 +42,19 @@ export interface SavedPractice {
   size: PracticeSize;
   topicIds: string[];
   feedback: PracticeMode;
+  /** Whether new sessions started from this builder get a countdown timer. */
+  timed: boolean;
 }
 
 /** Topics below this latest-attempt accuracy are treated as weak. */
 export const WEAK_TOPIC_ACCURACY_THRESHOLD = 90;
 
+/** Countdown seconds allotted per question when timed mode is enabled. */
+export const SECONDS_PER_QUESTION = 60;
+
 const SESSION_MODE_PREFIX = "cg-session-mode:";
 const PRACTICE_STORAGE_PREFIX = "cg-practice:";
+const SESSION_TIMER_PREFIX = "cg-session-timer:";
 
 /**
  * Normalize a short answer like the backend: casefold/lowercase, collapse
@@ -85,6 +94,144 @@ export function answersMatch(
     return normalizeShortAnswer(chosen) === normalizeShortAnswer(String(question.answer));
   }
   return chosen === question.answer;
+}
+
+/**
+ * Return whether an answer counts as attempted.
+ *
+ * Whitespace-only short answers are treated as blank everywhere (answered
+ * counts, navigator state, submit summary, and results skipped counts) so a
+ * stray space never inflates progress or hides an unanswered question.
+ *
+ * Args:
+ *   value: Raw answer text from local state, a draft, or results.
+ *
+ * Returns:
+ *   True when the trimmed value is non-empty.
+ */
+export function isAnswered(value: string | null | undefined): boolean {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+/**
+ * Drop blank answers before persisting a draft or submitting a session.
+ *
+ * Local inputs keep the raw text so typing spaces is harmless, while the
+ * server receives only genuine attempts.
+ *
+ * Args:
+ *   answers: Question-id keyed raw answer map.
+ *
+ * Returns:
+ *   New map containing only non-blank answers.
+ */
+export function sanitizeAnswers(
+  answers: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const clean: Record<string, string> = {};
+  for (const [questionId, value] of Object.entries(answers)) {
+    if (isAnswered(value)) clean[questionId] = value;
+  }
+  return clean;
+}
+
+/**
+ * Clamp a question index into the valid range for a session.
+ *
+ * Args:
+ *   index: Requested zero-based question index.
+ *   total: Number of questions in the session.
+ *
+ * Returns:
+ *   Zero when there are no questions, otherwise an integer in [0, total - 1].
+ */
+export function clampQuestionIndex(index: number, total: number): number {
+  if (total <= 0) return 0;
+  const normalized =
+    typeof index === "number" && Number.isFinite(index) ? Math.trunc(index) : 0;
+  return Math.max(0, Math.min(total - 1, normalized));
+}
+
+/**
+ * Find the zero-based index of the last attempted question in session order.
+ *
+ * Args:
+ *   questionIds: Question ids in frozen session order.
+ *   answers: Question-id keyed answer map.
+ *
+ * Returns:
+ *   Index of the last non-blank answer, or -1 when nothing is answered.
+ */
+export function lastAnsweredIndex(
+  questionIds: readonly string[],
+  answers: Readonly<Record<string, string>>,
+): number {
+  for (let index = questionIds.length - 1; index >= 0; index -= 1) {
+    if (isAnswered(answers[questionIds[index]])) return index;
+  }
+  return -1;
+}
+
+/**
+ * Resolve the question index to show when a session loads.
+ *
+ * Backend `current_index` is authoritative and clamped. Legacy drafts that
+ * never persisted an index arrive with 0 while answers exist; those resume at
+ * the last attempted question so the learner does not start over at question 1.
+ *
+ * Args:
+ *   currentIndex: Backend-persisted question index (may be missing/legacy).
+ *   questionIds: Question ids in frozen session order.
+ *   answers: Restored draft answers.
+ *
+ * Returns:
+ *   Zero-based index in [0, questionIds.length - 1], or 0 for an empty list.
+ */
+export function resolveInitialIndex(
+  currentIndex: number | null | undefined,
+  questionIds: readonly string[],
+  answers: Readonly<Record<string, string>> = {},
+): number {
+  const total = questionIds.length;
+  if (total <= 0) return 0;
+  const raw =
+    typeof currentIndex === "number" && Number.isFinite(currentIndex)
+      ? Math.trunc(currentIndex)
+      : 0;
+  const clamped = clampQuestionIndex(raw, total);
+  // Only legacy zero positions fall back; explicit positive positions win.
+  if (raw <= 0 && clamped === 0) {
+    const last = lastAnsweredIndex(questionIds, answers);
+    if (last > 0) return last;
+  }
+  return clamped;
+}
+
+/**
+ * Find the next unanswered question after the current position, wrapping once.
+ *
+ * Args:
+ *   questionIds: Question ids in frozen session order.
+ *   answers: Question-id keyed answer map.
+ *   fromIndex: Current zero-based question index.
+ *
+ * Returns:
+ *   The next unanswered index, or -1 when no other question is unanswered.
+ */
+export function nextUnansweredIndex(
+  questionIds: readonly string[],
+  answers: Readonly<Record<string, string>>,
+  fromIndex: number,
+): number {
+  const total = questionIds.length;
+  if (total <= 0) return -1;
+  const start = clampQuestionIndex(fromIndex, total);
+  // Skip the current question itself: jumping "next" should move the learner.
+  for (let offset = 1; offset < total; offset += 1) {
+    const candidate = (start + offset) % total;
+    if (!isAnswered(answers[questionIds[candidate]])) return candidate;
+  }
+  return -1;
 }
 
 /**
@@ -145,6 +292,97 @@ export function ensureSessionMode(sessionId: string, fallback: PracticeMode): Pr
   }
 }
 
+/** localStorage key holding the optional timer marker for one session. */
+export function sessionTimerKey(sessionId: string): string {
+  return `${SESSION_TIMER_PREFIX}${sessionId}`;
+}
+
+/**
+ * Total countdown seconds for a timed session.
+ *
+ * Args:
+ *   questionCount: Number of questions actually included in the session.
+ *
+ * Returns:
+ *   Seconds at 60 seconds per question (0 for an empty session).
+ */
+export function sessionTimerSeconds(questionCount: number): number {
+  if (!Number.isFinite(questionCount) || questionCount <= 0) return 0;
+  return Math.floor(questionCount) * SECONDS_PER_QUESTION;
+}
+
+/**
+ * Persist the timer marker (total/remaining seconds) for a session.
+ *
+ * Args:
+ *   sessionId: Practice session identifier.
+ *   totalSeconds: Positive integer seconds; non-positive values clear the marker.
+ */
+export function writeSessionTimer(sessionId: string, totalSeconds: number): void {
+  if (!sessionId) return;
+  const seconds = Math.floor(totalSeconds);
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    clearSessionTimer(sessionId);
+    return;
+  }
+  try {
+    window.localStorage.setItem(sessionTimerKey(sessionId), String(seconds));
+  } catch {
+    // Storage unavailable: the session still runs, just without a persisted timer.
+  }
+}
+
+/**
+ * Read the timer marker for a session.
+ *
+ * Args:
+ *   sessionId: Practice session identifier.
+ *
+ * Returns:
+ *   Positive integer seconds when a valid marker exists, otherwise null.
+ */
+export function readSessionTimer(sessionId: string): number | null {
+  try {
+    const raw = window.localStorage.getItem(sessionTimerKey(sessionId));
+    if (!raw || !/^\d+$/.test(raw.trim())) return null;
+    const seconds = Number(raw.trim());
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+  } catch {
+    // Storage blocked: treat the session as untimed.
+    return null;
+  }
+}
+
+/**
+ * Remove the timer marker for a session (for example after submission).
+ *
+ * Args:
+ *   sessionId: Practice session identifier.
+ */
+export function clearSessionTimer(sessionId: string): void {
+  try {
+    window.localStorage.removeItem(sessionTimerKey(sessionId));
+  } catch {
+    // Storage unavailable: nothing to clear.
+  }
+}
+
+/**
+ * Format remaining seconds as mm:ss for the session countdown.
+ *
+ * Args:
+ *   totalSeconds: Remaining seconds (negative values clamp to 00:00).
+ *
+ * Returns:
+ *   Zero-padded minute:second text with minutes allowed above 59.
+ */
+export function formatCountdown(totalSeconds: number): string {
+  const safe = Number.isFinite(totalSeconds) ? Math.max(0, Math.floor(totalSeconds)) : 0;
+  const minutes = Math.floor(safe / 60);
+  const seconds = safe % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
 /** localStorage key holding the practice-builder selections for one course. */
 export function practiceStorageKey(courseId: string): string {
   return `${PRACTICE_STORAGE_PREFIX}${courseId}`;
@@ -199,6 +437,8 @@ export function parseSavedPractice(
       // every current topic so the builder never opens with nothing selected.
       topicIds: ids.length > 0 ? ids : valid,
       feedback: parsed.feedback === "instant" ? "instant" : "exam",
+      // Older saved configs omitted the timer flag; default them to untimed.
+      timed: parsed.timed === true,
     };
   } catch {
     // Malformed JSON: ignore the stale entry and use fresh defaults.
@@ -221,6 +461,7 @@ export function serializeSavedPractice(practice: SavedPractice): string {
     size: practice.size,
     topicIds: practice.topicIds,
     feedback: practice.feedback,
+    timed: practice.timed === true,
   } satisfies SavedPractice);
 }
 

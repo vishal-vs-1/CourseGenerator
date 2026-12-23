@@ -74,6 +74,12 @@ class _QuestionPatchBody(BaseModel):
     topic_id: str | None = None
 
 
+class _QuestionReportBody(BaseModel):
+    """POST /api/questions/{qid}/report body."""
+
+    reason: str = ""
+
+
 class _ProposedQuestion(BaseModel):
     """One proposed question returned by preview and echoed on accept."""
 
@@ -242,9 +248,18 @@ def build_curation_router(container: AppContainer) -> APIRouter:
 
     @router.delete("/api/questions/{question_id}")
     def api_delete_question(question_id: str) -> dict[str, Any]:
-        """Delete one question, its stats, and sessions freezing it."""
+        """Delete a question and its stats; submitted sessions keep snapshots."""
         curation.delete_question(question_id)
         return {"ok": True}
+
+    @router.post("/api/questions/{question_id}/report")
+    def api_report_question(
+        question_id: str, body: _QuestionReportBody | None = None
+    ) -> dict[str, Any]:
+        """Record a learner report and flag the question for review."""
+        reason = body.reason if body is not None else ""
+        curation.report_question(question_id, reason)
+        return {"ok": True, "flagged": True}
 
     @router.post("/api/courses/{course_id}/topics/{topic_id}/regenerate")
     def api_regenerate_topic(

@@ -1,11 +1,12 @@
 /* Data, URL state, and polling hook for the course workspace page.
  *
  * Owns route-derived view/topic selection (?tab, ?topic), course detail,
- * notes, quiz counts, error state, active-work polling, and the selected-topic
- * derivations. Transient feedback is handed to the supplied `notify` callback
- * (the page routes it into the app toast queue) instead of a shifting banner.
- * Presentation lives in sibling components and the CoursePage orchestrator;
- * this hook performs no rendering. */
+ * notes (with error/loading state and throttled live refresh while a build
+ * writes notes), quiz counts, error state, active-work polling, and the
+ * selected-topic derivations. Transient feedback is handed to the supplied
+ * `notify` callback (the page routes it into the app toast queue) instead of
+ * a shifting banner. Presentation lives in sibling components and the
+ * CoursePage orchestrator; this hook performs no rendering. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
@@ -13,10 +14,23 @@ import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import { useEventStream } from "../../hooks/useEventStream";
 import { noteReadingMinutes } from "../NoteBody";
+import {
+  legacyTabTarget,
+  parseCourseView,
+  tabParamForView,
+} from "./courseTabs";
+import type { View } from "./courseTabs";
+import {
+  notesBuildActivityKey,
+  shouldReloadNotesDuringBuild,
+} from "./buildProgressFormat";
 import type { CourseDetail, Note, TopicQuestionCounts } from "../../types";
 
 /** Course workspace tabs; the active view is mirrored in `?tab=`. */
-export type View = "learn" | "settings";
+export type { View } from "./courseTabs";
+
+/* Minimum spacing between live note refreshes while a build is writing notes. */
+const LIVE_NOTES_THROTTLE_MS = 2_000;
 
 /** Transient feedback tone shared by the toast queue and feature callbacks. */
 export type CourseToastTone = "success" | "info" | "error";
@@ -59,6 +73,9 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
   // Notes are fetched separately from the lightweight polled course payload.
   const [notesMap, setNotesMap] = useState<Record<string, Note>>({});
   const [notesLoaded, setNotesLoaded] = useState(false);
+  const [notesLoading, setNotesLoading] = useState(false);
+  // Last notes fetch failure; existing notesMap entries stay usable.
+  const [notesError, setNotesError] = useState<string | null>(null);
   const [topicQuestionCounts, setTopicQuestionCounts] = useState<
     Record<string, TopicQuestionCounts>
   >({});
@@ -94,9 +111,9 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
 
   const tabParam = searchParams.get("tab");
   // URL is the source of truth for the active view and selected topic so
-  // refresh and deep links restore the same page; legacy ?tab=sources maps to
-  // Settings and is normalized in the effect below.
-  const view: View = tabParam === "settings" || tabParam === "sources" ? "settings" : "learn";
+  // refresh and deep links restore the same page. Legacy ?tab=sources and
+  // ?tab=settings resolve to materials/generate and are normalized below.
+  const view: View = parseCourseView(tabParam);
   const selectedTopicId = searchParams.get("topic");
 
   const updateSearchParams = useCallback(
@@ -119,8 +136,8 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
   const setView = useCallback(
     (next: View) => {
       updateSearchParams((params) => {
-        if (next === "settings") params.set("tab", "settings");
-        else if (params.get("tab") === "learn") params.set("tab", "learn");
+        const nextParam = tabParamForView(next, params.get("tab"));
+        if (nextParam) params.set("tab", nextParam);
         else params.delete("tab");
       }, true);
     },
@@ -138,12 +155,15 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
     [updateSearchParams],
   );
 
+  // Normalize legacy aliases in place (replace history) so copy/paste URLs and
+  // old links settle on the canonical tab names.
+  const legacyTarget = legacyTabTarget(tabParam);
   useEffect(() => {
-    if (tabParam !== "sources") return;
+    if (!legacyTarget) return;
     updateSearchParams((params) => {
-      params.set("tab", "settings");
+      params.set("tab", legacyTarget);
     }, true);
-  }, [tabParam, updateSearchParams]);
+  }, [legacyTarget, updateSearchParams]);
 
   const load = useCallback(async () => {
     try {
@@ -164,19 +184,24 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
       return;
     }
     notesFetching.current = true;
+    setNotesLoading(true);
     try {
       do {
         notesReloadPending.current = false;
         try {
           const payload = await api.getNotes(courseId);
           setNotesMap(payload.notes);
-        } catch {
-          /* notes are best-effort; course structure stays usable */
+          setNotesError(null);
+        } catch (err) {
+          // Keep any previously loaded notes usable and surface the failure so
+          // the reader can offer a retry instead of pretending notes are empty.
+          setNotesError(err instanceof Error ? err.message : String(err));
           break;
         }
       } while (notesReloadPending.current);
     } finally {
       notesFetching.current = false;
+      setNotesLoading(false);
       setNotesLoaded(true);
     }
   }, [courseId]);
@@ -275,6 +300,54 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
     if (topic?.has_note && !(selectedTopicId in notesMap)) void loadNotes();
   }, [detail, selectedTopicId, notesMap, loadNotes]);
 
+  // While a build writes notes, refresh notes as stages/topics report progress
+  // so generated notes appear in the reader as they land. Keyed on notes
+  // progress/has_note changes (not the whole polled detail) and throttled to
+  // at most one request per ~2s; pending trailing refreshes are cleared when
+  // the build ends (the finish transition does its own loadNotes).
+  const lastLiveNotesKey = useRef("");
+  const lastLiveNotesAt = useRef(0);
+  const liveNotesTimer = useRef<number | null>(null);
+  const reloadNotesThrottled = useCallback(() => {
+    const now = Date.now();
+    const since = now - lastLiveNotesAt.current;
+    if (since >= LIVE_NOTES_THROTTLE_MS) {
+      lastLiveNotesAt.current = now;
+      void loadNotes();
+      return;
+    }
+    // A trailing refresh already scheduled will fetch the latest notes; no
+    // need to queue more work while the throttle window is open.
+    if (liveNotesTimer.current !== null) return;
+    liveNotesTimer.current = window.setTimeout(() => {
+      liveNotesTimer.current = null;
+      lastLiveNotesAt.current = Date.now();
+      void loadNotes();
+    }, LIVE_NOTES_THROTTLE_MS - since);
+  }, [loadNotes]);
+  const liveNotesWanted = detail ? shouldReloadNotesDuringBuild(detail) : false;
+  const liveNotesKey = detail && detail.building ? notesBuildActivityKey(detail) : "";
+  useEffect(() => {
+    if (!liveNotesWanted) return;
+    if (liveNotesKey === lastLiveNotesKey.current) return;
+    lastLiveNotesKey.current = liveNotesKey;
+    reloadNotesThrottled();
+  }, [liveNotesWanted, liveNotesKey, reloadNotesThrottled]);
+  useEffect(() => {
+    if (detail?.building) return;
+    lastLiveNotesKey.current = "";
+    if (liveNotesTimer.current !== null) {
+      window.clearTimeout(liveNotesTimer.current);
+      liveNotesTimer.current = null;
+    }
+  }, [detail?.building]);
+  useEffect(
+    () => () => {
+      if (liveNotesTimer.current !== null) window.clearTimeout(liveNotesTimer.current);
+    },
+    [],
+  );
+
   const hasActive = Boolean(
     detail?.building ||
       detail?.sources.some((s) => s.job && ACTIVE_STATES.has(s.job.state)) ||
@@ -365,14 +438,15 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
     detail.sources.length === 0 &&
     detail.topic_count === 0;
 
-  async function onRefresh() {
+  /** Refresh detail, notes, and quiz counts together from the header button. */
+  const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await load();
+      await refreshAll();
     } finally {
       setRefreshing(false);
     }
-  }
+  }, [refreshAll]);
 
   return {
     courseId,
@@ -384,6 +458,9 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
     detail,
     notesMap,
     notesLoaded,
+    notesLoading,
+    notesError,
+    retryNotes: loadNotes,
     topicQuestionCounts,
     error,
     setError,

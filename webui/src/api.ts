@@ -9,7 +9,10 @@ import type {
   CourseDetail,
   CourseProgress,
   CourseSummary,
+  MistakesPayload,
+  PersonalNotePayload,
   CoveragePayload,
+  Flashcard,
   FlashcardsPayload,
   Highlight,
   Note,
@@ -69,6 +72,20 @@ export interface SessionCreateOptions {
   questionIds?: string[];
 }
 
+export interface CourseUpdateInput {
+  title?: string;
+  favorite?: boolean;
+  pinned?: boolean;
+  archived?: boolean;
+  folder?: string | null;
+  cover_color?: string | null;
+}
+
+export interface DraftSaveOptions {
+  current_index?: number;
+  flags?: string[];
+}
+
 export interface HighlightInput {
   topic_id?: string;
   quote?: string;
@@ -121,6 +138,32 @@ export const api = {
       visual_enabled: visualEnabled,
     }),
   getCourse: (id: string) => request<CourseDetail>(`/api/courses/${id}`),
+  updateCourse: (courseId: string, body: CourseUpdateInput) =>
+    json<{
+      course: {
+        id: string;
+        title: string;
+        favorite: boolean;
+        pinned: boolean;
+        archived: boolean;
+        folder: string | null;
+        cover_color: string | null;
+      };
+    }>(`/api/courses/${courseId}`, body, "PATCH"),
+  setTopicComplete: (courseId: string, topicId: string, completed: boolean) =>
+    json<{ ok: boolean; topic_id: string; completed: boolean }>(
+      `/api/courses/${courseId}/topics/${topicId}/complete`,
+      { completed },
+      "PUT",
+    ),
+  getPersonalNote: (courseId: string, topicId: string) =>
+    request<PersonalNotePayload>(`/api/courses/${courseId}/topics/${topicId}/personal-note`),
+  savePersonalNote: (courseId: string, topicId: string, content: string) =>
+    json<PersonalNotePayload>(
+      `/api/courses/${courseId}/topics/${topicId}/personal-note`,
+      { content },
+      "PUT",
+    ),
   // Opening a topic is recorded server-side so the topic and course show Started.
   markTopicViewed: (courseId: string, topicId: string) =>
     request<{ ok: boolean; topic_id: string }>(
@@ -287,6 +330,8 @@ export const api = {
   getQuiz: (courseId: string) => request<QuizPayload>(`/api/courses/${courseId}/quiz`),
   getProgress: (courseId: string) =>
     request<CourseProgress>(`/api/courses/${courseId}/progress`),
+  getMistakes: (courseId: string) =>
+    request<MistakesPayload>(`/api/courses/${courseId}/mistakes`),
   extendQuiz: (courseId: string, focus: string, count = 3) =>
     json<{ added: number }>(`/api/courses/${courseId}/quiz/extension`, { focus, count }),
   gapfillQuiz: (courseId: string, count = 2) =>
@@ -306,8 +351,22 @@ export const api = {
   },
   getSession: (sessionId: string) =>
     request<SessionPayload>(`/api/sessions/${sessionId}`),
-  saveDraft: (sessionId: string, answers: Record<string, string>) =>
-    json<{ ok: boolean }>(`/api/sessions/${sessionId}/draft`, { answers }),
+  saveDraft: (
+    sessionId: string,
+    answers: Record<string, string>,
+    options?: DraftSaveOptions,
+  ) =>
+    json<{ ok: boolean }>(`/api/sessions/${sessionId}/draft`, {
+      answers,
+      ...(options?.current_index !== undefined
+        ? { current_index: options.current_index }
+        : {}),
+      ...(options?.flags !== undefined ? { flags: options.flags } : {}),
+    }),
+  reportQuestion: (questionId: string, reason = "") =>
+    json<{ ok: boolean; flagged: boolean }>(`/api/questions/${questionId}/report`, {
+      reason,
+    }),
   submitResults: (sessionId: string, answers: Record<string, string>) =>
     json<{ results: ResultItem[] }>(`/api/sessions/${sessionId}/results`, { answers }),
   getResults: (sessionId: string) =>
@@ -331,6 +390,11 @@ export const api = {
       `/api/courses/${courseId}/flashcards/rate`,
       { card_id: cardId, rating },
     ),
+  createCustomFlashcard: (
+    courseId: string,
+    body: { front: string; back: string; topic_id?: string | null },
+  ) =>
+    json<{ card: Flashcard }>(`/api/courses/${courseId}/flashcards/custom`, body),
 
   /* Highlights + grounded chat */
   listHighlights: (courseId: string, topicId?: string) =>

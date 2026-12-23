@@ -1,4 +1,4 @@
-"""Frozen quiz session, answer, draft, and option-order persistence."""
+"""Frozen quiz session, answer, draft, navigator-state, and result-snapshot persistence."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from .common import new_id, utcnow
 
 
 class SessionRepository:
-    """Frozen quiz sessions: composition, seed, and option permutations."""
+    """Frozen quiz sessions: composition, seed, option permutations, snapshots."""
 
     def __init__(self, db: Database) -> None:
         self._db = db
@@ -75,19 +75,42 @@ class SessionRepository:
             option_orders=json.loads(row["option_orders_json"]),
         )
 
-    def save_answers(self, session_id: str, answers: dict[str, str]) -> None:
+    def save_answers(
+        self,
+        session_id: str,
+        answers: dict[str, str],
+        results: list[dict[str, Any]] | None = None,
+    ) -> None:
         """Persist submitted answers so results survive refresh/revisit.
 
-        Also clears any saved draft and marks the session submitted.
+        When ``results`` is given, an immutable snapshot of the graded
+        questions (serialized question dicts plus chosen/correct) is stored
+        alongside the answers so later question edits or deletions cannot
+        rewrite historical results. Also clears any saved draft and marks the
+        session submitted.
+
+        Args:
+            session_id: Session being submitted.
+            answers: Question id -> chosen answer text.
+            results: Optional frozen grading snapshot; None leaves any stored
+                snapshot untouched (legacy rows without snapshots).
 
         Raises:
             LookupError: No such session.
         """
-        cursor = self._db.execute(
-            "UPDATE quiz_sessions SET answers_json = ?, draft_answers_json = '{}',"
-            " submitted_at = ? WHERE id = ?",
-            (json.dumps(answers), utcnow(), session_id),
-        )
+        now = utcnow()
+        if results is None:
+            cursor = self._db.execute(
+                "UPDATE quiz_sessions SET answers_json = ?, draft_answers_json = '{}',"
+                " submitted_at = ? WHERE id = ?",
+                (json.dumps(answers), now, session_id),
+            )
+        else:
+            cursor = self._db.execute(
+                "UPDATE quiz_sessions SET answers_json = ?, results_json = ?,"
+                " draft_answers_json = '{}', submitted_at = ? WHERE id = ?",
+                (json.dumps(answers), json.dumps(results), now, session_id),
+            )
         if cursor.rowcount == 0:
             raise LookupError(f"session not found: {session_id}")
 
@@ -117,18 +140,69 @@ class SessionRepository:
             raise LookupError(f"session not found: {session_id}")
         return self._parse_answers(row["answers_json"])
 
-    def save_draft(self, session_id: str, answers: dict[str, str]) -> None:
+    @staticmethod
+    def _parse_results(raw: str | None) -> list[dict[str, Any]] | None:
+        """Parse a stored results snapshot; None when absent, invalid, or empty."""
+        if not raw:
+            return None
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return None
+        if not isinstance(parsed, list):
+            return None
+        items = [item for item in parsed if isinstance(item, dict)]
+        return items or None
+
+    def get_results_snapshot(self, session_id: str) -> list[dict[str, Any]] | None:
+        """Frozen graded results snapshot for a session, or None when absent.
+
+        Args:
+            session_id: Session to inspect.
+
+        Returns:
+            List of ``{"question": dict, "chosen": str, "correct": bool}``
+            entries stored at submit time, or None for legacy submitted rows
+            that predate snapshots (callers re-grade stored answers).
+
+        Raises:
+            LookupError: No such session.
+        """
+        row = self._db.query_one(
+            "SELECT results_json FROM quiz_sessions WHERE id = ?", (session_id,)
+        )
+        if row is None:
+            raise LookupError(f"session not found: {session_id}")
+        return self._parse_results(row["results_json"])
+
+    def save_draft(
+        self,
+        session_id: str,
+        answers: dict[str, str],
+        current_index: int | None = None,
+        flags: list[str] | None = None,
+    ) -> None:
         """Persist in-progress answers for resume (ignored after submission).
 
         Legacy submitted rows have non-empty ``answers_json`` with a NULL
         ``submitted_at``; treat those as submitted too so drafts can never
-        overwrite submitted answers.
+        overwrite submitted answers. ``current_index`` and ``flags`` update
+        only when provided, preserving prior navigator state on partial saves.
+
+        Args:
+            session_id: Session to save progress for.
+            answers: Question id -> in-progress chosen answer text.
+            current_index: Optional zero-based navigator position.
+            flags: Optional flagged question ids; None keeps stored flags.
         """
+        encoded_flags = json.dumps([str(flag) for flag in flags]) if flags is not None else None
         cursor = self._db.execute(
-            "UPDATE quiz_sessions SET draft_answers_json = ?"
+            "UPDATE quiz_sessions SET draft_answers_json = ?,"
+            " current_index = COALESCE(?, current_index),"
+            " flags_json = COALESCE(?, flags_json)"
             " WHERE id = ? AND submitted_at IS NULL"
             " AND (answers_json IS NULL OR trim(answers_json) IN ('', '{}'))",
-            (json.dumps(answers), session_id),
+            (json.dumps(answers), current_index, encoded_flags, session_id),
         )
         if cursor.rowcount == 0:
             row = self._db.query_one("SELECT id FROM quiz_sessions WHERE id = ?", (session_id,))
@@ -144,6 +218,43 @@ class SessionRepository:
             raise LookupError(f"session not found: {session_id}")
         return self._parse_answers(row["draft_answers_json"])
 
+    @staticmethod
+    def _parse_flags(raw: str | None) -> list[str]:
+        """Parse a stored flags JSON array into strings (empty on bad input)."""
+        if not raw:
+            return []
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return []
+        if not isinstance(parsed, list):
+            return []
+        return [str(item) for item in parsed]
+
+    def get_current_index(self, session_id: str) -> int:
+        """Stored navigator position for a session (0 when unset).
+
+        Raises:
+            LookupError: No such session.
+        """
+        row = self._db.query_one(
+            "SELECT current_index FROM quiz_sessions WHERE id = ?", (session_id,)
+        )
+        if row is None:
+            raise LookupError(f"session not found: {session_id}")
+        return int(row["current_index"] or 0)
+
+    def get_flags(self, session_id: str) -> list[str]:
+        """Stored flagged question ids for a session.
+
+        Raises:
+            LookupError: No such session.
+        """
+        row = self._db.query_one("SELECT flags_json FROM quiz_sessions WHERE id = ?", (session_id,))
+        if row is None:
+            raise LookupError(f"session not found: {session_id}")
+        return self._parse_flags(row["flags_json"])
+
     def is_submitted(self, session_id: str) -> bool:
         """True once answers have been submitted (legacy rows included)."""
         row = self._db.query_one(
@@ -155,7 +266,12 @@ class SessionRepository:
         return bool(row["submitted_at"]) or bool(self._parse_answers(row["answers_json"]))
 
     def list_for_course(self, course_id: str) -> list[dict[str, Any]]:
-        """All sessions scoped to a course, newest first, with draft/submission state."""
+        """All sessions scoped to a course, newest first, with state and snapshot.
+
+        Each row carries the parsed ``results`` snapshot (None for legacy
+        rows), navigator ``current_index``, and ``flags`` list alongside the
+        existing answers/draft/submission fields.
+        """
         rows = self._db.query(
             "SELECT * FROM quiz_sessions"
             " WHERE json_extract(scope_json, '$.course_id') = ?"
@@ -187,6 +303,9 @@ class SessionRepository:
                     "option_orders": orders if isinstance(orders, dict) else {},
                     "answers": answers,
                     "draft_answers": draft,
+                    "results": self._parse_results(row["results_json"]),
+                    "current_index": int(row["current_index"] or 0),
+                    "flags": self._parse_flags(row["flags_json"]),
                     "submitted": bool(row["submitted_at"]) or bool(answers),
                     "submitted_at": row["submitted_at"],
                     "created_at": row["created_at"],

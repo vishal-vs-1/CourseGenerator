@@ -17,48 +17,74 @@ gateway you configure.
   audio (transcribed by local Parakeet ASR), PDF books (optional page range, TOC
   chapter picker, and scanned-page OCR when Visual OCR is enabled), Markdown/text
   uploads, and public web articles (with an SSRF guard).
-- **Notes**: deep, topic-segmented study notes with explained sections, worked
-  examples, key takeaways, and optional Mermaid diagrams. The reader renders
-  GitHub-flavored Markdown, LaTeX math (KaTeX), syntax-highlighted code,
-  callouts, and strict-mode Mermaid with a zoom lightbox using bundled offline
-  fonts. Notes stay citation-free; timestamps, PDF pages, and local source links
-  live in a collapsible **Where this topic came from** panel and a dockable
-  source player.
+- **Notes & reader**: deep, topic-segmented study notes with explained sections,
+  worked examples, key takeaways, and optional Mermaid diagrams. The reader
+  renders GitHub-flavored Markdown, LaTeX math (KaTeX), syntax-highlighted code
+  (long blocks collapse after 12 lines), callouts, and strict-mode Mermaid with
+  zoom, native fullscreen, reset, and SVG download using bundled offline fonts.
+  Reader tools include in-note search, saved scroll position, per-topic personal
+  notes, manual **Mark complete**, collapsible curriculum chapters on long
+  courses, and a text-selection toolbar (five-color highlights with notes,
+  Explain/Simplify, Ask, create flashcard, Copy). Notes stay citation-free;
+  timestamps, PDF pages, and local source links live in a collapsible **Where
+  this topic came from** panel and a side-by-side/bottom-docked source player.
 - **Self-paced practice**: calm, on-demand practice — no forced daily due queue,
   study streak, or confidence ratings. The reusable quiz bank offers **All**,
   **Missed only** (currently missed on the latest attempt), and **Unseen only**
   pools, a **Weak topics** quick-select (answered topics below 90% accuracy),
   **Exam** or **Instant feedback** delivery, short **Quick 10** / Standard 20 /
-  All eligible sessions, autosaved drafts, and resumable recent sessions.
-  Opening a topic marks it and its course **Started** without counting questions
-  as answered; a topic is **Complete** only once every question has been
-  answered correctly on its latest attempt (100%). Course stats stay
-  scope-honest: full-course quiz best, mixed-sample quick quizzes, and
-  single-topic quiz scores are tracked separately and never mixed.
-- **Flashcards**: deterministic cards derived from notes and questions with
-  **All cards** / **Needs review** / **Unseen** filters, topic scoping, personal
-  Again/Hard/Good/Easy self-assessment, and a 3D flip. Legacy SM-2 spaced-review
-  tables and `/api/reviews/*` routes remain internal for compatibility only;
-  normal quiz submission never schedules reviews or streaks.
-- **Dashboard & design**: a compact course library keeps course cards above the
-  fold with status/draft pills, mastery %, full-quiz best, conditional
-  missed/unseen counts, and an overflow menu. Framer Motion powers shared
-  page/stagger/slide-over/modal/count-up/mastery-ring/sliding-tab primitives,
-  the collapsible build dock, pause-aware toasts, animated question transitions,
-  and the flashcard flip; every animation honors `prefers-reduced-motion`.
-- **Personal layer**: SQLite bookmarks, highlights with personal notes, grounded
-  **Ask this course** chat with verified citations, and global `Ctrl+K`
-  full-text search across courses, topics/notes, questions, and transcripts.
+  All eligible sessions, optional **60 s/question timer**, autosaved drafts with
+  question navigator position and flags, and resumable recent sessions. A
+  numbered **Question navigator** works for any length with next-unanswered and
+  Review & Submit, plus clear-answer, a pre-submit summary, and question
+  reporting. Submitted sessions keep an immutable results snapshot; Results show
+  **Correct / Incorrect / Skipped**, per-topic performance bars, recommended
+  revision, and skipped-aware missed review. The course **Practice** tab adds
+  recent attempts and a **mistake notebook**. Opening a topic marks it and its
+  course **Started** without counting questions as answered; a topic is
+  **Complete** at 100% latest-attempt mastery or manually marked complete
+  (accuracy/mastery stay unchanged). Course stats stay scope-honest: full-course
+  quiz best, mixed-sample quick quizzes, and single-topic quiz scores are tracked
+  separately and never mixed.
+- **Flashcards**: deterministic cards derived from notes and questions plus
+  custom cards saved from note selections, with **All cards** / **Needs review**
+  / **Unseen** filters, topic scoping, personal Again/Hard/Good/Easy
+  self-assessment, and a 3D flip. Legacy SM-2 spaced-review tables and
+  `/api/reviews/*` routes remain internal for compatibility only; normal quiz
+  submission never schedules reviews or streaks.
+- **Library, creation & design**: **My Library** adds favorites, pins, archive,
+  folders, search/sort, Grid/List views, seven cover presets, processing/failed
+  signals, and a **Continue learning** banner. **New course** opens a unified
+  modal that stages mixed materials (YouTube, PDF, video, website, audio,
+  text/Markdown) with drag-drop auto-detection, title suggestions, duplicate
+  detection, PDF page ranges, optional video captions, local previews, and
+  YouTube playlist handoff to the selection screen (which shows total and
+  selected duration). Clean slate/indigo light and dark themes pair shared
+  Framer Motion primitives with semantic/danger tokens, touch-sized controls,
+  reduced-motion support, and a `?` keyboard shortcut reference. The course
+  workspace uses **Learn / Materials / Generate / Practice / More** tabs, while
+  **Global Settings** groups Gateway & Models, Speech-to-Text, Defaults & Data,
+  and Usage. The **More** tab also holds course details, backup/export links,
+  coverage, and build history.
+- **Personal layer**: SQLite bookmarks, five-color highlights with notes,
+  per-topic personal notes, grounded **Ask this course** chat with verified
+  citations, and global `Ctrl+K` full-text search across courses, topics/notes,
+  questions, and transcripts.
 - **Curation & coverage**: cross-source coverage matrix with gap-fill and
   extension question generation; curation slide-over for topic edits/reorder/
-  merge/delete, manual note editing, question edit/flag/delete, and
+  merge/delete, manual note editing, question edit/flag/report/delete, and
   preview-then-accept single-topic regeneration. Manual note edits and flagged/
   edited questions survive incremental rebuilds, and edited notes are skipped
   before note-generation LLM calls.
-- **Builds & exports**: background builds with live SSE progress (with fallback
-  polling), cancel, persisted build history, and token usage telemetry; JSON
-  backup (`course-generator-dump/2`, includes bookmarks) plus printable HTML,
-  Word `.docx`, Anki TSV/CSV, Obsidian ZIP, and Markdown exports.
+- **Builds & exports**: source processing is separated from AI generation in the
+  **Generate** tab and status strip, which show failed source titles/errors with
+  targeted retry, current stage, elapsed/ETA timing, and live notes refresh while
+  a build runs. Background builds stream SSE progress (with fallback polling),
+  support cancel, persist history, track token usage, and warn before Regenerate
+  overwrites manually edited notes. JSON backup
+  (`course-generator-dump/2`, includes bookmarks plus session result snapshots
+  and navigator state) works alongside printable HTML, Word `.docx`, Anki
+  TSV/CSV, Obsidian ZIP, and Markdown exports.
 - **LLM**: any OpenAI-compatible gateway; first-class support for the OpenCode
   gateway (Go subscription or pay-as-you-go key). Calls go live — there is no
   cached or offline fallback.
@@ -148,8 +174,11 @@ Pop-Location
 
 The default backend suite runs offline (no network, ffmpeg, GPU, or yt-dlp);
 live cases are marked `integration` and skipped by default. Frontend tests run
-in jsdom with no backend or network. Rebuild the SPA with `npm run build` after
-any change under `webui/`.
+in jsdom with no backend or network. Current default suites: backend
+`461 passed, 2 deselected`; frontend `31 files, 274 tests`; `ruff` and `mypy`
+clean. Rebuild the SPA with `npm run build` after any change under `webui/`.
+The built SPA is generated locally into `src/course_generator/web/static/spa/`
+and is not committed.
 
 ## Project layout
 

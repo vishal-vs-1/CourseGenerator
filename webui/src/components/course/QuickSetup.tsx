@@ -29,6 +29,7 @@ export interface QuickSetupProps {
   buildBusy: boolean;
   onAddOnly: (input: QuickMaterialInput) => Promise<QuickAddResult>;
   onBuild: (input: QuickMaterialInput) => Promise<void>;
+  /** Open the Materials tab for full material options. */
   onOpenSettings: () => void;
 }
 
@@ -220,8 +221,8 @@ export function QuickSetup({
               Drop a PDF book or video file here
             </p>
             <p className="text-muted mt-1 text-xs">
-              PDF page ranges, video captions, and more options are available in Course
-              settings.
+              PDF page ranges, video captions, audio/text uploads, articles, and playlist sync
+              are available in the Materials tab.
             </p>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
               <label
@@ -311,7 +312,7 @@ export function QuickSetup({
               className="btn-ghost !py-2 text-sm"
               disabled={!staged || workingAny}
               onClick={() => void submitAddOnly()}
-              title="Add this material only; build later from the status strip or Course settings"
+              title="Add this material only; build later from the status strip or the Generate tab"
             >
               {working === "add" ? <Spinner className="h-4 w-4" /> : null}
               Add without building
@@ -321,15 +322,15 @@ export function QuickSetup({
               className="btn-quiet ml-auto text-xs"
               onClick={onOpenSettings}
             >
-              All course settings
+              More material options
               <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             </button>
           </div>
           <p className="text-muted text-xs leading-relaxed">
-            Build course adds this material and starts generating notes and a quiz as soon as
-            the source finishes processing. You can keep adding more sources later in Course
-            settings. Videos without captions use the local Speech-to-Text model (download it
-            once in Settings if a source fails).
+            Build course adds this material and starts AI generation for notes and a quiz as
+            soon as source processing finishes. You can keep adding more sources later in the
+            Materials tab. Videos without captions use the local Speech-to-Text model (download
+            it once in Global Settings → Speech-to-Text if a source fails).
           </p>
         </form>
       </div>

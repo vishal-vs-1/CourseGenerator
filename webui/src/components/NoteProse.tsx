@@ -8,8 +8,10 @@
  * #anchors, and unsafe URLs degrade to plain text. Legacy fence-free code
  * bodies still render as code through the looksLikeCode heuristic. */
 
-import { isValidElement } from "react";
+import { isValidElement, useEffect, useId, useRef, useState } from "react";
 import type { ComponentProps, ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Maximize2, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import type { Components, UrlTransform } from "react-markdown";
 import rehypeKatex from "rehype-katex";
@@ -328,34 +330,110 @@ function textFromChildren(children: ReactNode): string {
   return "";
 }
 
-/** Code block with a language label, highlight.js colours, and copy button. */
+/** Number of lines shown in a collapsed long code block. */
+export const CODE_COLLAPSE_LINE_LIMIT = 12;
+
+/** Visible slice metadata for a code block in collapsed or expanded state. */
+export interface CodeCollapseView {
+  /** Code text to render/highlight for the current state. */
+  visibleCode: string;
+  /** Total number of lines in the full code block. */
+  totalLines: number;
+  /** Lines hidden while collapsed (0 when expanded or short enough). */
+  hiddenLines: number;
+  /** True when the block exceeds the collapse limit and needs a toggle. */
+  collapsible: boolean;
+}
+
+/**
+ * Compute which lines of a code block are visible for its current state.
+ *
+ * Args:
+ *   code: Full code text (without trailing fence newline).
+ *   collapsed: True while the block is collapsed.
+ *   maxLines: Maximum visible lines in the collapsed state.
+ *
+ * Returns:
+ *   The visible code slice plus line counts used by the toggle button.
+ */
+export function collapseCodeLines(
+  code: string,
+  collapsed: boolean,
+  maxLines = CODE_COLLAPSE_LINE_LIMIT,
+): CodeCollapseView {
+  const lines = code.split("\n");
+  const totalLines = lines.length;
+  const limit = Math.max(1, Math.floor(maxLines));
+  const collapsible = totalLines > limit;
+  if (!collapsible || !collapsed) {
+    return { visibleCode: code, totalLines, hiddenLines: 0, collapsible };
+  }
+  return {
+    visibleCode: lines.slice(0, limit).join("\n"),
+    totalLines,
+    hiddenLines: totalLines - limit,
+    collapsible,
+  };
+}
+
+/** Code block with language label, highlight.js colours, copy, and line collapse. */
 function CodeBlock({ code, lang }: { code: string; lang: string }) {
   const [copyState, copy] = useCopyFeedback();
+  // Long snippets start collapsed so one example cannot dominate the note.
+  const [collapsed, setCollapsed] = useState(true);
+  const { visibleCode, totalLines, hiddenLines, collapsible } = collapseCodeLines(
+    code,
+    collapsed,
+  );
   // highlight.js escapes the source before wrapping tokens, so its HTML string
   // is safe to inject; unknown languages render as plain React text instead.
-  const highlighted = highlightCode(code, lang);
+  // Only the visible slice is highlighted so collapsed markup never splits a
+  // highlight.js token across the cut.
+  const highlighted = highlightCode(visibleCode, lang);
 
   return (
-    <div className="code-block my-4 overflow-hidden rounded-xl border border-line">
-      <div className="code-block-bar flex items-center justify-between border-b border-line px-3.5 py-2">
+    <div className="code-block border-line my-4 overflow-hidden rounded-xl border">
+      <div className="code-block-bar border-line flex items-center justify-between gap-2 border-b px-3.5 py-2">
         <span className="text-[11px] font-semibold tracking-wider uppercase">
           {lang.trim() || "code"}
         </span>
-        <button
-          type="button"
-          className="code-copy rounded-md px-2 py-0.5 text-[11px] font-medium transition"
-          onClick={() => copy(code)}
-        >
-          {copyState === "copied" ? "Copied ✓" : copyState === "failed" ? "Copy failed" : "Copy"}
-        </button>
+        <div className="flex items-center gap-1.5">
+          {collapsible ? (
+            <span className="text-[10px] tabular-nums opacity-80">{totalLines} lines</span>
+          ) : null}
+          <button
+            type="button"
+            className="code-copy min-h-8 rounded-md px-2 py-0.5 text-[11px] font-medium transition"
+            onClick={() => copy(code)}
+          >
+            {copyState === "copied" ? "Copied ✓" : copyState === "failed" ? "Copy failed" : "Copy"}
+          </button>
+        </div>
       </div>
       <pre className="overflow-x-auto p-4 font-mono text-[0.8125em] leading-relaxed">
         {highlighted !== null ? (
           <code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }} />
         ) : (
-          <code>{code}</code>
+          <code>{visibleCode}</code>
         )}
       </pre>
+      {collapsible ? (
+        <div className="code-block-bar border-line flex items-center justify-center gap-2 border-t px-3 py-1.5">
+          <button
+            type="button"
+            className="code-copy min-h-9 rounded-md px-3 py-1 text-[11px] font-medium transition"
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed((value) => !value)}
+          >
+            {collapsed ? "Show more" : "Show less"}
+          </button>
+          {collapsed ? (
+            <span className="text-[10px] opacity-75">
+              {hiddenLines} more {hiddenLines === 1 ? "line" : "lines"}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -398,12 +476,94 @@ function MarkdownImage({ src, alt, title }: ComponentProps<"img">) {
   );
 }
 
-/** Wrap GFM tables in a horizontal scroll container for narrow screens. */
+/**
+ * Wrap GFM tables in a horizontal scroll container for narrow screens and
+ * offer an Expand action that opens a wide, scrollable modal table (portal).
+ */
 function MarkdownTable({ children }: ComponentProps<"table">) {
+  const [expanded, setExpanded] = useState(false);
+  const titleId = useId();
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+
+  // While expanded: lock page scroll, focus Close, and close on Escape.
+  useEffect(() => {
+    if (!expanded) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setExpanded(false);
+    }
+    document.addEventListener("keydown", onKeyDown);
+    closeRef.current?.focus();
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [expanded]);
+
   return (
-    <div className="note-table-wrap">
-      <table>{children}</table>
-    </div>
+    <>
+      <div className="note-table-wrap" role="region" aria-label="Table, scroll horizontally" tabIndex={0}>
+        <table>{children}</table>
+      </div>
+      <div className="-mt-2 mb-3 flex justify-end">
+        <button
+          type="button"
+          className="btn-quiet min-h-9 !px-2.5 !py-1 text-xs"
+          onClick={() => setExpanded(true)}
+          aria-label="Expand table"
+          title="Open a larger scrollable view of this table"
+        >
+          <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+          Expand
+        </button>
+      </div>
+      {expanded
+        ? createPortal(
+            <div
+              className="fixed inset-0 z-[85] flex items-center justify-center p-3 sm:p-6"
+              role="presentation"
+            >
+              <div
+                className="absolute inset-0 bg-black/50"
+                aria-hidden="true"
+                onClick={() => setExpanded(false)}
+              />
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={titleId}
+                className="border-line bg-surface shadow-[var(--shadow-pop)] relative z-10 flex max-h-[88vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border"
+              >
+                <div className="border-line flex items-center justify-between gap-2 border-b px-4 py-2.5">
+                  <h3 id={titleId} className="text-ink text-sm font-semibold">
+                    Table
+                  </h3>
+                  <button
+                    ref={closeRef}
+                    type="button"
+                    className="btn-ghost min-h-9 !px-3 !py-1.5 text-xs"
+                    onClick={() => setExpanded(false)}
+                    aria-label="Close expanded table"
+                    title="Close (Esc)"
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    Close
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-5">
+                  <div className="note-table-wrap !m-0">
+                    <table>{children}</table>
+                  </div>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
   );
 }
 

@@ -4,9 +4,12 @@
  * Responsibilities:
  * - Build a practice session from self-paced pools (`All questions`,
  *   `Missed only` = currently missed on latest attempt, `Unseen only`), a
- *   session length, Exam vs Instant feedback, and a per-topic checklist.
- * - Persist the builder selections per course (`cg-practice:<courseId>`) and
- *   the chosen feedback mode per created session.
+ *   session length, Exam vs Instant feedback, an optional 60s/question timer,
+ *   and a per-topic checklist.
+ * - Persist the builder selections per course (`cg-practice:<courseId>`), the
+ *   chosen feedback mode per created session, and — when timed mode is on —
+ *   the per-session timer marker (`cg-session-timer:<sessionId>`). Resuming an
+ *   existing session leaves any existing timer marker untouched.
  * - Show scope-aware course stats: mastery ring, full-quiz vs mixed-sample
  *   scores (never a cross-scope best), breakdown chips, and recent sessions
  *   with colored scope pills.
@@ -25,17 +28,21 @@ import { Check } from "lucide-react";
 import { api } from "../api";
 import { MasteryRing, SlidingPill } from "../components/motion";
 import {
+  clearSessionTimer,
   ensureSessionMode,
   filterTopics,
+  formatCountdown,
   formatSessionScore,
   masteryPercent,
   readSavedPractice,
   scopeChipClass,
   scopePillLabel,
   selectedPoolCounts,
+  sessionTimerSeconds,
   weakTopicIds,
   writeSavedPractice,
   writeSessionMode,
+  writeSessionTimer,
 } from "../components/quiz/quizLogic";
 import type {
   PracticeMode,
@@ -98,6 +105,7 @@ export default function QuizPage() {
   const [mode, setMode] = useState<PracticePoolMode>("all");
   const [size, setSize] = useState<PracticeSize>(10);
   const [feedbackMode, setFeedbackMode] = useState<PracticeMode>("exam");
+  const [timed, setTimed] = useState(false);
   const [selectedTopics, setSelectedTopics] = useState<Set<string>>(new Set());
   const [topicSearch, setTopicSearch] = useState("");
   const [topicNotice, setTopicNotice] = useState<string | null>(null);
@@ -117,9 +125,11 @@ export default function QuizPage() {
           setSize(restored.size);
           setSelectedTopics(new Set(restored.topicIds));
           setFeedbackMode(restored.feedback);
+          setTimed(restored.timed);
         } else {
           setSelectedTopics(new Set(validIds));
           setFeedbackMode("exam");
+          setTimed(false);
         }
       }
     } catch (err) {
@@ -133,6 +143,7 @@ export default function QuizPage() {
     setProgress(null);
     setError(null);
     setTopicNotice(null);
+    setTimed(false);
     void loadQuiz();
     let cancelled = false;
     // Course stats are best effort: a progress failure must never block practice.
@@ -156,8 +167,9 @@ export default function QuizPage() {
       size,
       topicIds: [...selectedTopics],
       feedback: feedbackMode,
+      timed,
     });
-  }, [mode, size, selectedTopics, feedbackMode, courseId, payload]);
+  }, [mode, size, selectedTopics, feedbackMode, timed, courseId, payload]);
 
   const availableTopics = useMemo(() => payload?.topics ?? [], [payload]);
   const topicCounts = payload?.topic_counts ?? {};
@@ -257,6 +269,17 @@ export default function QuizPage() {
         ...(size === 0 ? {} : { count: size }),
       });
       writeSessionMode(session.session_id, feedbackMode);
+      if (timed) {
+        // Prefer the backend's actual item count so the marker matches the session.
+        const itemCount =
+          Array.isArray(session.question_ids) && session.question_ids.length > 0
+            ? session.question_ids.length
+            : sessionSize;
+        writeSessionTimer(session.session_id, sessionTimerSeconds(itemCount));
+      } else {
+        // New sessions are untimed; clear any stale marker (resume never calls this).
+        clearSessionTimer(session.session_id);
+      }
       navigate(`/sessions/${session.session_id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -409,6 +432,31 @@ export default function QuizPage() {
               <p className="text-muted mt-2 text-xs leading-relaxed">
                 {activeFeedback.hint}
               </p>
+            </div>
+
+            <div className="mt-5">
+              <p className="eyebrow">Timer</p>
+              <label className="border-line bg-surface2/50 mt-2 flex cursor-pointer items-start gap-2.5 rounded-lg border px-3.5 py-3">
+                <input
+                  type="checkbox"
+                  className="accent-accent mt-0.5 h-4 w-4 shrink-0 rounded"
+                  checked={timed}
+                  aria-label="Timer (60s/question)"
+                  onChange={(e) => setTimed(e.target.checked)}
+                />
+                <span className="min-w-0">
+                  <span className="text-ink block text-sm font-medium">
+                    Timer (60s/question)
+                  </span>
+                  <span className="text-muted mt-0.5 block text-xs leading-relaxed">
+                    {timed
+                      ? `Counts down from ${formatCountdown(
+                          sessionTimerSeconds(sessionSize),
+                        )} for this session and auto-submits at 00:00.`
+                      : "Off — answer at your own pace with no countdown."}
+                  </span>
+                </span>
+              </label>
             </div>
 
             <div className="mt-6">

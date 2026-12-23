@@ -15,6 +15,14 @@ export interface DeadJobGroup {
   sampleError: string | null;
 }
 
+/** One failed source with its raw job error for targeted error lists. */
+export interface DeadSourceSummary {
+  id: string;
+  title: string;
+  error: string | null;
+  kind: RecoveryKind;
+}
+
 /* Messages come from pipeline/asr.py, pipeline/pdf_processing.py and
  * sources/ytdlp.py; patterns stay broad so wording tweaks still match. */
 const ASR_PATTERN =
@@ -74,4 +82,27 @@ export function groupDeadSources(sources: SourceItem[]): DeadJobGroup[] {
     const group = buckets.get(kind);
     return group ? [group] : [];
   });
+}
+
+/**
+ * List failed sources with their titles and raw job errors.
+ *
+ * Used by the Generation status and recovery cards so learners can see which
+ * specific source failed and why before retrying only the dead jobs.
+ *
+ * Args:
+ *   sources: All course sources; non-dead entries are ignored.
+ *
+ * Returns:
+ *   Dead sources in pipeline order with their classified recovery kind.
+ */
+export function listDeadSources(sources: SourceItem[]): DeadSourceSummary[] {
+  return sources
+    .filter((source) => source.job?.state === "dead")
+    .map((source) => ({
+      id: source.id,
+      title: source.title,
+      error: source.job?.error ?? null,
+      kind: classifyJobError(source.job?.error),
+    }));
 }

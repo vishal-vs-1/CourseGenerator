@@ -1,8 +1,10 @@
 """Source ingestion routes: YouTube probes/selection, uploads, retry/delete/file.
 
-Handles adding YouTube videos or playlists, streaming uploads for PDFs,
-videos, audio, and text files, web-article URLs, plus per-source retry,
-deletion, and local-file serving. Upload/store mechanics live in ``media``.
+Handles adding YouTube videos or playlists (duplicate-guarded), streaming
+uploads for PDFs, videos, audio, and text files, web-article URLs, plus
+per-source retry, deletion, and local-file serving. YouTube adds/selection
+reject a URL or video id already registered as a course source. Upload/store
+mechanics live in ``media``.
 
 Boundaries:
 - No pipeline processing; ingestion jobs are queued for the workers.
@@ -17,6 +19,7 @@ import tempfile
 from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import parse_qs, urlparse
 
 from fastapi import APIRouter, File, Form, UploadFile
 from fastapi.responses import FileResponse
@@ -25,6 +28,7 @@ from pydantic import BaseModel, Field
 from ...domain.enums import JobState, SourceKind
 from ...sources.pdf import PdfError, read_toc
 from ...sources.pdf import page_count as pdf_page_count
+from ...sources.playlist_sync import youtube_video_id_from_source
 from ..deps import AppContainer
 from ..media import (
     enqueue_if_idle,
@@ -63,6 +67,52 @@ class _ArticleAdd(BaseModel):
     url: str
 
 
+def _youtube_video_id(location: str) -> str | None:
+    """Extract a YouTube video id from a watch/youtu.be/shorts/embed URL."""
+    cleaned = location.strip()
+    if not cleaned:
+        return None
+    parsed = urlparse(cleaned)
+    host = (parsed.netloc or "").lower()
+    if host.endswith("youtu.be"):
+        candidate = parsed.path.strip("/").split("/")[0]
+        return candidate or None
+    values = parse_qs(parsed.query).get("v")
+    if values and values[0]:
+        return values[0]
+    if host.endswith("youtube.com") or host.endswith("youtube-nocookie.com"):
+        parts = [part for part in parsed.path.split("/") if part]
+        if len(parts) >= 2 and parts[0] in {"shorts", "embed", "live", "v"}:
+            return parts[1]
+    return None
+
+
+def _source_video_id(source: Any) -> str | None:
+    """Best-effort video id for one stored YouTube source."""
+    return youtube_video_id_from_source(source) or _youtube_video_id(source.location)
+
+
+def _reject_duplicate_youtube(
+    container: AppContainer, course_id: str, url: str, video_id: str | None = None
+) -> None:
+    """Raise ValueError when the URL or its video id is already a course source.
+
+    Compares normalized trimmed locations (scheme/case/trailing slash folded
+    for practical duplicates) and extracted video ids so watch?v=, youtu.be,
+    and shorts links for the same video are all caught before creating a
+    duplicate source row.
+    """
+    target_video_id = video_id or _youtube_video_id(url)
+    normalized_url = url.strip().rstrip("/").casefold()
+    for source in container.sources.list(course_id):
+        if source.kind is not SourceKind.YOUTUBE_VIDEO:
+            continue
+        if source.location.strip().rstrip("/").casefold() == normalized_url:
+            raise ValueError("this YouTube video is already in this course")
+        if target_video_id and _source_video_id(source) == target_video_id:
+            raise ValueError("this YouTube video is already in this course")
+
+
 def build_sources_router(container: AppContainer) -> APIRouter:
     """Create the source ingestion/management route group.
 
@@ -83,6 +133,7 @@ def build_sources_router(container: AppContainer) -> APIRouter:
             raise ValueError("no videos found at that URL")
         if len(items) == 1:
             item = items[0]
+            _reject_duplicate_youtube(container, course_id, body.url, item.video_id)
             source = container.sources.add(
                 course_id, SourceKind.YOUTUBE_VIDEO, item.title, body.url
             )
@@ -111,6 +162,14 @@ def build_sources_router(container: AppContainer) -> APIRouter:
     def api_select_youtube(course_id: str, body: _YouTubeSelect) -> dict[str, Any]:
         """Register selected videos now, or queue them in playlist batches."""
         container.courses.get(course_id)
+        existing_ids = {
+            video_id
+            for source in container.sources.list(course_id)
+            if source.kind is SourceKind.YOUTUBE_VIDEO
+            and (video_id := _source_video_id(source)) is not None
+        }
+        if any(video_id in existing_ids for video_id in body.video_ids):
+            raise ValueError("this YouTube video is already in this course")
         return select_playlist(container, course_id, body.url, body.video_ids, body.batch_size)
 
     @router.post("/api/courses/{course_id}/pdf", status_code=201)

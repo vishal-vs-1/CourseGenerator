@@ -2,9 +2,10 @@
 
 Unlike Markdown exports (notes/quiz only), a dump carries everything the
 database knows for a course — sources with segments, topics/subtopics, notes,
-questions with prompt versions and stats, practice sessions with drafts and
-answers — so backup/restore never needs the Markdown files. LLM cache rows are
-excluded (there is no response cache).
+questions with prompt versions and stats, practice sessions with drafts,
+answers, frozen result snapshots, and navigator state — so backup/restore
+never needs the Markdown files. LLM cache rows are excluded (there is no
+response cache).
 """
 
 from __future__ import annotations
@@ -224,6 +225,24 @@ def dump_course(db: Database, course_id: str) -> dict[str, Any]:
         option_orders = _parse_json(row["option_orders_json"], {})
         question_ids = _parse_json(row["question_ids_json"], [])
         scope = _parse_json(row["scope_json"], {})
+        raw_results = row["results_json"]
+        parsed_results: Any = None
+        if raw_results:
+            try:
+                parsed_results = json.loads(raw_results)
+            except ValueError:
+                parsed_results = None
+        if not isinstance(parsed_results, list) or not parsed_results:
+            parsed_results = None
+        raw_flags = row["flags_json"]
+        parsed_flags: Any = []
+        if raw_flags:
+            try:
+                parsed_flags = json.loads(raw_flags)
+            except ValueError:
+                parsed_flags = []
+        if not isinstance(parsed_flags, list):
+            parsed_flags = []
         session_rows.append(
             {
                 "id": row["id"],
@@ -233,6 +252,9 @@ def dump_course(db: Database, course_id: str) -> dict[str, Any]:
                 "option_orders": option_orders,
                 "answers": stored_answers,
                 "draft_answers": draft_answers,
+                "results": parsed_results,
+                "current_index": int(row["current_index"] or 0),
+                "flags": [str(flag) for flag in parsed_flags],
                 "submitted": bool(row["submitted_at"]) or bool(stored_answers),
                 "submitted_at": row["submitted_at"],
                 "created_at": row["created_at"],
@@ -639,11 +661,64 @@ def _import_sessions(
             for old_qid, value in raw_draft.items()
             if str(old_qid) in question_map
         }
+        raw_results = raw.get("results")
+        mapped_results: list[dict[str, Any]] | None = None
+        if isinstance(raw_results, list):
+            remapped: list[dict[str, Any]] = []
+            for item in raw_results:
+                if not isinstance(item, dict):
+                    continue
+                old_question = item.get("question")
+                if not isinstance(old_question, dict):
+                    continue
+                old_qid = str(old_question.get("id") or "")
+                new_qid = question_map.get(old_qid)
+                if new_qid is None:
+                    continue
+                question_payload = dict(old_question)
+                question_payload["id"] = new_qid
+                question_payload["course_id"] = course_id
+                old_topic = old_question.get("topic_id")
+                question_payload["topic_id"] = (
+                    topic_map.get(str(old_topic)) if old_topic is not None else None
+                )
+                remapped.append(
+                    {
+                        "question": question_payload,
+                        "chosen": str(item.get("chosen") or ""),
+                        "correct": bool(item.get("correct")),
+                    }
+                )
+            if remapped:
+                mapped_results = remapped
+        raw_index = raw.get("current_index")
+        current_index = int(raw_index) if isinstance(raw_index, (int, float)) else None
+        raw_flags = raw.get("flags")
+        flags = (
+            [question_map[str(flag)] for flag in raw_flags if str(flag) in question_map]
+            if isinstance(raw_flags, list)
+            else None
+        )
         submitted = bool(raw.get("submitted")) or bool(mapped_answers)
         if submitted:
-            sessions.save_answers(session.id, mapped_answers)
-        elif mapped_draft:
-            sessions.save_draft(session.id, mapped_draft)
+            sessions.save_answers(session.id, mapped_answers, mapped_results)
+            if current_index is not None or flags is not None:
+                db.execute(
+                    "UPDATE quiz_sessions SET current_index = COALESCE(?, current_index),"
+                    " flags_json = COALESCE(?, flags_json) WHERE id = ?",
+                    (
+                        current_index,
+                        json.dumps(flags) if flags is not None else None,
+                        session.id,
+                    ),
+                )
+        elif mapped_draft or current_index is not None or flags is not None:
+            sessions.save_draft(
+                session.id,
+                mapped_draft,
+                current_index=current_index,
+                flags=flags,
+            )
 
 
 def _import_bookmarks(

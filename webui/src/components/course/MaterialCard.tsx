@@ -1,4 +1,4 @@
-/* Course Settings "Material" card: add-material tabs for YouTube/playlists,
+/* Course Materials-tab "Material" card: add-material tabs for YouTube/playlists,
  * PDF books with an optional page range (plus the interactive TOC picker when
  * a PDF is selected), and local video files with optional VTT captions, plus
  * the collapsible source list with search/state filters, progress bar,
@@ -283,7 +283,7 @@ export function MaterialCard({
               </div>
               <p className="text-muted text-xs">
                 No captions? Speech-to-text runs automatically once the ASR model is downloaded in
-                Settings.
+                Global Settings → Speech-to-Text.
               </p>
             </form>
           )}
@@ -324,8 +324,9 @@ export function MaterialCard({
                 type="button"
                 className="btn-ghost !px-3 !py-1.5 text-xs"
                 onClick={() => void onRetryDead()}
+                title="Re-queue only the failed (dead) sources in this course"
               >
-                Retry all failed ({deadCount})
+                Retry {deadCount} failed source{deadCount === 1 ? "" : "s"}
               </button>
             ) : null}
           </div>

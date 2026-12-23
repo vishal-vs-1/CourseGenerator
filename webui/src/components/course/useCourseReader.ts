@@ -1,10 +1,12 @@
 /* Learn-view reader state hook for the course workspace page.
  *
  * Owns focus mode, topic search and bookmark filtering (persisted to
- * localStorage), scroll-spy state, last-visited recording, scroll-to-top on
- * topic switches, keyboard shortcuts (F / [ / ] / K / J), and the "Quiz this
- * topic" session launch. Presentation stays in TopicSidebar, TopicReader, and
- * ReaderRail; CoursePage wires the returned values and callbacks to them. */
+ * localStorage), scroll-spy state, last-visited recording, the topic-switch
+ * scroll fallback (scroll to top only when no saved reading ratio exists;
+ * TopicReader owns restoring saved positions), keyboard shortcuts (F / [ / ]
+ * / K / J), and the "Quiz this topic" session launch. Presentation stays in
+ * TopicSidebar, TopicReader, and ReaderRail; CoursePage wires the returned
+ * values and callbacks to them. */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -13,6 +15,7 @@ import { api } from "../../api";
 import { recordLastVisited } from "../../courseTheme";
 import type { CourseDetail, Note, TopicSummary } from "../../types";
 import type { FallbackPrompt } from "./ModelFallbackModal";
+import { readReadingPosition } from "./readingPosition";
 import type { View } from "./useCourseData";
 import { useScrollSpy } from "./useScrollSpy";
 
@@ -230,12 +233,17 @@ export function useCourseReader({
       });
   }, [courseId, reloadCourse, selectedTopic, showQuickSetup, view]);
 
-  // Switching topics should start at the top of the new reading pane. Polled
-  // detail refreshes keep the same topic id so readers are not interrupted.
+  // Switching topics starts at the saved reading ratio when one exists;
+  // TopicReader restores that position once the note renders. Topics without
+  // a saved ratio start at the top here. Polled detail refreshes keep the same
+  // topic id so readers are not interrupted.
   useEffect(() => {
     if (view !== "learn" || !selectedTopic) return;
-    window.scrollTo({ top: 0, behavior: "auto" });
-  }, [selectedTopic?.id, view]);
+    const savedRatio = readReadingPosition(courseId, selectedTopic.id);
+    if (savedRatio === null || savedRatio <= 0) {
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
+  }, [courseId, selectedTopic?.id, view]);
 
   // Reader keyboard shortcuts: F toggles Focus Mode; [ / K previous topic,
   // ] / J next topic. Ignored while typing in form fields or a modal is open.
@@ -307,9 +315,9 @@ export function useCourseReader({
     }
   }
 
-  /** Switch to Course Settings and scroll to the Visual OCR card. */
+  /** Switch to the Generate tab and scroll to the Visual OCR card. */
   function onOpenVisualSettings() {
-    setView("settings");
+    setView("generate");
     // Give the Settings view a frame to mount before scrolling to the card.
     window.setTimeout(() => {
       document

@@ -51,13 +51,16 @@ export function NoteBody({ note }: { note: Note }) {
   ].join(" ");
 
   return (
-    <div className={`${readerClass} mt-7`}>
+    <div id="note-body" className={`${readerClass} mt-7 scroll-mt-24`}>
       <div className="-mt-1 mb-2 flex justify-end">
         <ReaderControls prefs={prefs} onChange={setPrefs} />
       </div>
 
       {note.summary ? (
-        <p className="text-ink2 border-accent border-l-2 pl-4 text-[1.0625em] leading-[1.7]">
+        <p
+          id="note-summary"
+          className="text-ink2 border-accent scroll-mt-24 border-l-2 pl-4 text-[1.0625em] leading-[1.7]"
+        >
           {note.summary}
         </p>
       ) : null}
@@ -113,7 +116,7 @@ export function NoteBody({ note }: { note: Note }) {
       ) : null}
 
       {examples.length > 0 ? (
-        <section className="mt-11">
+        <section id="note-examples" className="mt-11 scroll-mt-24">
           <div className="flex items-baseline gap-2.5">
             <span className="text-accentink text-[0.75em] font-bold">✦</span>
             <h3 className="text-ink text-[1.25em] leading-snug font-semibold tracking-tight">

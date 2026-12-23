@@ -1,24 +1,29 @@
-/* Dashboard course card with cover art, course-wise stats, and actions.
+/* Dashboard grid course card with cover art, course-wise stats, and actions.
  *
  * Responsibilities:
- * - Render the course cover mosaic (palette + geometric pattern + monogram),
- *   status badge, and optional Draft quiz pill.
+ * - Render the course cover (chosen `cover_color` preset or deterministic
+ *   title palette, geometric pattern, monogram), status badge, favorite/pin
+ *   indicators, and optional Draft quiz pill.
  * - Show honest course-scoped stats: completed topics, mastery percentage,
- *   full-course quiz best score, and quiet missed/unseen counts.
- * - Provide the three-control footer: Open, Practice (when topics exist), and
- *   the overflow actions menu.
+ *   full-course quiz best score, quiet missed/unseen counts, remaining reading
+ *   time, and last-studied timestamp.
+ * - Surface folder membership and processing/failed signals separately from
+ *   the learner status chip (rose left border + "N failed" badge).
+ * - Provide the footer controls: Open, Practice (when topics exist), and the
+ *   overflow actions menu.
  *
  * Boundaries:
- * - Presentational only: navigation paths are built from the course id; delete
- *   is delegated to `onDelete`. Never reads the deprecated cross-scope
- *   `best_score`.
+ * - Presentational only: navigation paths are built from the course id;
+ *   mutations are delegated to `onUpdate`/`onDelete`, and cover colors never
+ *   read `best_score` or force spaced-review UI.
  */
 
+import { AlertTriangle, Clock, Folder, History, LoaderCircle, Pin, Star } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import type { CourseUpdateInput } from "../../api";
 import {
   STATUS_META,
-  coursePalette,
   coursePattern,
   monogram,
   recordLastVisited,
@@ -27,13 +32,26 @@ import type { CourseSummary } from "../../types";
 import { CountUp } from "../motion";
 import { ProgressBar } from "../ui";
 import { CourseMenu } from "./CourseMenu";
+import { coverGradientFor, coverPresetKey } from "./coverPresets";
+import {
+  deriveCourseSignals,
+  formatLastStudied,
+  formatRemainingReading,
+} from "./librarySignals";
+import type { CourseSignals } from "./librarySignals";
 
 /** Props for {@link CourseCard}. */
 export interface CourseCardProps {
-  /** Course summary carrying scope-aware stats. */
+  /** Course summary carrying scope-aware stats and library metadata. */
   course: CourseSummary;
   /** Delete handler forwarded to the overflow menu. */
   onDelete: (courseId: string) => Promise<void> | void;
+  /** Apply one course PATCH (favorite, rename, folder, cover, archive, pin). */
+  onUpdate: (courseId: string, patch: CourseUpdateInput) => Promise<void>;
+  /** Precomputed processing/failed signals; derived locally when omitted. */
+  signals?: CourseSignals;
+  /** Existing folder names suggested in the menu's move-to-folder input. */
+  knownFolders?: string[];
 }
 
 /** Format a count with a simple English plural suffix. */
@@ -47,14 +65,24 @@ function plural(count: number, singular: string): string {
  * Args:
  *   course: Course summary with scope-aware learning stats.
  *   onDelete: Async delete handler for the overflow menu.
+ *   onUpdate: Async course PATCH handler for menu actions.
+ *   signals: Optional precomputed processing/failed signals.
+ *   knownFolders: Folder suggestions for the overflow menu.
  *
  * Returns:
  *   An `<article>` card ready to sit inside the staggered grid.
  */
-export function CourseCard({ course, onDelete }: CourseCardProps) {
+export function CourseCard({
+  course,
+  onDelete,
+  onUpdate,
+  signals,
+  knownFolders = [],
+}: CourseCardProps) {
+  const state = signals ?? deriveCourseSignals(course, []);
   const meta = STATUS_META[course.status];
-  const palette = coursePalette(course.title);
   const pattern = coursePattern(course.title);
+  const folder = course.folder?.trim() || null;
   const completedPct = course.topic_count
     ? Math.round((course.completed_topics / course.topic_count) * 100)
     : 0;
@@ -63,15 +91,16 @@ export function CourseCard({ course, onDelete }: CourseCardProps) {
   const showUnseen =
     unseen > 0 &&
     (course.status !== "not_started" || course.questions_seen > 0 || course.has_draft_session);
+  const remainingLabel = formatRemainingReading(course.remaining_read_minutes);
+  const lastStudiedLabel = formatLastStudied(course.last_studied_at);
+  const hasChips = Boolean(folder) || state.processing || state.failedCount > 0;
 
   // Opening/practicing from the card clears the saved topic pointer, matching
   // the previous dashboard behavior while course pages record real topic visits.
   const clearTopicPointer = () =>
     recordLastVisited(course.id, { topicId: null, topicTitle: null });
 
-  const coverStyle = {
-    backgroundImage: `radial-gradient(110% 130% at 10% 0%, rgb(255 255 255 / 0.22), transparent 55%), radial-gradient(90% 110% at 100% 100%, rgb(0 0 0 / 0.28), transparent 60%), linear-gradient(135deg, ${palette.from}, ${palette.to})`,
-  };
+  const coverStyle = { backgroundImage: coverGradientFor(course.title, course.cover_color) };
   const patternStyle = {
     backgroundImage: pattern.backgroundImage,
     backgroundSize: pattern.backgroundSize,
@@ -82,11 +111,23 @@ export function CourseCard({ course, onDelete }: CourseCardProps) {
   };
 
   return (
-    <article className="panel panel-hover group flex h-full flex-col">
+    <article
+      className="panel panel-hover group flex h-full flex-col"
+      data-view="grid"
+      data-course-id={course.id}
+      data-failed={state.failedCount > 0 ? "true" : undefined}
+      // Inline style guarantees the rose failure edge overrides the panel border.
+      style={
+        state.failedCount > 0
+          ? { borderLeftWidth: "3px", borderLeftColor: "var(--rose-ink)" }
+          : undefined
+      }
+    >
       {/* Cover clips its own children so the overflow menu below is never cut off. */}
       <div
         className="relative h-24 shrink-0 overflow-hidden rounded-t-[13px]"
         style={coverStyle}
+        data-cover-preset={coverPresetKey(course.cover_color)}
       >
         <div
           className="pointer-events-none absolute -inset-3 opacity-90 transition-transform duration-500 ease-out motion-safe:group-hover:-translate-y-0.5 motion-safe:group-hover:scale-105"
@@ -116,12 +157,36 @@ export function CourseCard({ course, onDelete }: CourseCardProps) {
             Draft quiz
           </span>
         ) : null}
-        <span
-          className={`chip ${meta.chip} absolute top-2.5 right-3 shadow-sm`}
-          style={{ backgroundColor: "var(--surface)" }}
-        >
-          {meta.label}
-        </span>
+        <div className="absolute top-2.5 right-3 flex items-center gap-1.5">
+          {course.pinned ? (
+            <span
+              role="img"
+              aria-label="Pinned"
+              title="Pinned"
+              className="flex h-5 w-5 items-center justify-center rounded-full shadow-sm"
+              style={{ backgroundColor: "var(--surface)", color: "var(--accent-ink)" }}
+            >
+              <Pin className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+            </span>
+          ) : null}
+          {course.favorite ? (
+            <span
+              role="img"
+              aria-label="Favorite"
+              title="Favorite"
+              className="flex h-5 w-5 items-center justify-center rounded-full shadow-sm"
+              style={{ backgroundColor: "var(--surface)", color: "var(--amber-ink)" }}
+            >
+              <Star className="h-3 w-3 fill-current" strokeWidth={2} aria-hidden="true" />
+            </span>
+          ) : null}
+          <span
+            className={`chip ${meta.chip} shadow-sm`}
+            style={{ backgroundColor: "var(--surface)" }}
+          >
+            {meta.label}
+          </span>
+        </div>
       </div>
 
       <div className="flex flex-1 flex-col p-4 pt-3.5">
@@ -132,6 +197,34 @@ export function CourseCard({ course, onDelete }: CourseCardProps) {
         >
           {course.title}
         </Link>
+
+        {hasChips ? (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {folder ? (
+              <span className="chip tint-neutral !px-2 !py-0 text-[10px]">
+                <Folder className="h-3 w-3" strokeWidth={1.9} aria-hidden="true" />
+                {folder}
+              </span>
+            ) : null}
+            {state.processing ? (
+              <span className="chip tint-sky !px-2 !py-0 text-[10px]">
+                <LoaderCircle
+                  className="h-3 w-3 animate-spin"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+                Processing
+              </span>
+            ) : null}
+            {state.failedCount > 0 ? (
+              <span className="chip tint-rose !px-2 !py-0 text-[10px]">
+                <AlertTriangle className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                {state.failedCount} failed
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+
         <p className="text-muted mt-1 text-xs tabular-nums">
           {plural(course.topic_count, "topic")} · {plural(course.source_count, "source")} ·{" "}
           {plural(course.question_count, "question")}
@@ -183,6 +276,24 @@ export function CourseCard({ course, onDelete }: CourseCardProps) {
           ) : null}
         </div>
 
+        <div className="text-muted mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tabular-nums">
+          {remainingLabel ? (
+            <>
+              <span className="inline-flex items-center gap-1">
+                <Clock className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                {remainingLabel}
+              </span>
+              <span className="text-faint" aria-hidden="true">
+                ·
+              </span>
+            </>
+          ) : null}
+          <span className="inline-flex items-center gap-1">
+            <History className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            {lastStudiedLabel}
+          </span>
+        </div>
+
         {/* Flexible spacer keeps footers aligned while guaranteeing a minimum gap. */}
         <div className="min-h-3 flex-1" aria-hidden="true" />
 
@@ -203,7 +314,19 @@ export function CourseCard({ course, onDelete }: CourseCardProps) {
               Practice
             </Link>
           ) : null}
-          <CourseMenu courseId={course.id} courseTitle={course.title} onDelete={onDelete} />
+          <CourseMenu
+            courseId={course.id}
+            courseTitle={course.title}
+            favorite={course.favorite}
+            pinned={course.pinned}
+            archived={course.archived}
+            folder={folder}
+            coverColor={course.cover_color}
+            knownFolders={knownFolders}
+            onUpdate={onUpdate}
+            onDelete={onDelete}
+            placement="down"
+          />
         </div>
       </div>
     </article>

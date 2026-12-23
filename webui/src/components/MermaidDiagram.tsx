@@ -1,11 +1,13 @@
-/* Inline Mermaid diagram renderer with a hover toolbar, zoom lightbox, and a
- * graceful raw-source fallback. Mermaid is loaded lazily through a dynamic
- * import so the initial SPA bundle stays small; rendering is locked down with
- * securityLevel "strict" and re-runs with CSS-token themes whenever the app's
- * [data-theme] attribute changes. Parse failures never crash the reader. */
+/* Inline Mermaid diagram renderer with a hover toolbar, zoom lightbox,
+ * fullscreen toggle, SVG download, and a graceful raw-source fallback. Mermaid
+ * is loaded lazily through a dynamic import so the initial SPA bundle stays
+ * small; rendering is locked down with securityLevel "strict" and re-runs with
+ * CSS-token themes whenever the app's [data-theme] attribute changes. Parse
+ * failures never crash the reader. */
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Download, Maximize2, Minimize2 } from "lucide-react";
 
 import { useCopyFeedback } from "./clipboard";
 
@@ -142,7 +144,51 @@ function firstLine(message: string): string {
   return line.length > 120 ? `${line.slice(0, 117)}…` : line;
 }
 
-/** Fullscreen zoom lightbox with +/- buttons, keys, wheel/pinch, and Esc close. */
+/**
+ * Build a filesystem-safe `.svg` filename from an optional diagram caption.
+ *
+ * Args:
+ *   caption: Diagram caption text, if any.
+ *
+ * Returns:
+ *   `diagram-<slug>.svg` when the caption has usable characters, else `diagram.svg`.
+ */
+export function svgFilename(caption?: string): string {
+  const slug = (caption ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  return slug ? `diagram-${slug}.svg` : "diagram.svg";
+}
+
+/**
+ * Trigger a browser download of a rendered Mermaid SVG through a Blob URL.
+ *
+ * Args:
+ *   svg: Rendered SVG markup (already sanitized by Mermaid strict mode).
+ *   filename: Download filename, usually from {@link svgFilename}.
+ */
+export function downloadSvgFile(svg: string, filename: string): void {
+  try {
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    // Revoke on the next tick so the browser can start the download first.
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  } catch {
+    // Download is a convenience action; a blocked Blob URL must not break reading.
+  }
+}
+
+/** Fullscreen zoom lightbox with +/-, reset, fullscreen toggle, download, and Esc close. */
 function MermaidZoomModal({
   svg,
   caption,
@@ -153,8 +199,10 @@ function MermaidZoomModal({
   onClose: () => void;
 }) {
   const [zoom, setZoom] = useState(1);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const lightboxRef = useRef<HTMLDivElement>(null);
 
   // Lock page scroll, focus the close button, and wire keyboard zoom/close.
   useEffect(() => {
@@ -163,7 +211,12 @@ function MermaidZoomModal({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        // In browser fullscreen, Esc first leaves fullscreen, then closes.
+        if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
+          void document.exitFullscreen().catch(() => undefined);
+        } else {
+          onClose();
+        }
       } else if (event.key === "+" || event.key === "=") {
         event.preventDefault();
         setZoom((value) => clampZoom(value * ZOOM_STEP));
@@ -183,6 +236,20 @@ function MermaidZoomModal({
     };
   }, [onClose]);
 
+  // Track native fullscreen state and leave fullscreen if the modal unmounts.
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsFullscreen(document.fullscreenElement === lightboxRef.current);
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
+        void document.exitFullscreen().catch(() => undefined);
+      }
+    };
+  }, []);
+
   // Ctrl/Cmd + wheel (and trackpad pinch) zooms; plain wheel keeps scrolling.
   useEffect(() => {
     const node = viewportRef.current;
@@ -196,21 +263,44 @@ function MermaidZoomModal({
     return () => node.removeEventListener("wheel", onWheel);
   }, []);
 
+  function toggleFullscreen() {
+    const element = lightboxRef.current;
+    if (!element) return;
+    if (document.fullscreenElement) {
+      if (typeof document.exitFullscreen === "function") {
+        void document.exitFullscreen().catch(() => undefined);
+      }
+      return;
+    }
+    // jsdom and older browsers may not implement the Fullscreen API.
+    if (typeof element.requestFullscreen === "function") {
+      void element.requestFullscreen().catch(() => undefined);
+    }
+  }
+
   const label = caption ? `Diagram zoom: ${caption}` : "Diagram zoom";
 
   // Mermaid renders with securityLevel "strict", which escapes labels and
   // strips unsafe links; its SVG string is the only way to embed the diagram.
   return createPortal(
-    <div className="mermaid-lightbox" role="dialog" aria-modal="true" aria-label={label}>
-      <div className="mermaid-lightbox-bar">
+    <div
+      ref={lightboxRef}
+      className="mermaid-lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label={label}
+    >
+      <div className="mermaid-lightbox-bar flex-wrap">
         <span className="text-ink shrink-0 text-xs font-semibold tracking-tight">Diagram</span>
         {caption ? (
-          <span className="text-muted min-w-0 truncate text-xs italic">{caption}</span>
+          <span className="text-muted min-w-0 max-w-full flex-1 truncate text-xs italic">
+            {caption}
+          </span>
         ) : null}
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1">
           <button
             type="button"
-            className="btn-ghost !px-2 !py-1 text-xs"
+            className="btn-ghost min-h-9 !px-2 !py-1 text-xs"
             onClick={() => setZoom((value) => clampZoom(value / ZOOM_STEP))}
             aria-label="Zoom out"
             title="Zoom out (-)"
@@ -225,7 +315,7 @@ function MermaidZoomModal({
           </span>
           <button
             type="button"
-            className="btn-ghost !px-2 !py-1 text-xs"
+            className="btn-ghost min-h-9 !px-2 !py-1 text-xs"
             onClick={() => setZoom((value) => clampZoom(value * ZOOM_STEP))}
             aria-label="Zoom in"
             title="Zoom in (+)"
@@ -234,16 +324,42 @@ function MermaidZoomModal({
           </button>
           <button
             type="button"
-            className="btn-quiet text-xs"
+            className="btn-quiet min-h-9 text-xs"
             onClick={() => setZoom(1)}
+            aria-label="Reset zoom"
             title="Reset zoom (0)"
           >
             Reset
           </button>
           <button
+            type="button"
+            className="btn-ghost min-h-9 !px-2 !py-1 text-xs"
+            onClick={toggleFullscreen}
+            aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+            aria-pressed={isFullscreen}
+            title={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline">{isFullscreen ? "Exit full" : "Fullscreen"}</span>
+          </button>
+          <button
+            type="button"
+            className="btn-ghost min-h-9 !px-2 !py-1 text-xs"
+            onClick={() => downloadSvgFile(svg, svgFilename(caption))}
+            aria-label="Download SVG"
+            title="Download diagram as SVG"
+          >
+            <Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <span className="hidden sm:inline">SVG</span>
+          </button>
+          <button
             ref={closeRef}
             type="button"
-            className="btn-ghost !px-2.5 !py-1 text-xs"
+            className="btn-ghost min-h-9 !px-2.5 !py-1 text-xs"
             onClick={onClose}
             aria-label="Close zoom view"
             title="Close (Esc)"
@@ -258,7 +374,7 @@ function MermaidZoomModal({
         onDoubleClick={() => setZoom((value) => (value === 1 ? 1.6 : 1))}
       >
         <div
-          className="mermaid-lightbox-canvas"
+          className="mermaid-lightbox-canvas motion-reduce:transition-none"
           style={{ transform: `scale(${zoom})` }}
           dangerouslySetInnerHTML={{ __html: svg }}
         />
@@ -404,15 +520,24 @@ export function MermaidDiagram({ code, caption }: { code: string; caption?: stri
         <div className="mermaid-toolbar flex flex-wrap items-center justify-end gap-0.5">
           <button
             type="button"
-            className="btn-quiet !px-2 !py-0.5 text-[11px]"
+            className="btn-quiet min-h-8 !px-2 !py-0.5 text-[11px]"
             onClick={() => setZoomOpen(true)}
-            title="Open zoomed view"
+            aria-label="Expand diagram"
+            title="Open fullscreen zoom view"
           >
-            Zoom
+            Expand
           </button>
           <button
             type="button"
-            className="btn-quiet !px-2 !py-0.5 text-[11px]"
+            className="btn-quiet min-h-8 !px-2 !py-0.5 text-[11px]"
+            onClick={() => downloadSvgFile(state.svg, svgFilename(caption))}
+            title="Download diagram as SVG"
+          >
+            Download SVG
+          </button>
+          <button
+            type="button"
+            className="btn-quiet min-h-8 !px-2 !py-0.5 text-[11px]"
             onClick={() => copySvg(state.svg)}
             title="Copy diagram as SVG"
           >
@@ -424,7 +549,7 @@ export function MermaidDiagram({ code, caption }: { code: string; caption?: stri
           </button>
           <button
             type="button"
-            className="btn-quiet !px-2 !py-0.5 text-[11px]"
+            className="btn-quiet min-h-8 !px-2 !py-0.5 text-[11px]"
             onClick={() => copySource(code)}
             title="Copy Mermaid source"
           >
@@ -436,7 +561,7 @@ export function MermaidDiagram({ code, caption }: { code: string; caption?: stri
           </button>
           <button
             type="button"
-            className="btn-quiet !px-2 !py-0.5 text-[11px]"
+            className="btn-quiet min-h-8 !px-2 !py-0.5 text-[11px]"
             aria-pressed={showSource}
             onClick={() => setShowSource((value) => !value)}
             title="Toggle Mermaid source"

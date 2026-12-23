@@ -1,16 +1,25 @@
 /**
- * SessionPage — runs one practice session: question card, draft autosave,
- * optional instant feedback, keyboard shortcuts, and final submission to the
- * results route.
+ * SessionPage — runs one practice session: question card, reliable draft
+ * autosave, optional instant feedback, question navigator, optional timer,
+ * keyboard shortcuts, submission summary, and final submission to results.
  *
  * Responsibilities:
- * - Load a session (redirecting submitted sessions to results) and autosave
- *   answers as drafts every 450ms.
+ * - Load a session (redirecting submitted sessions to results), restore the
+ *   backend `current_index`, draft answers, and flagged question ids, and
+ *   persist every edit through a serialized DraftSaveQueue (choice/flag/nav
+ *   edits save immediately; short-answer typing debounces 200 ms). Pending
+ *   drafts flush on unmount, Exit, pagehide, visibility hidden, and Submit.
+ * - Surface draft save failures with "Draft not saved" + Retry without ever
+ *   discarding local answers.
+ * - Treat whitespace-only answers as blank via `isAnswered` everywhere.
+ * - Support clearing an answer (resetting instant-feedback reveal/lock),
+ *   flagging questions, reporting broken questions, and jumping to topic notes.
  * - In instant feedback mode, compare the chosen answer locally using the same
  *   rules as the backend and reveal correctness/explanation without submitting.
- *   Mastery stays driven by the backend's latest-attempt grading on submit.
- * - Only the final Submit action calls `submitResults` (answers only) and
- *   advances stats.
+ * - Show a submission summary modal with answered/unanswered/flagged counts
+ *   and an unanswered warning before calling `submitResults` (answers only).
+ * - When a `cg-session-timer:<sessionId>` marker exists, count down mm:ss and
+ *   auto-submit once at 0; untimed sessions show no timer.
  * - Animate question changes directionally (forward from the right, back from
  *   the left) and spring-check selections, settling instantly under reduced
  *   motion.
@@ -24,10 +33,26 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import type { Variants } from "framer-motion";
+import { Clock, Flag } from "lucide-react";
 
 import { api } from "../api";
-import { EASE_OUT_EXPO } from "../components/motion";
-import { answersMatch, readSessionMode } from "../components/quiz/quizLogic";
+import { AnimatedModal, EASE_OUT_EXPO } from "../components/motion";
+import { DraftSaveQueue } from "../components/quiz/draftSaveQueue";
+import type { DraftSaveStatus } from "../components/quiz/draftSaveQueue";
+import { QuestionNavigator } from "../components/quiz/QuestionNavigator";
+import { ReportQuestionButton } from "../components/quiz/ReportQuestionButton";
+import {
+  answersMatch,
+  clearSessionTimer,
+  formatCountdown,
+  isAnswered,
+  nextUnansweredIndex,
+  readSessionMode,
+  readSessionTimer,
+  resolveInitialIndex,
+  sanitizeAnswers,
+  writeSessionTimer,
+} from "../components/quiz/quizLogic";
 import type { PracticeMode } from "../components/quiz/quizLogic";
 import { ErrorBanner, ProgressBar, Spinner } from "../components/ui";
 import type { SessionItem } from "../types";
@@ -82,34 +107,55 @@ export default function SessionPage() {
   const index = nav.index;
   const direction = nav.direction;
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [flags, setFlags] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [draftState, setDraftState] = useState<"idle" | "saving" | "saved">("idle");
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [draftState, setDraftState] = useState<DraftSaveStatus>("idle");
+  const [draftError, setDraftError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [feedbackMode, setFeedbackMode] = useState<PracticeMode>(() =>
     sessionId ? readSessionMode(sessionId) : "exam",
   );
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
-  const firstAnswersRender = useRef(true);
+  const [timerRemaining, setTimerRemaining] = useState<number | null>(null);
+
   const submittingRef = useRef(false);
-  const submitRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const submittedRef = useRef(false);
+  const autoSubmittedRef = useRef(false);
   const draftSessionRef = useRef<string | null>(null);
+  const queueRef = useRef<DraftSaveQueue | null>(null);
+  const answersRef = useRef<Record<string, string>>({});
+  const flagsRef = useRef<string[]>([]);
+  const indexRef = useRef(0);
+  const submitRef = useRef<() => void>(() => undefined);
+  const autoSubmitRef = useRef<() => Promise<void>>(() => Promise.resolve());
 
   useEffect(() => {
-    firstAnswersRender.current = true;
     submittingRef.current = false;
+    submittedRef.current = false;
+    autoSubmittedRef.current = false;
     draftSessionRef.current = null;
+    queueRef.current?.dispose();
+    queueRef.current = null;
     setSubmitted(false);
     setSubmitting(false);
-    setConfirming(false);
+    setSummaryOpen(false);
     setError(null);
     setItems(null);
     setNav({ index: 0, direction: 0 });
     setDraftState("idle");
+    setDraftError(null);
     setAnswers({});
+    answersRef.current = {};
+    setFlags([]);
+    flagsRef.current = [];
+    indexRef.current = 0;
     setRevealed({});
+    setTimerRemaining(null);
     const mode = sessionId ? readSessionMode(sessionId) : "exam";
     setFeedbackMode(mode);
+    // Read the timer marker before loading so untimed sessions never flash a timer.
+    const timerMarker = sessionId ? readSessionTimer(sessionId) : null;
     let cancelled = false;
     api
       .getSession(sessionId)
@@ -117,24 +163,58 @@ export default function SessionPage() {
         if (cancelled) return;
         // Submitted sessions are read-only; send the learner to results.
         if (data.submitted) {
+          submittedRef.current = true;
           setSubmitted(true);
+          clearSessionTimer(sessionId);
           navigate(`/sessions/${sessionId}/results`, { replace: true });
           return;
         }
-        const draft = data.draft_answers ?? {};
+        const draft = sanitizeAnswers(data.draft_answers ?? {});
+        const questionIds = data.items.map((item) => item.question.id);
+        const validIds = new Set(questionIds);
+        const uniqueFlags: string[] = [];
+        for (const id of Array.isArray(data.flags) ? data.flags : []) {
+          if (typeof id === "string" && validIds.has(id) && !uniqueFlags.includes(id)) {
+            uniqueFlags.push(id);
+          }
+        }
+        const restoredIndex = resolveInitialIndex(data.current_index, questionIds, draft);
         if (mode === "instant") {
           // Choice answers restored from a draft were already revealed when picked.
           const restoredRevealed: Record<string, boolean> = {};
           for (const item of data.items) {
-            if (item.question.type !== "short" && (draft[item.question.id] ?? "") !== "") {
+            if (
+              item.question.type !== "short" &&
+              isAnswered(draft[item.question.id])
+            ) {
               restoredRevealed[item.question.id] = true;
             }
           }
           setRevealed(restoredRevealed);
         }
+        answersRef.current = draft;
+        flagsRef.current = uniqueFlags;
+        indexRef.current = restoredIndex;
         draftSessionRef.current = sessionId;
+        queueRef.current = new DraftSaveQueue({
+          save: (snapshot) =>
+            api.saveDraft(sessionId, snapshot.answers, {
+              current_index: snapshot.currentIndex,
+              flags: snapshot.flags,
+            }),
+          onStatus: (status, saveError) => {
+            // Ignore stale callbacks if this queue belongs to a previous session.
+            if (draftSessionRef.current !== sessionId) return;
+            setDraftState(status);
+            setDraftError(saveError);
+          },
+          debounceMs: 200,
+        });
         setItems(data.items);
         setAnswers(draft);
+        setFlags(uniqueFlags);
+        setNav({ index: restoredIndex, direction: 0 });
+        if (timerMarker !== null) setTimerRemaining(timerMarker);
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err));
@@ -144,101 +224,225 @@ export default function SessionPage() {
     };
   }, [navigate, sessionId]);
 
-  /* Autosave in-progress answers so a refresh or exit never loses work. */
+  /* Flush pending drafts when the tab is hidden, closed, or the route unmounts. */
   useEffect(() => {
-    if (!items || submitted || draftSessionRef.current !== sessionId) return;
-    if (firstAnswersRender.current) {
-      firstAnswersRender.current = false;
-      return;
+    function flushPending() {
+      void queueRef.current?.flush();
     }
-    setDraftState("saving");
-    const timer = window.setTimeout(() => {
-      api
-        .saveDraft(sessionId, answers)
-        .then(() => setDraftState("saved"))
-        .catch(() => setDraftState("idle"));
-    }, 450);
-    return () => window.clearTimeout(timer);
-  }, [answers, items, sessionId, submitted]);
+    function onVisibility() {
+      if (document.visibilityState === "hidden") flushPending();
+    }
+    window.addEventListener("pagehide", flushPending);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", flushPending);
+      document.removeEventListener("visibilitychange", onVisibility);
+      // dispose() fires one last save for unsaved edits and suppresses state
+      // updates so an unmounted page never calls setState.
+      queueRef.current?.dispose();
+      queueRef.current = null;
+      draftSessionRef.current = null;
+    };
+  }, [sessionId]);
 
-  const current = items && items.length > 0 ? items[Math.min(index, items.length - 1)] : null;
+  /** Queue the latest complete draft snapshot for persistence. */
+  const enqueueDraft = useCallback(
+    (
+      patch: {
+        answers?: Record<string, string>;
+        currentIndex?: number;
+        flags?: string[];
+      },
+      immediate: boolean,
+    ) => {
+      const queue = queueRef.current;
+      if (!queue || submittedRef.current) return;
+      queue.update(
+        {
+          answers: sanitizeAnswers(patch.answers ?? answersRef.current),
+          currentIndex: patch.currentIndex ?? indexRef.current,
+          flags: patch.flags ?? flagsRef.current,
+        },
+        { immediate },
+      );
+    },
+    [],
+  );
+
+  const current =
+    items && items.length > 0 ? items[Math.min(index, items.length - 1)] : null;
   const question = current?.question ?? null;
   const chosen = question ? (answers[question.id] ?? "") : "";
   const instant = feedbackMode === "instant";
   const isRevealed = instant && question ? Boolean(revealed[question.id]) : false;
   const isAnswerCorrect = isRevealed && question ? answersMatch(question, chosen) : false;
   const answeredCount = useMemo(
-    () => (items ?? []).filter((item) => (answers[item.question.id] ?? "") !== "").length,
+    () => (items ?? []).filter((item) => isAnswered(answers[item.question.id])).length,
     [items, answers],
   );
   const unanswered = (items?.length ?? 0) - answeredCount;
+  const flaggedCount = useMemo(() => {
+    if (!items) return 0;
+    const flagSet = new Set(flags);
+    return items.reduce(
+      (count, item) => count + (flagSet.has(item.question.id) ? 1 : 0),
+      0,
+    );
+  }, [items, flags]);
   const isLast = items ? index === items.length - 1 : false;
+  const isCurrentFlagged = question ? flags.includes(question.id) : false;
+  const hasTimer = timerRemaining !== null;
 
   const go = useCallback(
     (next: number) => {
-      if (!items) return;
+      if (!items || items.length === 0) return;
+      const clamped = Math.max(0, Math.min(items.length - 1, next));
+      if (clamped === indexRef.current) return;
+      indexRef.current = clamped;
       setNav((prev) => {
-        const clamped = Math.max(0, Math.min(items.length - 1, next));
         if (clamped === prev.index) return prev;
         return { index: clamped, direction: clamped > prev.index ? 1 : -1 };
       });
+      enqueueDraft({ currentIndex: clamped }, true);
     },
-    [items],
+    [enqueueDraft, items],
   );
 
   const chooseOption = useCallback(
     (questionId: string, option: string) => {
       // Instant feedback locks the answer once revealed so the score stays honest.
       if (instant && revealed[questionId]) return;
-      setAnswers((prev) => ({ ...prev, [questionId]: option }));
-      setConfirming(false);
+      const nextAnswers = { ...answersRef.current, [questionId]: option };
+      answersRef.current = nextAnswers;
+      setAnswers(nextAnswers);
+      setSummaryOpen(false);
       if (instant) setRevealed((prev) => ({ ...prev, [questionId]: true }));
+      enqueueDraft({ answers: nextAnswers }, true);
     },
-    [instant, revealed],
+    [enqueueDraft, instant, revealed],
   );
+
+  /** Update a typed short answer locally and debounce the draft save (200 ms). */
+  function onShortChange(questionId: string, value: string): void {
+    if (instant && revealed[questionId]) return;
+    const nextAnswers = { ...answersRef.current, [questionId]: value };
+    answersRef.current = nextAnswers;
+    setAnswers(nextAnswers);
+    setSummaryOpen(false);
+    enqueueDraft({ answers: nextAnswers }, false);
+  }
 
   /** Reveal local correctness/explanation for a typed short answer. */
   function onCheckShort() {
-    if (!question || !instant || isRevealed || chosen.trim() === "") return;
+    if (!question || !instant || isRevealed) return;
+    if (!isAnswered(answersRef.current[question.id])) return;
     setRevealed((prev) => ({ ...prev, [question.id]: true }));
-    setConfirming(false);
+    setSummaryOpen(false);
   }
 
-  async function onSubmit() {
-    // Synchronous guard so repeated Enter/click cannot submit twice.
-    if (submittingRef.current) return;
-    if (unanswered > 0 && !confirming) {
-      setConfirming(true);
-      return;
-    }
+  /** Remove the current answer and unlock instant feedback for a fresh attempt. */
+  function clearAnswer() {
+    if (!question) return;
+    const nextAnswers = { ...answersRef.current };
+    delete nextAnswers[question.id];
+    answersRef.current = nextAnswers;
+    setAnswers(nextAnswers);
+    setRevealed((prev) => {
+      if (!(question.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[question.id];
+      return next;
+    });
+    setSummaryOpen(false);
+    enqueueDraft({ answers: nextAnswers }, true);
+  }
+
+  /** Toggle the review flag for one question and persist the flags list. */
+  function toggleFlag(questionId: string) {
+    const nextFlags = flagsRef.current.includes(questionId)
+      ? flagsRef.current.filter((id) => id !== questionId)
+      : [...flagsRef.current, questionId];
+    flagsRef.current = nextFlags;
+    setFlags(nextFlags);
+    enqueueDraft({ flags: nextFlags }, true);
+  }
+
+  /** Jump to the next unanswered question (wrapping) when one exists. */
+  function goToNextUnanswered() {
+    if (!items) return;
+    const ids = items.map((item) => item.question.id);
+    const target = nextUnansweredIndex(ids, answersRef.current, indexRef.current);
+    if (target >= 0) go(target);
+  }
+
+  /** Open the pre-submission summary modal and flush pending draft edits. */
+  const openSummary = useCallback(() => {
+    if (submittingRef.current || submittedRef.current) return;
+    void queueRef.current?.flush();
+    setSummaryOpen(true);
+  }, []);
+
+  /** Submit the latest answers once, guarded against double-clicks and timers. */
+  const performSubmit = useCallback(async () => {
+    if (submittingRef.current || submittedRef.current) return;
     submittingRef.current = true;
     setSubmitting(true);
     setError(null);
+    setSummaryOpen(false);
     try {
+      // Flush any debounced draft edit before grading; failures do not block submit.
+      await queueRef.current?.flush();
+      const payloadAnswers = sanitizeAnswers(answersRef.current);
       // Mastery is graded server-side from answers alone; no ratings are sent.
-      const result = await api.submitResults(sessionId, answers);
+      const result = await api.submitResults(sessionId, payloadAnswers);
       try {
         sessionStorage.setItem(`results:${sessionId}`, JSON.stringify(result.results));
       } catch {
         // Cache is optional; ResultsPage refetches when sessionStorage is blocked.
       }
+      clearSessionTimer(sessionId);
+      submittedRef.current = true;
       navigate(`/sessions/${sessionId}/results`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       submittingRef.current = false;
       setSubmitting(false);
-      setConfirming(false);
     }
-  }
+  }, [navigate, sessionId]);
 
-  /* Keep the keyboard listener on the latest submit closure. */
+  /* Keep callbacks fresh for the keyboard listener and countdown timer. */
   useEffect(() => {
-    submitRef.current = onSubmit;
+    submitRef.current = openSummary;
+    autoSubmitRef.current = performSubmit;
   });
 
-  /* Keyboard: arrows move, digits pick, Enter goes next or triggers submit. */
+  /* Countdown ticks once per second only when a timer marker exists. */
   useEffect(() => {
-    if (!current || !question) return;
+    if (!hasTimer || !items || submitted) return;
+    const interval = window.setInterval(() => {
+      setTimerRemaining((prev) => (prev === null ? null : Math.max(0, prev - 1)));
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [hasTimer, items, submitted]);
+
+  /* Persist remaining seconds so a refresh resumes the countdown; clear at 0. */
+  useEffect(() => {
+    if (timerRemaining === null || draftSessionRef.current !== sessionId) return;
+    if (timerRemaining > 0) writeSessionTimer(sessionId, timerRemaining);
+    else clearSessionTimer(sessionId);
+  }, [timerRemaining, sessionId]);
+
+  /* Auto-submit exactly once when the countdown reaches zero. */
+  useEffect(() => {
+    if (timerRemaining !== 0 || !items || submitted) return;
+    if (autoSubmittedRef.current) return;
+    autoSubmittedRef.current = true;
+    void autoSubmitRef.current();
+  }, [timerRemaining, items, submitted]);
+
+  /* Keyboard: arrows move, digits pick, Enter goes next or opens submit summary. */
+  useEffect(() => {
+    if (!current || !question || summaryOpen) return;
     const options = current.options;
     const questionId = question.id;
     function onKey(event: KeyboardEvent) {
@@ -261,7 +465,7 @@ export default function SessionPage() {
         // Focused buttons/links keep native Enter activation (picking, pills, nav).
         if (target?.closest("button, a, [role='button']")) return;
         event.preventDefault();
-        if (isLast) void submitRef.current();
+        if (isLast) submitRef.current();
         else go(index + 1);
       } else {
         const slot = "123456789".indexOf(event.key);
@@ -272,7 +476,7 @@ export default function SessionPage() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [chooseOption, current, go, index, isLast, question]);
+  }, [chooseOption, current, go, index, isLast, question, summaryOpen]);
 
   /* Warn before losing answers on reload/leave. */
   useEffect(() => {
@@ -322,299 +526,474 @@ export default function SessionPage() {
     : { type: "spring" as const, stiffness: 520, damping: 22, mass: 0.6 };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <header>
-        <div className="text-muted flex flex-wrap items-center justify-between gap-2 text-sm">
-          <div className="flex flex-wrap items-center gap-3">
-            <Link
-              to={`/courses/${question.course_id}/quiz`}
-              className="hover:text-ink transition text-xs"
-            >
-              ← Exit to practice
-            </Link>
-            <span className="text-ink2">
-              Question{" "}
-              <span className="text-ink font-semibold tabular-nums">{index + 1}</span> of{" "}
-              <span className="tabular-nums">{items.length}</span>
-            </span>
-            <span className={`chip ${instant ? "tint-indigo" : "tint-neutral"}`}>
-              {instant ? "Instant feedback" : "Exam mode"}
-            </span>
-          </div>
-          <span className="flex items-center gap-3 tabular-nums">
-            {draftState === "saving" ? (
-              <span className="text-faint text-xs">Saving draft…</span>
-            ) : draftState === "saved" ? (
-              <span className="text-greenink text-xs">Draft saved</span>
-            ) : null}
-            <span>
-              {answeredCount} of {items.length} answered
-            </span>
-          </span>
-        </div>
-        <div className="mt-2.5">
-          <ProgressBar pct={(answeredCount / items.length) * 100} />
-        </div>
-      </header>
-
-      <ErrorBanner message={error} />
-
-      <AnimatePresence mode="wait" custom={direction} initial={false}>
-        <motion.article
-          key={question.id}
-          custom={direction}
-          variants={cardVariants}
-          initial="enter"
-          animate="center"
-          exit="exit"
-          transition={slideTransition}
-          className="panel p-6 sm:p-8"
-        >
-          <h2 className="text-ink text-xl leading-snug font-semibold sm:text-[1.45rem]">
-            {question.prompt}
-          </h2>
-
-          <div className="mt-6 space-y-2.5" role="radiogroup" aria-label="Answer options">
-            {current.options.length > 0 ? (
-              current.options.map((option, optionIndex) => {
-                const isChosen = chosen === option;
-                const isCorrectOption = isRevealed && option === question.answer;
-                const isWrongPick = isRevealed && isChosen && !isCorrectOption;
-                const optionState = isRevealed
-                  ? isCorrectOption
-                    ? "border-greenline bg-greenbg text-ink font-medium"
-                    : isWrongPick
-                      ? "border-roseline bg-rosebg text-ink font-medium"
-                      : "border-line bg-surface text-muted opacity-70"
-                  : isChosen
-                    ? "border-accent bg-accentsoft text-ink font-medium"
-                    : "border-line bg-surface text-ink2 hover:border-linestrong hover:bg-hover";
-                const badgeState = isRevealed
-                  ? isCorrectOption
-                    ? "border-greenline bg-greenbg text-greenink"
-                    : isWrongPick
-                      ? "border-roseline bg-rosebg text-roseink"
-                      : "border-line text-faint"
-                  : isChosen
-                    ? "border-accent bg-accent text-[color:var(--accent-contrast)]"
-                    : "border-line text-muted";
-                return (
-                  <button
-                    key={option}
-                    type="button"
-                    role="radio"
-                    aria-checked={isChosen}
-                    disabled={isRevealed}
-                    onClick={() => chooseOption(question.id, option)}
-                    className={`relative flex min-h-11 w-full items-center gap-3 rounded-lg border px-4 py-3 text-left text-[15px] transition-[border-color,background-color,color,box-shadow,opacity] duration-200 disabled:cursor-default ${optionState}`}
+    <div className="mx-auto max-w-5xl">
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_240px] lg:gap-6">
+        <div className="order-2 min-w-0 space-y-6 lg:order-1">
+          <header>
+            <div className="text-muted flex flex-wrap items-center justify-between gap-2 text-sm">
+              <div className="flex flex-wrap items-center gap-3">
+                <Link
+                  to={`/courses/${question.course_id}/quiz`}
+                  className="hover:text-ink transition text-xs"
+                  onClick={() => void queueRef.current?.flush()}
+                >
+                  ← Exit to practice
+                </Link>
+                <span className="text-ink2 tabular-nums">
+                  Question {index + 1} of {items.length}
+                </span>
+                <span className={`chip ${instant ? "tint-indigo" : "tint-neutral"}`}>
+                  {instant ? "Instant feedback" : "Exam mode"}
+                </span>
+                {timerRemaining !== null ? (
+                  <span
+                    role="timer"
+                    aria-label="Time remaining"
+                    className={`chip tabular-nums ${
+                      timerRemaining <= 60 ? "tint-rose" : "tint-indigo"
+                    }`}
                   >
-                    {/* Spring-drawn ring confirms the pick without shifting layout. */}
-                    {isChosen && !isRevealed ? (
-                      <motion.span
-                        aria-hidden="true"
-                        className="ring-accent/25 pointer-events-none absolute inset-0 rounded-lg ring-2"
-                        initial={reduceMotion ? false : { opacity: 0, scale: 0.985 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        transition={
-                          reduceMotion
-                            ? { duration: 0 }
-                            : { type: "spring", stiffness: 460, damping: 28, mass: 0.7 }
-                        }
-                      />
-                    ) : null}
-                    <span
-                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold transition-colors duration-200 ${badgeState} ${
-                        isChosen && !isRevealed && !reduceMotion ? "animate-pop" : ""
-                      }`}
-                    >
-                      {String.fromCharCode(65 + optionIndex)}
-                    </span>
-                    <span className="min-w-0 flex-1">{option}</span>
-                    {isRevealed && isCorrectOption ? (
-                      <motion.span
-                        className="shrink-0"
-                        initial={reduceMotion ? false : { scale: 0.4, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={springPop}
-                      >
-                        <CheckIcon className="text-greenink h-4 w-4" />
-                      </motion.span>
-                    ) : isRevealed && isWrongPick ? (
-                      <motion.span
-                        className="shrink-0"
-                        initial={reduceMotion ? false : { scale: 0.4, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={springPop}
-                      >
-                        <CrossIcon className="text-roseink h-4 w-4" />
-                      </motion.span>
-                    ) : !isRevealed && isChosen ? (
-                      <motion.span
-                        className="shrink-0"
-                        initial={reduceMotion ? false : { scale: 0.4, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={springPop}
-                      >
-                        <CheckIcon className="text-accent h-4 w-4" />
-                      </motion.span>
-                    ) : null}
-                  </button>
-                );
-              })
-            ) : (
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <input
-                  className={`input ${
-                    isRevealed ? (isAnswerCorrect ? "!border-greenline" : "!border-roseline") : ""
-                  }`}
-                  placeholder="Type your answer…"
-                  value={chosen}
-                  readOnly={isRevealed}
-                  onChange={(e) => {
-                    if (isRevealed) return;
-                    setAnswers((prev) => ({ ...prev, [question.id]: e.target.value }));
-                    setConfirming(false);
-                  }}
-                  onKeyDown={(e) => {
-                    // Enter inside the input checks the typed answer instead of navigating.
-                    if (e.key !== "Enter" || !instant || isRevealed) return;
-                    if (chosen.trim() === "") return;
-                    e.preventDefault();
-                    e.currentTarget.blur();
-                    onCheckShort();
-                  }}
-                  aria-label="Your answer"
-                />
-                {instant && !isRevealed ? (
-                  <button
-                    type="button"
-                    className="btn-ghost shrink-0 text-sm"
-                    disabled={chosen.trim() === ""}
-                    onClick={onCheckShort}
-                  >
-                    Check answer
-                  </button>
-                ) : null}
-              </div>
-            )}
-          </div>
-
-          {isRevealed ? (
-            <motion.div
-              key={`feedback-${question.id}`}
-              role="status"
-              aria-live="polite"
-              className="mt-5"
-              initial={reduceMotion ? false : { opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={
-                reduceMotion ? { duration: 0 } : { duration: 0.22, ease: EASE_OUT_EXPO }
-              }
-            >
-              <div
-                className={`rounded-lg border px-4 py-3.5 text-sm ${
-                  isAnswerCorrect ? "tint-green" : "tint-rose"
-                }`}
-              >
-                <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold">
-                  <span className="inline-flex items-center gap-1.5">
-                    {isAnswerCorrect ? (
-                      <CheckIcon className="h-4 w-4" />
-                    ) : (
-                      <CrossIcon className="h-4 w-4" />
-                    )}
-                    {isAnswerCorrect ? "Correct" : "Not quite"}
+                    <Clock
+                      className="h-3 w-3"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    {formatCountdown(timerRemaining)}
                   </span>
-                  {!isAnswerCorrect ? (
-                    <span className="font-normal">
-                      Correct answer: <span className="font-semibold">{question.answer}</span>
-                    </span>
-                  ) : null}
-                </p>
-                {question.explanation ? (
-                  <p className="mt-1.5 leading-relaxed opacity-90">{question.explanation}</p>
                 ) : null}
               </div>
-            </motion.div>
-          ) : null}
-        </motion.article>
-      </AnimatePresence>
+              <span className="flex flex-wrap items-center gap-2 tabular-nums">
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-center gap-1.5 text-xs"
+                >
+                  {draftState === "saving" ? (
+                    <span className="text-faint">Saving…</span>
+                  ) : draftState === "saved" ? (
+                    <span className="text-greenink">Draft saved</span>
+                  ) : draftState === "error" ? (
+                    <>
+                      <span
+                        className="text-roseink"
+                        title={draftError ?? "Draft could not be saved"}
+                      >
+                        Draft not saved
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-quiet !px-2 !py-0.5 text-xs"
+                        onClick={() => queueRef.current?.retry()}
+                      >
+                        Retry
+                      </button>
+                    </>
+                  ) : null}
+                </span>
+                <button
+                  type="button"
+                  aria-pressed={isCurrentFlagged}
+                  aria-label={isCurrentFlagged ? "Unflag question" : "Flag question"}
+                  onClick={() => toggleFlag(question.id)}
+                  title={
+                    isCurrentFlagged
+                      ? "Remove flag from this question"
+                      : "Flag this question for review"
+                  }
+                  className={`btn-quiet !px-2 !py-0.5 text-xs ${
+                    isCurrentFlagged ? "!text-amberink" : ""
+                  }`}
+                >
+                  <Flag
+                    className="h-3.5 w-3.5"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  {isCurrentFlagged ? "Flagged" : "Flag"}
+                </button>
+                <span>
+                  {answeredCount} of {items.length} answered
+                </span>
+              </span>
+            </div>
+            <div className="mt-2.5">
+              <ProgressBar pct={(answeredCount / items.length) * 100} />
+            </div>
+          </header>
 
-      <nav className="border-line bg-canvas/95 sticky bottom-0 z-20 -mx-4 border-t px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-xl sm:border">
-        <div className="flex items-center gap-2">
+          <ErrorBanner message={error} />
+
+          <AnimatePresence mode="wait" custom={direction} initial={false}>
+            <motion.article
+              key={question.id}
+              custom={direction}
+              variants={cardVariants}
+              initial="enter"
+              animate="center"
+              exit="exit"
+              transition={slideTransition}
+              className="panel p-6 sm:p-8"
+            >
+              <div className="mb-3 flex flex-wrap items-center justify-end gap-1.5">
+                {isAnswered(chosen) ? (
+                  <button
+                    type="button"
+                    className="btn-quiet text-xs"
+                    onClick={clearAnswer}
+                    title="Remove your answer and answer again"
+                  >
+                    Clear answer
+                  </button>
+                ) : null}
+                <ReportQuestionButton questionId={question.id} />
+              </div>
+
+              <h2 className="text-ink text-xl leading-snug font-semibold sm:text-[1.45rem]">
+                {question.prompt}
+              </h2>
+
+              <div
+                className="mt-6 space-y-2.5"
+                role="radiogroup"
+                aria-label="Answer options"
+              >
+                {current.options.length > 0 ? (
+                  current.options.map((option, optionIndex) => {
+                    const isChosen = chosen === option;
+                    const isCorrectOption = isRevealed && option === question.answer;
+                    const isWrongPick = isRevealed && isChosen && !isCorrectOption;
+                    const optionState = isRevealed
+                      ? isCorrectOption
+                        ? "border-greenline bg-greenbg text-ink font-medium"
+                        : isWrongPick
+                          ? "border-roseline bg-rosebg text-ink font-medium"
+                          : "border-line bg-surface text-muted opacity-70"
+                      : isChosen
+                        ? "border-accent bg-accentsoft text-ink font-medium"
+                        : "border-line bg-surface text-ink2 hover:border-linestrong hover:bg-hover";
+                    const badgeState = isRevealed
+                      ? isCorrectOption
+                        ? "border-greenline bg-greenbg text-greenink"
+                        : isWrongPick
+                          ? "border-roseline bg-rosebg text-roseink"
+                          : "border-line text-faint"
+                      : isChosen
+                        ? "border-accent bg-accent text-[color:var(--accent-contrast)]"
+                        : "border-line text-muted";
+                    return (
+                      <button
+                        key={option}
+                        type="button"
+                        role="radio"
+                        aria-checked={isChosen}
+                        disabled={isRevealed}
+                        onClick={() => chooseOption(question.id, option)}
+                        className={`relative flex min-h-11 w-full items-center gap-3 rounded-lg border px-4 py-3 text-left text-[15px] transition-[border-color,background-color,color,box-shadow,opacity] duration-200 disabled:cursor-default ${optionState}`}
+                      >
+                        {/* Spring-drawn ring confirms the pick without shifting layout. */}
+                        {isChosen && !isRevealed ? (
+                          <motion.span
+                            aria-hidden="true"
+                            className="ring-accent/25 pointer-events-none absolute inset-0 rounded-lg ring-2"
+                            initial={reduceMotion ? false : { opacity: 0, scale: 0.985 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            transition={
+                              reduceMotion
+                                ? { duration: 0 }
+                                : {
+                                    type: "spring",
+                                    stiffness: 460,
+                                    damping: 28,
+                                    mass: 0.7,
+                                  }
+                            }
+                          />
+                        ) : null}
+                        <span
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold transition-colors duration-200 ${badgeState} ${
+                            isChosen && !isRevealed && !reduceMotion ? "animate-pop" : ""
+                          }`}
+                        >
+                          {String.fromCharCode(65 + optionIndex)}
+                        </span>
+                        <span className="min-w-0 flex-1">{option}</span>
+                        {isRevealed && isCorrectOption ? (
+                          <motion.span
+                            className="shrink-0"
+                            initial={reduceMotion ? false : { scale: 0.4, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            transition={springPop}
+                          >
+                            <CheckIcon className="text-greenink h-4 w-4" />
+                          </motion.span>
+                        ) : isRevealed && isWrongPick ? (
+                          <motion.span
+                            className="shrink-0"
+                            initial={reduceMotion ? false : { scale: 0.4, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            transition={springPop}
+                          >
+                            <CrossIcon className="text-roseink h-4 w-4" />
+                          </motion.span>
+                        ) : !isRevealed && isChosen ? (
+                          <motion.span
+                            className="shrink-0"
+                            initial={reduceMotion ? false : { scale: 0.4, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            transition={springPop}
+                          >
+                            <CheckIcon className="text-accent h-4 w-4" />
+                          </motion.span>
+                        ) : null}
+                      </button>
+                    );
+                  })
+                ) : (
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <input
+                      className={`input ${
+                        isRevealed
+                          ? isAnswerCorrect
+                            ? "!border-greenline"
+                            : "!border-roseline"
+                          : ""
+                      }`}
+                      placeholder="Type your answer…"
+                      value={chosen}
+                      readOnly={isRevealed}
+                      onChange={(e) => onShortChange(question.id, e.target.value)}
+                      onKeyDown={(e) => {
+                        // Enter inside the input checks the typed answer instead of navigating.
+                        if (e.key !== "Enter" || !instant || isRevealed) return;
+                        if (!isAnswered(chosen)) return;
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                        onCheckShort();
+                      }}
+                      aria-label="Your answer"
+                    />
+                    {instant && !isRevealed ? (
+                      <button
+                        type="button"
+                        className="btn-ghost shrink-0 text-sm"
+                        disabled={!isAnswered(chosen)}
+                        onClick={onCheckShort}
+                      >
+                        Check answer
+                      </button>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+
+              {isRevealed ? (
+                <motion.div
+                  key={`feedback-${question.id}`}
+                  role="status"
+                  aria-live="polite"
+                  className="mt-5"
+                  initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={
+                    reduceMotion
+                      ? { duration: 0 }
+                      : { duration: 0.22, ease: EASE_OUT_EXPO }
+                  }
+                >
+                  <div
+                    className={`rounded-lg border px-4 py-3.5 text-sm ${
+                      isAnswerCorrect ? "tint-green" : "tint-rose"
+                    }`}
+                  >
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold">
+                      <span className="inline-flex items-center gap-1.5">
+                        {isAnswerCorrect ? (
+                          <CheckIcon className="h-4 w-4" />
+                        ) : (
+                          <CrossIcon className="h-4 w-4" />
+                        )}
+                        {isAnswerCorrect ? "Correct" : "Not quite"}
+                      </span>
+                      {!isAnswerCorrect ? (
+                        <span className="font-normal">
+                          Correct answer:{" "}
+                          <span className="font-semibold">{question.answer}</span>
+                        </span>
+                      ) : null}
+                    </p>
+                    {question.explanation ? (
+                      <p className="mt-1.5 leading-relaxed opacity-90">
+                        {question.explanation}
+                      </p>
+                    ) : null}
+                    {question.topic_id ? (
+                      <div className="mt-2.5">
+                        <Link
+                          to={`/courses/${question.course_id}?topic=${question.topic_id}`}
+                          className="btn-quiet text-accentink !px-1.5 text-xs"
+                        >
+                          Open notes
+                        </Link>
+                      </div>
+                    ) : null}
+                  </div>
+                </motion.div>
+              ) : null}
+            </motion.article>
+          </AnimatePresence>
+
+          <nav className="border-line bg-canvas/95 sticky bottom-0 z-20 -mx-4 border-t px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-xl sm:border">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="btn-ghost text-sm"
+                disabled={index === 0}
+                onClick={() => go(index - 1)}
+              >
+                ← Previous
+              </button>
+              <div className="flex flex-1 items-center justify-center gap-1.5">
+                <span className="text-muted text-xs font-medium tabular-nums">
+                  {index + 1} / {items.length}
+                </span>
+              </div>
+              {isLast ? (
+                <button
+                  type="button"
+                  className="btn-primary text-sm"
+                  disabled={submitting}
+                  onClick={openSummary}
+                >
+                  {submitting ? <Spinner className="h-4 w-4" /> : null}
+                  Submit answers
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-primary text-sm"
+                  onClick={() => go(index + 1)}
+                >
+                  Next →
+                </button>
+              )}
+            </div>
+            <p
+              className="text-faint mt-2 flex flex-wrap items-center justify-center gap-1.5 text-[11px]"
+              aria-hidden="true"
+            >
+              <span className="kbd">←</span>
+              <span className="kbd">→</span>
+              <span>move</span>
+              {current.options.length > 0 ? (
+                <>
+                  <span className="mx-1">·</span>
+                  <span className="kbd">1</span>
+                  <span>–</span>
+                  <span className="kbd">{Math.min(9, current.options.length)}</span>
+                  <span>pick</span>
+                </>
+              ) : null}
+              <span className="mx-1">·</span>
+              <span className="kbd">Enter</span>
+              <span>{isLast ? "submit" : "next"}</span>
+            </p>
+          </nav>
+        </div>
+
+        <div className="order-1 lg:order-2">
+          <QuestionNavigator
+            questions={items.map((item) => item.question)}
+            answers={answers}
+            currentIndex={index}
+            flags={new Set(flags)}
+            onJump={go}
+            onNextUnanswered={goToNextUnanswered}
+            onReviewSubmit={openSummary}
+          />
+        </div>
+      </div>
+
+      <AnimatedModal
+        open={summaryOpen}
+        onClose={() => {
+          if (!submitting) setSummaryOpen(false);
+        }}
+        ariaLabel="Review and submit session"
+        className="border-line max-w-md rounded-xl border p-6"
+      >
+        <h2 className="text-ink text-lg font-semibold">Review &amp; submit</h2>
+        <p className="text-muted mt-1 text-sm leading-relaxed">
+          Check your progress before submitting. Answers cannot be changed after
+          submission.
+        </p>
+        <dl className="mt-4 grid grid-cols-3 gap-2 text-center">
+          <div className="border-line bg-surface2/60 rounded-lg border p-3">
+            <dt className="text-faint text-[11px] font-medium tracking-wide uppercase">
+              Answered
+            </dt>
+            <dd
+              className="text-greenink mt-1 text-xl font-semibold tabular-nums"
+              data-testid="summary-answered"
+            >
+              {answeredCount}
+            </dd>
+          </div>
+          <div className="border-line bg-surface2/60 rounded-lg border p-3">
+            <dt className="text-faint text-[11px] font-medium tracking-wide uppercase">
+              Unanswered
+            </dt>
+            <dd
+              className={`mt-1 text-xl font-semibold tabular-nums ${
+                unanswered > 0 ? "text-amberink" : "text-ink"
+              }`}
+              data-testid="summary-unanswered"
+            >
+              {unanswered}
+            </dd>
+          </div>
+          <div className="border-line bg-surface2/60 rounded-lg border p-3">
+            <dt className="text-faint text-[11px] font-medium tracking-wide uppercase">
+              Flagged
+            </dt>
+            <dd
+              className="text-amberink mt-1 text-xl font-semibold tabular-nums"
+              data-testid="summary-flagged"
+            >
+              {flaggedCount}
+            </dd>
+          </div>
+        </dl>
+        {unanswered > 0 ? (
+          <p role="alert" className="tint-amber mt-4 rounded-lg border px-3.5 py-2.5 text-sm">
+            You still have {unanswered} unanswered{" "}
+            {unanswered === 1 ? "question" : "questions"}. Unanswered questions will
+            be marked as skipped.
+          </p>
+        ) : (
+          <p className="tint-green mt-4 rounded-lg border px-3.5 py-2.5 text-sm">
+            All questions answered.
+          </p>
+        )}
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
           <button
             type="button"
             className="btn-ghost text-sm"
-            disabled={index === 0}
-            onClick={() => go(index - 1)}
+            disabled={submitting}
+            onClick={() => setSummaryOpen(false)}
           >
-            ← Previous
+            Keep working
           </button>
-          <div className="flex flex-1 items-center justify-center gap-1.5">
-            {items.length <= 24 ? (
-              items.map((item, i) => (
-                <button
-                  key={item.question.id}
-                  type="button"
-                  aria-label={`Go to question ${i + 1}`}
-                  onClick={() => go(i)}
-                  className={`h-2.5 rounded-full transition-[width] ${
-                    i === index
-                      ? "bg-accent w-7"
-                      : (answers[item.question.id] ?? "") !== ""
-                        ? "bg-accent/40 w-2.5"
-                        : "bg-track2 hover:bg-faint w-2.5"
-                  }`}
-                />
-              ))
-            ) : (
-              /* Long sessions: per-question dots become noise, so show position. */
-              <span className="text-muted text-xs font-medium tabular-nums">
-                {index + 1} / {items.length}
-              </span>
-            )}
-          </div>
-          {isLast ? (
-            <button
-              type="button"
-              className="btn-primary text-sm"
-              disabled={submitting}
-              onClick={() => void onSubmit()}
-            >
-              {submitting ? <Spinner className="h-4 w-4" /> : null}
-              {confirming
-                ? unanswered > 0
-                  ? `Submit with ${unanswered} unanswered?`
-                  : "Confirm submit"
-                : "Submit answers"}
-            </button>
-          ) : (
-            <button type="button" className="btn-primary text-sm" onClick={() => go(index + 1)}>
-              Next →
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn-primary text-sm"
+            disabled={submitting}
+            onClick={() => void performSubmit()}
+          >
+            {submitting ? <Spinner className="h-4 w-4" /> : null}
+            Submit now
+          </button>
         </div>
-        <p
-          className="text-faint mt-2 flex flex-wrap items-center justify-center gap-1.5 text-[11px]"
-          aria-hidden="true"
-        >
-          <span className="kbd">←</span>
-          <span className="kbd">→</span>
-          <span>move</span>
-          {current.options.length > 0 ? (
-            <>
-              <span className="mx-1">·</span>
-              <span className="kbd">1</span>
-              <span>–</span>
-              <span className="kbd">{Math.min(9, current.options.length)}</span>
-              <span>pick</span>
-            </>
-          ) : null}
-          <span className="mx-1">·</span>
-          <span className="kbd">Enter</span>
-          <span>{isLast ? "submit" : "next"}</span>
-        </p>
-      </nav>
+      </AnimatedModal>
     </div>
   );
 }

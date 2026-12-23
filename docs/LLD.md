@@ -11,14 +11,14 @@ src/course_generator/
   __init__.py
   config.py                # Frozen Settings/LLMSettings dataclasses + env/.env loading
   cli.py                   # course-gen serve | export | dump
-  exporter.py              # dump_course() full JSON backup (dump/2) + import_course() restore
+  exporter.py              # dump_course() full JSON backup (dump/2 incl. session snapshots/navigator) + import_course() restore
   logging_setup.py         # Session log file under data/logs + console logging
   settings_store.py        # UI-saved key/model/thinking in data/llm_settings.json
   domain/
     __init__.py
     enums.py               # SourceKind (+audio/web_article/text_file), JobState, SegmentKind (+text), Question/Type, ExplanationStyle
     errors.py              # CourseGeneratorError taxonomy (+BuildCancelled)
-    models.py              # Frozen dataclasses: Course, Source, CourseTopic, Note (edited_at), Question (flagged/edited_at)...
+    models.py              # Frozen dataclasses: Course (incl. library metadata), Source, CourseTopic, Note (edited_at), Question (flagged/edited_at)...
     titles.py              # capitalize_title() for course title normalization
   ports/
     __init__.py
@@ -90,18 +90,18 @@ src/course_generator/
     repos/
       __init__.py
       common.py            # utcnow/new_id/citation JSON helpers
-      courses.py           # CourseRepository (+VISUAL_HEIGHTS)
+      courses.py           # CourseRepository (+VISUAL_HEIGHTS, metadata patch/update, explicit scoped-session delete)
       sources.py           # SourceRepository (+artifacts/extraction markers)
       jobs.py              # JobRepository (+MAX_RETRIES/MAX_RATE_LIMIT_RETRIES)
       segments.py          # SegmentRepository
-      topics.py            # TopicRepository (+course topics/subtopics, topic_views)
+      topics.py            # TopicRepository (+course topics/subtopics, topic_views, topic_completions, topic_personal_notes)
       notes.py             # NotesRepository (manual-edit guard/save_manual)
       questions.py         # QuestionRepository (+stats/mastery/delete preserve_manual)
-      sessions.py          # SessionRepository (drafts/submissions)
+      sessions.py          # SessionRepository (drafts/submissions, frozen results snapshots, navigator current_index/flags)
       explanations.py      # ExplanationRepository
       gateway_models.py    # GatewayModelRepository
       build_runs.py        # BuildRunRepository (history/usage)
-      curation.py          # CurationRepository (topics/notes/questions)
+      curation.py          # CurationRepository (topics/notes/questions, question reports; keeps submitted sessions)
       search.py            # SearchRepository + sanitize_fts_query
       annotations.py       # HighlightRepository, ChatRepository
       bookmarks.py         # BookmarkRepository
@@ -109,57 +109,66 @@ src/course_generator/
       flashcards.py        # FlashcardRepository (retained SM-2 state in flashcard_stats)
       playlists.py         # PlaylistRepository (source_playlists)
     migrations/
-      001_initial.sql ... 022_topic_views.sql
+      001_initial.sql ... 023_learning_experience.sql
   web/
     __init__.py
     app.py                 # create_app(): lifespan (stale run cleanup/worker pools), middleware, handlers, routers
     deps.py                # AppContainer, build_container, create_run_llm, sync_gateway_models
     serializers.py         # JSON payload builders + _answers_match
     builds.py              # BuildManager: threads, cancellation, progress snapshots, build_runs persistence, SSE
-    progress.py            # Learner status/mastery, classify_session_scope, scope-aware course summary, generation freshness
+    progress.py            # Learner status/mastery/manual completion, classify_session_scope, snapshot-aware analytics, summaries, generation freshness
     media.py               # Upload streaming/resolution/source file URL, playlist selection, store helpers
     events.py              # EventBroker + format_sse
     routers/
       __init__.py
-      courses.py           # courses CRUD/notes/topic-view/references/exports
-      sources.py           # youtube/pdf/video/audio/text/article/inspect/retry/file/delete
+      courses.py           # courses CRUD/notes/PATCH metadata/topic-view/manual-complete/personal-note/references/exports
+      sources.py           # youtube (duplicate-guarded)/pdf/video/audio/text/article/inspect/retry/file/delete
       builds.py            # build start/status/cancel/active/history + usage telemetry
-      quiz.py              # progress/quiz/extension/gapfill/session creation (latest-attempt missed/unseen pools, all-topic normalization)
-      sessions.py          # session get/draft/results/explain (mastery only on submit; no auto SM-2)
+      quiz.py              # progress/quiz/mistakes/extension/gapfill/session creation (latest-attempt missed/unseen pools, all-topic normalization)
+      sessions.py          # session get/draft (navigator state)/results (immutable snapshots)/explain
       settings.py          # settings/model catalog/ASR status/download
       events.py            # GET /api/events SSE
       reviews.py           # retained legacy: scheduled-only due reviews + explicit SM-2 rating
-      flashcards.py        # deck (state + additive last_rating/times_reviewed, scheduled-only due flags) + rating
+      flashcards.py        # deck (generated + custom cards, last_rating/times_reviewed, scheduled-only due flags), custom create + rating
       annotations.py       # highlights CRUD + ask/threads
       coverage.py          # coverage matrix
       playlists.py         # saved playlists list/check
       bookmarks.py         # bookmarks list/add/remove
       search.py            # FTS grouped search
-      curation.py          # topic/note/question edits + regeneration preview/accept
+      curation.py          # topic/note/question edits + question report + regeneration preview/accept
       spa.py               # health/favicon/redirects/SPA shell
     static/spa/            # Built React SPA (index.html + hashed assets/fonts)
 webui/                     # React + Vite + Tailwind + Framer Motion source (`npm run build` writes web/static/spa/)
   index.html, package.json, tsconfig.json, vite.config.ts, vitest.config.ts
   src/
     main.tsx               # Fonts + KaTeX CSS + theme bootstrap + BrowserRouter(basename=/app)
-    App.tsx                # Routes/nav (layoutId pill, header search trigger, MotionConfig)/theme/ToastProvider/BuildDock/CommandPalette
+    App.tsx                # Routes/nav (layoutId pill, header search/HelpButton, MotionConfig)/theme/ToastProvider/BuildDock/CommandPalette/ShortcutHelp
     api.ts, types.ts, courseTheme.ts, index.css
     hooks/useEventStream.ts
     test/setup.ts          # Vitest setup: jest-dom matchers, cleanup/storage reset, matchMedia/IntersectionObserver/ResizeObserver/scroll polyfills
-    pages/                 # Dashboard (+ Dashboard.test.tsx), CoursePage, QuizPage, SessionPage, ResultsPage, SelectPage, SettingsPage, FlashcardsPage (+ FlashcardsPage.test.tsx), NotFoundPage
+    pages/                 # Dashboard (+ Dashboard.test.tsx), CoursePage, QuizPage (+ test), SessionPage (+ test), ResultsPage (+ test),
+                           # SelectPage (+ test), SettingsPage, FlashcardsPage (+ test), NotFoundPage
     components/
-      NoteBody.tsx, NoteProse.tsx, MermaidDiagram.tsx, ReaderControls.tsx, ReadingProgress.tsx
+      NoteBody.tsx, NoteProse.tsx (+ NoteProse.test.tsx), MermaidDiagram.tsx (+ MermaidDiagram.test.ts),
+      ReaderControls.tsx, ReadingProgress.tsx, ShortcutHelp.tsx (+ ShortcutHelp.test.tsx)
       ui.tsx, motion.tsx, ToastProvider.tsx, ModelCombobox.tsx, BuildStepper.tsx, BuildDock.tsx, CommandPalette.tsx, clipboard.ts
-      dashboard/           # CourseCard, CourseMenu, ActiveBuildsStrip, ContinueCard, EmptyLibraryOnboarding
-      course/              # CourseHeader, TopicSidebar, TopicReader, TopicReferences, ReaderRail, GenerationCard, TopicQuizTag,
-                           # MaterialCard, BuildCard, VisualCard, ModelFallbackModal, QuickSetup, CourseStatusStrip,
-                           # EmptyCourseState, TopicExtendQuestions, errorDiagnosis.ts, useCourseData,
+      creation/            # draft.ts (+ draft.test.ts), MaterialComposer.tsx
+      dashboard/           # CourseCard, CourseMenu, CompactCourseRow, LibraryFilters, CreateCourseModal (+ CreateCourseModal.test.tsx),
+                           # coverPresets.ts, librarySignals.ts, ActiveBuildsStrip, ContinueCard, EmptyLibraryOnboarding
+      course/              # CourseHeader, CourseMetadataCard, CourseBackupCard, CoursePracticeTab (+ test),
+                           # TopicSidebar (+ TopicSidebar.test.tsx), TopicReader (+ TopicReader.test.tsx),
+                           # NoteSearch (+ test), noteSearchLogic (+ test), PersonalNotesPanel (+ test),
+                           # readingPosition (+ test), groupTopics (+ test), courseTabs (+ test), buildProgressFormat (+ test),
+                           # errorDiagnosis (+ test), TopicReferences, ReaderRail, GenerationCard, TopicQuizTag,
+                           # MaterialCard, BuildCard (+ BuildCard.test.tsx), VisualCard, ModelFallbackModal, QuickSetup,
+                           # CourseStatusStrip, EmptyCourseState, TopicExtendQuestions, useCourseData (+ test),
                            # useCourseBuild, useCourseMaterials, useCourseReader (+ useCourseReader.test.tsx),
-                           # useNoteSelection, useScrollSpy
+                           # useNoteSelection (+ test), useScrollSpy
       features/            # AdditionalSourceForms, AskDrawer, BuildHistoryPanel, CoveragePanel, CurationPanel,
-                           # ExportMenu, HighlightsPanel, PdfTocPicker, PlaylistSyncPanel, SelectionPopover, SourcePlayer
-      results/             # MasteryCelebration, ShortAnswerDiff (ReviewRating removed)
-      quiz/                # quizLogic.ts (+ quizLogic.test.ts)
+                           # ExportMenu, HighlightsPanel (+ test), PdfTocPicker, PlaylistSyncPanel, SelectionPopover (+ test), SourcePlayer (+ test)
+      reader/              # highlightColors.ts
+      results/             # MasteryCelebration, ShortAnswerDiff, resultsLogic.ts
+      quiz/                # quizLogic.ts (+ test), QuestionNavigator.tsx, ReportQuestionButton.tsx, draftSaveQueue.ts (+ test)
 tests/
   conftest.py              # Autouse env isolation + live-network guard for default tests
   support/stub_llm.py      # Deterministic StubLLM double (never imported by production)
@@ -192,15 +201,16 @@ Missing built index returns 503 JSON. Static assets mount at `/static`;
 | `GET /app`, `GET /app/{path}` | SPA shell for client-side routing |
 | `GET /settings`, `/courses`, `/sessions`, `/courses/{rest}`, `/sessions/{rest}` | Legacy redirects into `/app/...` preserving query strings |
 | `GET /favicon.ico`, `GET /health`, `GET /healthz` | Inline SVG favicon; liveness probe (`{"status": "ok"}`) |
-| `GET /api/courses` | Course summaries (id, title, visual settings, source_count, topic_count, job_counts, status, completed_topics, and scope-aware learning stats: `question_count`, `questions_mastered`, `questions_seen`, `questions_missed`, `mastery_pct`, `full_quiz_best_score`, `full_quiz_latest_score`, `full_quiz_count`, `mixed_sample_best_score`, `mixed_sample_latest_score`, `mixed_sample_avg_score`, `mixed_sample_count`, `sessions_submitted`, `has_draft_session`, deprecated `best_score` alias = `full_quiz_best_score`) + `default_visual_enabled` |
-| `POST /api/courses` | Create a course (title title-cased; optional per-course visual switch/timing/height defaulting from Settings) |
-| `POST /api/courses/import` | Restore a full-course JSON backup (`course-generator-dump/1` or `/2`) as a new course |
-| `DELETE /api/courses/{id}` | Delete a course, its rows, and its artifact directories |
-| `GET /api/courses/{id}` | Lightweight polled payload: source rows (with optional PDF page range + `file_url`), jobs, build state + `build_progress`, learner `status`/`completed_topics`, top-level scope-aware learning stats (same fields as list), topic metadata (subtopic count, `has_note`, `status`/`accuracy`/`answered`/`total`/`mastered`/`missed`, `topic_quiz_best_score`/`topic_quiz_latest_score`/`topic_quiz_count` from single-topic sessions only; no notes/subtopic refs), `generation` freshness summary, visual settings, `playlist_batches` progress |
+| `GET /api/courses` | Course summaries (id, title, visual settings, library metadata `favorite`/`pinned`/`archived`/`folder`/`cover_color`, source_count, topic_count, job_counts, status, completed_topics, and scope-aware learning stats: `question_count`, `questions_mastered`, `questions_seen`, `questions_missed`, `mastery_pct`, `full_quiz_best_score`, `full_quiz_latest_score`, `full_quiz_count`, `mixed_sample_best_score`, `mixed_sample_latest_score`, `mixed_sample_avg_score`, `mixed_sample_count`, `sessions_submitted`, `has_draft_session`, `last_studied_at`, `remaining_read_minutes`, deprecated `best_score` alias = `full_quiz_best_score`) + `default_visual_enabled` |
+| `POST /api/courses` | Create a course (title title-cased; optional per-course visual switch/timing/height defaulting from Settings; starts unfavorited/unpinned/active/unfiled with automatic cover) |
+| `POST /api/courses/import` | Restore a full-course JSON backup (`course-generator-dump/1` or `/2`) as a new course; `/2` restores session result snapshots, `current_index`, and `flags` remapped to new ids |
+| `DELETE /api/courses/{id}` | Delete a course, its rows (including explicitly deleting course-scoped `quiz_sessions`), and its artifact directories |
+| `PATCH /api/courses/{id}` | Update title and/or library metadata (`title`, `favorite`, `pinned`, `archived`, `folder`, `cover_color`; omitted fields stay, `folder`/`cover_color` accept explicit `null`/blank to clear). Title is title-cased and non-empty; folder trimmed; cover color must match `^[a-z0-9_-]{1,24}$`; `archived` stamps/clears `archived_at`; returns `{course:{id,title,favorite,pinned,archived,folder,cover_color}}`; 404 unknown course |
+| `GET /api/courses/{id}` | Lightweight polled payload: library metadata fields (`favorite`/`pinned`/`archived`/`folder`/`cover_color`) at top level, source rows (with optional PDF page range + `file_url`), jobs, build state + `build_progress` (incl. `current_stage`/`elapsed_seconds`/`eta_seconds`), learner `status`/`completed_topics`, top-level scope-aware learning stats (same fields as list), topic metadata (subtopic count, `has_note`, `status`/`accuracy`/`answered`/`total`/`mastered`/`missed`/`manually_completed`, `topic_quiz_best_score`/`topic_quiz_latest_score`/`topic_quiz_count` from single-topic sessions only; no notes/subtopic refs), `generation` freshness summary (incl. `manual_notes`), visual settings, `playlist_batches` progress |
 | `POST /api/courses/{id}/settings` | Persist per-course `visual_enabled` / `visual_timing` / `visual_height` |
 | `POST /api/courses/{id}/visual` | Queue deferred OCR (`ocr_pending` job) for every source in the course |
-| `POST /api/courses/{id}/youtube` | Add a single video directly (`{type:"single", source}`), or enumerate playlist items (`{type:"playlist", items:[{index, video_id, title, duration_s, thumbnail_url}]}`) for selection |
-| `POST /api/courses/{id}/youtube/select` | Register checked playlist entries (empty/mismatched rejected; optional `batch_size`; saves the playlist URL in `source_playlists`) |
+| `POST /api/courses/{id}/youtube` | Add a single video directly (`{type:"single", source}`), or enumerate playlist items (`{type:"playlist", items:[{index, video_id, title, duration_s, thumbnail_url}]}`) for selection; rejects a URL or extracted video id already registered as a course YouTube source (`ValueError` 400) across watch/youtu.be/shorts/embed forms |
+| `POST /api/courses/{id}/youtube/select` | Register checked playlist entries (empty/mismatched or already-registered video ids rejected; optional `batch_size`; saves the playlist URL in `source_playlists`) |
 | `POST /api/courses/{id}/pdf` | Upload a PDF book (multipart, streamed under upload cap); optional `page_start`/`page_end` form fields select a page range |
 | `POST /api/courses/{id}/pdf/inspect` | Inspect an uploaded PDF without storing it: returns `{page_count, toc:[{level,title,page}]}`; temp file cleaned; 400 for non-PDF/corrupt |
 | `POST /api/courses/{id}/video` | Upload a local video (+ optional sidecar VTT captions) |
@@ -213,35 +223,40 @@ Missing built index returns 503 JSON. Static assets mount at `/static`;
 | `DELETE /api/courses/{id}/sources/{sid}` | Delete one source (rows cascade; artifact dir cleaned best-effort); merged topics/notes/questions stay and references to the removed source are dropped |
 | `POST /api/courses/{id}/build` | Start a background build; body must include explicit `model` (+ optional `thinking`, `batch_size`, `mode`: `build` default or `regenerate`); 400 if `model` is missing or not in the catalog (never falls back to the saved global default). Real-gateway builds refresh the catalog first (best effort) so a model that expired after page load is rejected before starting; one build per course; returns initial `progress` with effective `model` and `mode`; persists a `build_runs` row |
 | `POST /api/courses/{id}/build/cancel` | Request cooperative cancellation of the running build (`{cancelling, building}`); build stops at the next checkpoint and finishes `status=cancelled` |
-| `GET /api/courses/{id}/build/status` | Whether a build is running + current/last `progress` snapshot |
-| `GET /api/builds/active` | Running builds plus recently completed/failed/cancelled snapshots for the global build dock |
+| `GET /api/courses/{id}/build/status` | Whether a build is running + current/last `progress` snapshot (incl. `current_stage`, `elapsed_seconds`, `eta_seconds`) |
+| `GET /api/builds/active` | Running builds plus recently completed/failed/cancelled snapshots for the global build dock (same timing/stage fields) |
 | `GET /api/courses/{id}/builds` | Paginated persisted build history (`limit` 1–100 default 20, `offset` >= 0) -> `{runs:[{id, course_id, mode, model, thinking_mode, status, message, error, steps, usage, topics_count, notes_count, questions_count, started_at, finished_at}], total}` |
 | `GET /api/telemetry/usage` | Aggregate token usage by model/task and average complete-build duration: `{by_model, by_model_task, avg_build_seconds, runs_counted}` |
 | `GET /api/events` | Server-Sent Events stream (`?course_id=` optional filter): `connected` frame, then `build.started/progress/finished/failed/cancelled`, `job.updated`, `playlist.batch` frames; 15 s keep-alive comments |
 | `GET /api/courses/{id}/notes` | Topics (plain subtopic texts) + deep notes (summary/sections/examples/key_points/diagram/prompt_version/`edited`) + sources |
-| `GET /api/courses/{id}/progress` | Learner status, `completed_topics`, `topic_count`, top-level scope-aware learning stats (same fields as list), `next_topic_id`, per-topic `status`/`accuracy`/`answered`/`total`/`mastered`/`missed` + `topic_quiz_best_score`/`topic_quiz_latest_score`/`topic_quiz_count` (single-topic sessions only), and recent sessions (newest first, 12-item cap after aggregation) with `scope_kind`/`scope_label`/`topic_ids`/`mode` (default `"all"`) + submitted scores/draft progress |
+| `GET /api/courses/{id}/progress` | Learner status, `completed_topics`, `topic_count`, top-level scope-aware learning stats (same fields as list incl. `last_studied_at` and `remaining_read_minutes`), `next_topic_id`, per-topic `status`/`accuracy`/`answered`/`total`/`mastered`/`missed`/`manually_completed` + `topic_quiz_best_score`/`topic_quiz_latest_score`/`topic_quiz_count` (single-topic sessions only), and recent sessions (newest first, 12-item cap after aggregation) scored from immutable results snapshots with legacy fallback, with `scope_kind`/`scope_label`/`topic_ids`/`mode` (default `"all"`) + submitted scores/draft progress |
 | `POST /api/courses/{id}/topics/{topic_id}/view` | Mark a topic opened (idempotent, preserves first `viewed_at`) in `topic_views` -> `{ok, topic_id}`; 404 when the course or topic-in-course is missing; never alters mastery, counts, or sessions |
+| `PUT /api/courses/{id}/topics/{topic_id}/complete` | Manually mark topic complete/incomplete (`{completed: bool}`, idempotent; `INSERT OR IGNORE` keeps first timestamp) -> `{ok, topic_id, completed}`; 404 missing/cross-course topic; never alters accuracy/mastery/counts |
+| `GET /api/courses/{id}/topics/{topic_id}/personal-note` | Learner's private personal note for a topic -> `{topic_id, content, updated_at}` (`content: ""`, `updated_at: null` when unset); 404 missing/cross-course topic |
+| `PUT /api/courses/{id}/topics/{topic_id}/personal-note` | Upsert personal note (`{content: str}`, max 100,000 chars; empty allowed) -> `{topic_id, content, updated_at}`; 400 over limit, 404 missing/cross-course topic |
 | `GET /api/courses/{id}/topics/{topic_id}/references` | Per-subtopic source references: source title/kind, timestamp or PDF page, and local file link with `#t=`/`#page=` fragment when downloaded (YouTube timestamp fallback otherwise); deleted sources skipped |
 | `GET /api/courses/{id}/quiz` | Course + topic metadata + per-topic and total latest-attempt `all`/`unseen`/`missed` counts (missed = seen and latest attempt wrong; unseen = never seen) + citation-free question bank (with `flagged`/`edited` booleans) + sources |
 | `GET /api/courses/{id}/export/notes` | Download rendered `notes.md` |
 | `GET /api/courses/{id}/export/quiz` | Download rendered `quiz.md` (answers collapsed) |
-| `GET /api/courses/{id}/export/json` | Download full stored course backup as JSON (`course-generator-dump/2`, includes `bookmarks`) |
+| `GET /api/courses/{id}/export/json` | Download full stored course backup as JSON (`course-generator-dump/2`, includes `bookmarks` and additive session `results`/`current_index`/`flags`) |
 | `GET /api/courses/{id}/export/html` | Printable self-contained HTML study guide (inline disposition; Save as PDF via browser print) |
 | `GET /api/courses/{id}/export/docx` | Minimal OOXML Word `.docx` study guide (attachment) |
 | `GET /api/courses/{id}/export/anki?format=tsv\|csv` | Anki-compatible questions + note-derived cards; invalid format -> 400 |
 | `GET /api/courses/{id}/export/obsidian` | ZIP of interlinked Obsidian Markdown notes + `Index.md` |
 | `POST /api/courses/{id}/quiz/extension` | Generate extension questions about a focus (`focus`, `count` 1-50); exposed in CoveragePanel, not general Quiz page |
 | `POST /api/courses/{id}/quiz/gapfill` | Generate gap-fill questions from stored note gaps (`count` 1-50); exposed in CoveragePanel |
+| `GET /api/courses/{id}/mistakes` | Mistake notebook: questions whose latest attempt is wrong (`times_seen > 0` and `last_correct` false) -> `{course:{id,title}, count, questions:[...question_json + topic_title + times_seen]}` (topic title falls back to `"Unassigned"`); 404 unknown course |
 | `POST /api/courses/{id}/session` | Create a seeded randomized session; optional `topic_ids` scope (selecting every course topic normalizes to no topic filter), `mode` (`all`/`missed` = seen and latest attempt wrong/`unseen` = never seen/legacy `due` = explicitly scheduled reviews only), explicit `question_ids` retry pool (takes precedence over `mode`), optional `count` (1-100; omitted = all eligible) |
-| `GET /api/sessions/{id}` | Session questions with options in stored shuffled order + saved `draft_answers` + `submitted` flag |
-| `POST /api/sessions/{id}/draft` | Autosave/resume in-progress answers (ignored once submitted, including legacy rows with non-empty `answers_json` and NULL `submitted_at`) |
-| `POST /api/sessions/{id}/results` | Grade + persist `answers` (the only declared field) and record latest-attempt mastery stats (`times_seen`/`correct`/`wrong`/`last_correct`) on first submit; never auto-schedules SM-2 reviews or `study_activity` (legacy extra `confidence`/`ratings` payload fields are ignored by Pydantic); idempotent once submitted (returns stored grading without rewriting answers/re-recording stats) |
-| `GET /api/sessions/{id}/results` | Re-grade stored answers via shared stored grader (`submitted: false`, empty results until submitted) |
+| `GET /api/sessions/{id}` | Session questions with options in stored shuffled order + saved `draft_answers`, navigator `current_index`, `flags` (question ids), and `submitted` flag |
+| `POST /api/sessions/{id}/draft` | Autosave/resume in-progress `answers` plus optional `current_index` (`>= 0`) and `flags` (question ids); omitted navigator fields keep stored values via `COALESCE`; ignored once submitted, including legacy rows with non-empty `answers_json` and NULL `submitted_at` |
+| `POST /api/sessions/{id}/results` | Grade + persist `answers` (the only declared field), freeze an immutable `results_json` snapshot of serialized question + chosen + correct, and record latest-attempt mastery stats (`times_seen`/`correct`/`wrong`/`last_correct`) on first submit; never auto-schedules SM-2 reviews or `study_activity` (legacy extra `confidence`/`ratings` payload fields are ignored by Pydantic); idempotent once submitted (returns stored snapshot/results without rewriting answers or re-recording stats) |
+| `GET /api/sessions/{id}/results` | Return stored frozen results snapshot (`submitted: true`); legacy submitted rows without a snapshot are re-graded from stored answers; `{results: [], submitted: false}` until submitted |
 | `GET /api/sessions/{id}/explain/{qid}` | On-demand styled explanation (`style`, `answer` query params; cached) |
 | `GET /api/reviews/due` | Retained legacy endpoint (no primary UI caller): scheduled review questions where `next_review_at IS NOT NULL AND next_review_at <= now` (unseen questions are never due; optional `course_id` filter) + `count`, `by_course`, `streak`, `today_reviews` |
 | `POST /api/reviews/{question_id}/rate` | Retained legacy explicit SM-2 rating (`rating` 0 Again..3 Easy) -> updated review `state`; 404 unknown question |
-| `GET /api/courses/{id}/flashcards` | Deterministic flashcard deck (`?topic_id=` optional); each card has `id`, `front`, `back`, `topic_id`, `topic_title`, `source`, `state` + additive `last_rating` and `times_reviewed` (= `state.last_rating`/`state.repetitions`) + honest scheduled-only `due` flag (true only when `state.next_review_at` is set and `<= now`; never for unseen cards), plus `count`/`due_count`; the SPA uses its self-paced filters and ignores the flags |
-| `POST /api/courses/{id}/flashcards/rate` | Rate one flashcard (`card_id`, `rating` 0..3) -> persisted `state` + `due`; 404 unknown card |
+| `GET /api/courses/{id}/flashcards` | Deterministic flashcard deck plus selection-created custom cards (`?topic_id=` optional) appended as `custom:<id>` with `source:"custom"` and topic title fallback `"General"`; each card has `id`, `front`, `back`, `topic_id`, `topic_title`, `source`, `state` + additive `last_rating` and `times_reviewed` (= `state.last_rating`/`state.repetitions`) + honest scheduled-only `due` flag (true only when `state.next_review_at` is set and `<= now`; never for unseen cards), plus `count`/`due_count`; the SPA uses its self-paced filters and ignores the flags |
+| `POST /api/courses/{id}/flashcards/custom` | Create a selection flashcard (`{front, back?, topic_id?}`) -> 201 `{card}` (same deck card payload with `custom:<id>`); blank front/unknown topic -> 400/404; persists in `custom_flashcards` |
+| `POST /api/courses/{id}/flashcards/rate` | Rate one flashcard (`card_id`, `rating` 0..3; custom ids included) -> persisted `state` + `due`; 404 unknown card |
 | `GET /api/courses/{id}/highlights` | List highlights for a course (optional `?topic_id=`) |
 | `POST /api/courses/{id}/highlights` | Create a highlight (`topic_id`, `quote`, optional `section_index`/`note_text`/`color`) -> 201 `{highlight}` |
 | `PATCH /api/highlights/{id}` / `DELETE /api/highlights/{id}` | Update quote/note/color or delete one highlight |
@@ -261,9 +276,10 @@ Missing built index returns 503 JSON. Static assets mount at `/static`;
 | `POST /api/courses/{id}/topics/merge` | Merge `source_topic_id` into `target_topic_id` (subtopics, questions, note, highlights, bookmarks move) |
 | `DELETE /api/courses/{id}/topics/{tid}` | Delete a topic (notes cascades, questions become unassigned); renumber remaining |
 | `PUT /api/courses/{id}/topics/{tid}/note` | Save manual note edits (stamps `edited_at`; optional manual note creation) |
-| `PATCH /api/questions/{qid}` / `DELETE /api/questions/{qid}` | Edit question fields/flag/topic (MCQ invariants enforced); delete question, stats, and sessions freezing it |
-| `POST /api/courses/{id}/topics/{tid}/regenerate?preview=` | Generate a proposed note + questions for one topic; `preview=true` returns `{preview, topic, current_note, proposed_note, current_questions, proposed_questions}` without writing; `preview=false` (default) applies immediately and returns `{note, questions}` |
-| `POST /api/courses/{id}/topics/{tid}/regenerate/accept` | Persist a previewed `{note, questions}` proposal without calling the model again |
+| `PATCH /api/questions/{qid}` / `DELETE /api/questions/{qid}` | Edit question fields/flag/topic (MCQ invariants enforced); delete question and stats, deleting only empty unsubmitted sessions freezing it (submitted sessions retain frozen results snapshots) |
+| `POST /api/questions/{qid}/report` | Record a learner report (`{reason?}` truncated to 500 chars) in `question_reports`, flag the question (`flagged=1`), return `{ok:true, flagged:true}`; 404 unknown question |
+| `POST /api/courses/{id}/topics/{tid}/regenerate?preview=` | Generate a proposed note + questions for one topic; `preview=true` returns `{preview, topic, current_note, proposed_note, current_questions, proposed_questions}` without writing; `preview=false` (default) applies immediately and returns `{note, questions}` (submitted sessions keep frozen snapshots; only empty unsubmitted sessions referencing replaced questions are removed) |
+| `POST /api/courses/{id}/topics/{tid}/regenerate/accept` | Persist a previewed `{note, questions}` proposal without calling the model again (same submitted-history preservation) |
 | `GET /api/settings` | Key/model status (key never returned), stored model list, enriched `model_catalog` (`id,label,reasoning,efforts,vision,free,context`), thinking mode; a saved default absent from the catalog is reported as-is, never auto-replaced |
 | `POST /api/settings` | Save key/model/thinking: blank `api_key`/`thinking` keep stored; `model` omitted keeps, empty string clears, non-empty replaces; never auto-selects first discovered model; rebuild LLM adapter and clear cached explanations only when key or model changes |
 | `POST /api/settings/models/refresh` | Re-fetch gateway `/v1/models`, reconcile `gateway_models` only (never rewrites saved default; failed fetch 502 leaves table intact); returns `{added, removed, ...settings}` |
@@ -278,12 +294,13 @@ otherwise). Local Parakeet needs no API key.
 ### 1.2 Implementation notes
 
 - `domain/`: enums (`SourceKind` includes `audio`, `web_article`, `text_file`;
-  `SegmentKind` includes `text`), frozen dataclasses (`Note.edited_at`,
+  `SegmentKind` includes `text`), frozen dataclasses (`Course.favorite`/`pinned`/
+  `archived_at`/`folder`/`cover_color`, `Note.edited_at`,
   `Question.flagged`/`edited_at`, `PlaylistItem.thumbnail_url`), validation
   invariants, error taxonomy (+`BuildCancelled`); no I/O or framework imports.
 - `storage/`: SQLite WAL + foreign keys on + busy_timeout 5000, numbered SQL
   migrations tracked in `schema_migrations` (`001_initial` through
-  `022_topic_views`), each migration applied atomically in `BEGIN IMMEDIATE`;
+  `023_learning_experience`), each migration applied atomically in `BEGIN IMMEDIATE`;
   repositories split under `storage/repos/` and re-exported by the
   `storage/repositories.py` compatibility facade (common, courses,
   gateway_models, sources, jobs, segments, topics, notes, questions, sessions,
@@ -303,13 +320,22 @@ otherwise). Local Parakeet needs no API key.
   `notes.edited_at` and `questions.flagged`/`edited_at`; `020` creates
   `flashcard_stats`; `021` creates `source_playlists`; `022` creates
   `topic_views` (`topic_id` PK `REFERENCES topics(id) ON DELETE CASCADE`,
-  `viewed_at`; first open timestamp, written by `TopicRepository.mark_viewed`).
-  The V2 refinement added no destructive migration: SM-2 columns on
-  `question_stats`, `study_activity`, and `flashcard_stats` remain as retained
-  legacy/internal state (see §7.14). Course
+  `viewed_at`; first open timestamp, written by `TopicRepository.mark_viewed`);
+  `023` adds course library metadata (`favorite`, `pinned`, `archived_at`,
+  `folder`, `cover_color`), `topic_completions` (manual completion),
+  `topic_personal_notes` (100k limit enforced in repo), `question_reports`,
+  `custom_flashcards`, and `quiz_sessions.results_json`/`current_index`/
+  `flags_json` (all additive). Migrations `022`/`023` are additive and no
+  destructive migration has been added: SM-2 columns on `question_stats`,
+  `study_activity`, and `flashcard_stats` remain as retained legacy/internal
+  state (see §7.14). Course
   titles are
   normalized via `domain.titles.capitalize_title` in `CourseRepository.create`
-  (covers import too).
+  (covers import too). `CourseRepository.update_metadata` (alias
+  `update_course`) patches title/library metadata with `_UNSET` sentinels so
+  omitted fields stay and explicit `None`/blank clears folder/archived/cover;
+  `CourseRepository.delete` explicitly deletes course-scoped `quiz_sessions`
+  via `json_extract(scope_json, '$.course_id')` before deleting the course.
 - `sources/`: `YouTubeSource` wraps `yt-dlp` subprocesses (`SubprocessRunner` with
   timeouts; single `--sleep-requests 1` per invocation; process-wide pacing gate
   with per-kind cooldowns and timedtext quota latch; optional cookies/proxies),
@@ -496,17 +522,25 @@ otherwise). Local Parakeet needs no API key.
   lifecycle (start/progress/finish with usage from `usage_by_task`, steps,
   counts; persistence errors never block builds), SSE publishing, finished
   snapshot TTL 25 s/prune 600 s, model validation/catalog sync, and explicit
-  model required in route body; `regenerate` runs notes/quiz over existing
-  topic ids without extraction/reset and never clears markers. `progress.py`
-  classifies session scopes (`classify_session_scope`), derives
-  topics/questions/status/mastery, scope-aware quiz aggregates (full-course,
-  mixed-sample, single-topic), course progress/history, lightweight course
-  summary, generation freshness (`needs_rebuild`), and `topic_status_data`.
-  `quiz.py` counts/filters missed/unseen from latest-attempt mastery and
-  normalizes an all-topics selection to the whole-course scope; `sessions.py`
-  grades with latest-attempt mastery only (no automatic SM-2/activity);
-  `reviews.py` and `flashcards.py` keep legacy review routes and optional clock
-  injection. `media.py` streams uploads under `max_upload_bytes`
+  model required in route body; snapshots include `current_stage` plus
+  `elapsed_seconds`/`eta_seconds` derived from `started_ts`/`finished_ts`
+  (ETA only while running and percent >= 5); `regenerate` runs notes/quiz over
+  existing topic ids without extraction/reset and never clears markers.
+  `progress.py` classifies session scopes (`classify_session_scope`), derives
+  topics/questions/status/mastery/manual completion, scope-aware quiz aggregates
+  (full-course, mixed-sample, single-topic) scoring submitted sessions from
+  frozen result snapshots with legacy re-grade fallback, course progress/history
+  with `last_studied_at` and `remaining_read_minutes`, lightweight course
+  summary, generation freshness (`needs_rebuild`, `manual_notes`), and
+  `topic_status_data` (manual completions make topics/course complete without
+  changing accuracy/mastery). `quiz.py` counts/filters missed/unseen from
+  latest-attempt mastery, normalizes an all-topics selection to the
+  whole-course scope, and serves `/mistakes`; `sessions.py` persists answers +
+  frozen `results_json` snapshots and navigator state (`current_index`/`flags`)
+  with latest-attempt mastery only (no automatic SM-2/activity);
+  `reviews.py` and `flashcards.py` keep legacy review routes, custom-card
+  creation, and optional clock injection. `media.py` streams uploads under
+  `max_upload_bytes`
   (content-addressed video/audio/text blobs, PDF moved to
   `data/<source>/book.pdf`, sidecar VTT, allowed suffix sets), resolves local
   paths inside `data_dir` for `source_file_url`/file serving (PDF/video/audio/
@@ -531,17 +565,21 @@ otherwise). Local Parakeet needs no API key.
   `course_progress(precomputed=...)`); course list uses `course_summary`.
   Builds persist and publish SSE events; completed/failed/cancelled snapshots
   are served from memory and history from `build_runs`; upload caps, PDF range
-  validation, SSRF-guarded article add, and full-course import
+  validation, SSRF-guarded article add, duplicate YouTube rejection on
+  add/select, and full-course import
   (`import_course` validates `/1` or `/2`, maps all ids, restores
-  sources/segments/topics/notes/questions/stats/sessions/bookmarks, cleans up
-  partial course on failure). Curation routes delegate to `CurationRepository`
-  and `CourseBuilder.preview_topic_regenerate`; search/bookmarks/annotations/
+  sources/segments/topics/notes/questions/stats/sessions including result
+  snapshots/current_index/flags/bookmarks, cleans up partial course on failure).
+  Curation routes delegate to `CurationRepository` and
+  `CourseBuilder.preview_topic_regenerate`; search/bookmarks/annotations/
   coverage/playlists routes delegate to their repos/pure helpers; legacy
   reviews/flashcards routes delegate to `ReviewRepository`/`FlashcardRepository`
   and pure helpers; SSE publishes `build.*`, `job.updated`, `playlist.batch`.
   `GET /api/courses/{id}` remains lightweight; SPA fetches `/notes` separately,
-  refreshes notes/quiz counts when builds finish, and subscribes to SSE
-  (fallback polls only while disconnected and not hidden).
+  refreshes notes live on a throttled ~2 s loop while a build writes notes,
+  surfaces notes fetch errors with Retry, refreshes notes/quiz counts when builds
+  finish, and subscribes to SSE (fallback polls only while disconnected and not
+  hidden).
 - SPA (`webui/src`): React Router (basename `/app`) pages Dashboard (`/`),
   CoursePage (`/courses/:courseId`), SelectPage (`/courses/:courseId/select`),
   QuizPage (`/courses/:courseId/quiz`), FlashcardsPage
@@ -558,10 +596,15 @@ otherwise). Local Parakeet needs no API key.
   a header with brand, discoverable search trigger (`Search courses & notes…` +
   `Ctrl K` on md+, icon-only on mobile; dispatches `cg:open-command`), primary
   nav (`Courses`/`Settings` inside a `LayoutGroup` with a shared-`layoutId`
-  sliding active pill and `aria-current`), theme toggle (lucide icons; Courses
-  active on `/`, `/courses...`, `/sessions...`), route-driven `document.title`
-  and scroll reset, routed content inside a keyed `PageTransition`, `BuildDock`,
-  `CommandPalette` (Ctrl/Cmd+K), and footer. **Motion system**
+  sliding active pill and `aria-current`), a HelpButton (lucide `HelpCircle`,
+  opens `ShortcutHelp`, `aria-keyshortcuts="?"`) beside the theme toggle (lucide
+  icons; Courses active on `/`, `/courses...`, `/sessions...`), route-driven
+  `document.title` and scroll reset, routed content inside a keyed
+  `PageTransition`, `BuildDock`, `CommandPalette` (Ctrl/Cmd+K), `ShortcutHelp`
+  (portal `AnimatedModal` with global `?` toggle via `shouldToggleShortcutHelp`
+  ignoring typing targets, modifier chords, key repeats, already-handled events,
+  and other open dialogs/menus; groups Global/Reader/Flashcards/Quiz, Tab focus
+  trap, focus restore), and footer. **Motion system**
   (`components/motion.tsx`, Framer Motion): exports `EASE_OUT_EXPO`,
   `DURATION_MICRO`/`DURATION_PANEL`/`DURATION_RING`, `PageTransition`,
   `StaggerGrid`/`StaggerItem`, `SlideOver`, `AnimatedModal` (portal-mounted,
@@ -586,30 +629,61 @@ otherwise). Local Parakeet needs no API key.
   hooks, and feature panels; `ui.tsx` still provides ErrorBanner/NoticeBanner/
   ProgressBar/Skeleton/Spinner/EmptyState, etc.
   **Dashboard** (`Dashboard.tsx` +
-  `components/dashboard/{CourseCard,CourseMenu,ActiveBuildsStrip,ContinueCard,EmptyLibraryOnboarding}.tsx`):
-  loads `/api/courses`, active builds, and the settings configured flag; zero
-  `/api/reviews/due` calls, no due/streak/stats strip, and no cross-course quiz
-  averages (never reads deprecated `best_score`). Compact header (`Library`
-  eyebrow, `Your courses`, `N courses · M sources · K topics`, `Import`,
-  `+ New course` opening `AnimatedModal`; the inline create form renders only
-  when the library is empty above a 4-step onboarding card). `ActiveBuildsStrip`
-  renders only when at least one build is running; `ContinueCard` renders only
-  when a real last-visited topic still exists or a draft session exists
-  (progress fetched only for the last-visited course and courses with
-  `has_draft_session`; actions Resume topic / Resume quiz / Open course with
-  relative time). Toolbar: search, sort Recent/Name/Most mastered
-  (`mastery_pct`, null last)/Most topics/Most sources, refresh. Cards in
-  `StaggerGrid`/`StaggerItem` (stagger only for first 6; `max-w-md`
-  single-course layout): `h-24` palette+pattern cover with `motion-safe` hover
-  drift/sheen, monogram, status chip, conditional `Draft quiz` pill; title +
-  topic/source/question metadata; complete-topics progress bar +
-  `mastery_pct% mastered` CountUp (`—` when null); `Full quiz: X% best` or
-  `No full quiz yet` plus conditional `Missed: N` / `Unseen: N`; footer Open
-  (primary), Practice (when `topic_count > 0`), and overflow `CourseMenu`
-  (`Flashcards`, `Export backup (.json)`, inline two-step delete confirmation;
-  animated, Arrow/Home/End roving focus, Escape/outside-click close). Listens
-  for `cg:new-course` from CommandPalette; `visualEnabled` checkbox defaults
-  false then syncs from API default. Empty library shows workflow steps.
+  `components/dashboard/{CourseCard,CourseMenu,CompactCourseRow,LibraryFilters,CreateCourseModal,ActiveBuildsStrip,ContinueCard,EmptyLibraryOnboarding}.tsx`
+  + `coverPresets.ts`, `librarySignals.ts`):
+  loads `/api/courses`, recent builds (`api.activeBuilds`), and the settings
+  configured flag; zero `/api/reviews/due` calls, no due/streak/stats strip, and
+  no cross-course quiz averages (never reads deprecated `best_score`). Compact
+  header (`Library` eyebrow, `Your courses`, `N courses · M sources · K topics`,
+  `Import`, `+ New course` opening `CreateCourseModal` via
+  `AnimatedModal`; empty library also shows a 4-step onboarding card). Listens
+  for `cg:new-course` from CommandPalette. `ActiveBuildsStrip` renders only when
+  at least one build is running. `ContinueCard` (prominent Continue learning
+  banner) renders only when a real last-visited topic still exists or a draft
+  session exists; progress is fetched only for the last-visited course and
+  courses with `has_draft_session`, archived courses participate only in the
+  Archived tab, and it shows cover preset/pattern, completed-topic progress bar,
+  relative visit time, and Resume topic / Resume quiz / Open course actions.
+  `LibraryToolbar` provides tabs All / In Progress / Completed / Favorites /
+  Processing / Failed / Archived with counts, folder chips when any course has a
+  folder, search, sort Recent/Name/Most mastered (`mastery_pct`, null last)/Most
+  topics/Most sources, Grid/List toggle persisted in localStorage
+  `cg-library-view`, and refresh. `deriveCourseSignals` (`librarySignals.ts`)
+  combines active job counts and recent builds into processing/failed signals;
+  `formatRemainingReading` and `formatLastStudied` produce relative/readable
+  labels. Grid cards in `StaggerGrid`/`StaggerItem` (stagger only for first 6;
+  `max-w-md` single-course layout): `h-24` cover using `coverGradientFor` (7
+  cover presets indigo/emerald/rose/amber/violet/teal/slate or deterministic
+  palette) + pattern with `motion-safe` hover drift/sheen, monogram, status
+  chip, favorite/pin indicators, conditional `Draft quiz` pill, folder chip,
+  failed-signal rose left border + "N failed" badge; title + topic/source/
+  question metadata; complete-topics progress bar + `mastery_pct% mastered`
+  CountUp (`—` when null); `Full quiz: X% best` or `No full quiz yet` plus
+  conditional `Missed: N` / `Unseen: N`, remaining reading time, and last
+  studied; footer Open (primary), Practice (when `topic_count > 0`), and
+  overflow `CourseMenu`. List view renders `CompactCourseRow` rows (dense
+  title/status/folder/processing/failed indicators, progress/reading/last
+  studied metadata, Open/Practice, same overflow menu). `CourseMenu` actions:
+  Flashcards, JSON backup export, Favorite/Unfavorite, Pin/Unpin, inline Rename
+  (`PATCH title`), Move to folder (suggested known folders), Archive/Unarchive,
+  cover-color preset swatches including Auto, and two-step inline Delete
+  confirmation (`onUpdate`/`onDelete` delegate mutations; animated, roving
+  keyboard focus, Escape/outside-click close). Archived courses are excluded
+  from non-Archived tabs and Continue resolution. Empty library shows workflow
+  steps. `CreateCourseModal` + `creation/draft.ts` + `MaterialComposer` stage
+  mixed materials (YouTube/PDF/video/website/audio/text), drag-drop
+  auto-detection/classification, title heuristics from file names and URLs,
+  canonical duplicate detection, PDF page ranges, optional video captions,
+  local object-URL PDF/video previews (revoked on close/unmount), inline
+  validation errors for item/queue/draft, collapsed Advanced OCR options
+  (enabled/timing/height) prefilled from `cg-create-prefs` and remembered. On
+  submit it creates the course, applies OCR prefs, sequentially adds staged
+  materials with per-item progress and a failure summary, toasts results, calls
+  `onCreated` (records visit, refreshes library, navigates) — or for a YouTube
+  playlist hands off to `/courses/:id/select?url=...` with route state
+  `{items, url}` (one playlist handoff per creation; extra playlist materials
+  are reported for later selection from the course). Import in the header feeds
+  `api.importCourse`; delete clears the last-visited pointer and reloads.
   **CommandPalette** (`CommandPalette.tsx`): exports
   `OPEN_COMMAND_EVENT = "cg:open-command"`; toggles on Cmd/Ctrl+K or that window
   event with capture listeners, focus/body-scroll lock, focus trap,
@@ -622,68 +696,105 @@ otherwise). Local Parakeet needs no API key.
   to course reader `?topic=` (segments/topics/notes/questions) or course root;
   error panel with retry; ARIA combobox/listbox.
   **CoursePage** (`CoursePage.tsx`, orchestration only): composes hooks
-  `useCourseData` (URL sync `?tab=settings`/`?topic=<id>`, legacy `?tab=sources`
-  normalized to settings, replace for tab/push for topic; loads detail, notes,
-  quiz counts; SSE subscriptions coalescing progress refreshes (250 ms), build
-  lifecycle refreshes notes/quiz counts/history key and pushes completion/failure
-  toasts, fallback 2 s detail polling only while active work exists and SSE is
-  disconnected and tab visible; one-shot location-state notice becomes a toast;
-  Smart Quick Setup when empty course with no explicit `?tab=learn`; selected
-  topic fallback/prev/next), `useCourseBuild` (refreshes settings/catalog on
-  mount/after failure, saved model/thinking, never auto-substitutes an absent
-  saved model; Build/Regenerate send explicit model+thinking+mode; model-missing
-  prompt offers saved default; auto-build flag waits for source processing to
-  settle then builds; catalog refresh + stale selection clear on failed snapshot),
-  `useCourseMaterials` (add-tab state YouTube/PDF/video, uploads, source search/
-  state filter done/active/dead, retry/delete, visual toggle/timing/height/Add
-  pictures, Quick Setup add/build helpers, enable-visual-and-retry), and
-  `useCourseReader` (Focus Mode, SQLite bookmark load + one-time legacy
-  `cg-bookmarks:<courseId>` migration then localStorage removal, optimistic
-  bookmark toggle rollback on failure, bookmark-only + full-text topic/note
-  search, scroll-spy integration, last-visited recording, records the displayed
-  not_started topic's first open via `api.markTopicViewed` (ref guards duplicate
-  POSTs per topic; success reloads course detail; failure leaves it retryable),
-  scroll-to-top on topic switch, keyboard shortcuts F/[/]/K/J ignoring inputs/modals, `Quiz this topic`
+  `useCourseData` (URL sync `?tab=`/`?topic=<id>` using `courseTabs.ts`:
+  `parseCourseView` accepts learn/materials/generate/practice/more and maps
+  legacy `?tab=sources` -> materials, `?tab=settings` -> generate; legacy values
+  are normalized in place and replace for tab/push for topic; Learn is the
+  default tab so `tab` is omitted unless `?tab=learn` was explicit
+  (`tabParamForView`); loads detail, notes with `notesLoading`/
+  `notesError`/`retryNotes`, quiz counts; header refresh calls `refreshAll` so
+  detail + notes + quiz counts reload together; SSE subscriptions coalescing progress
+  refreshes (250 ms), build lifecycle refreshes notes/quiz counts/history key
+  and pushes completion/failure toasts, fallback 2 s detail polling only while
+  active work exists and SSE is disconnected and tab visible; one-shot
+  location-state notice becomes a toast; live notes refresh throttled to at
+  most one ~2 s request while a build writes notes with pending refresh cleanup
+  on build end; Smart Quick Setup when empty course with no explicit
+  `?tab=learn`; selected topic fallback/prev/next), `useCourseBuild` (refreshes
+  settings/catalog on mount/after failure, saved model/thinking, never
+  auto-substitutes an absent saved model; Build/Regenerate send explicit
+  model+thinking+mode; model-missing prompt offers saved default; auto-build
+  flag waits for source processing to settle then builds; catalog refresh +
+  stale selection clear on failed snapshot), `useCourseMaterials` (add-tab
+  state YouTube/PDF/video, uploads, source search/state filter done/active/dead,
+  retry/delete/retry-dead, visual toggle/timing/height/Add pictures, Quick Setup
+  add/build helpers, enable-visual-and-retry), and `useCourseReader` (Focus
+  Mode, SQLite bookmark load + one-time legacy `cg-bookmarks:<courseId>`
+  migration then localStorage removal, optimistic bookmark toggle rollback on
+  failure, bookmark-only + full-text topic/note search, scroll-spy integration,
+  last-visited recording, records the displayed not_started topic's first open
+  via `api.markTopicViewed` (ref guards duplicate POSTs per topic; success
+  reloads course detail; failure leaves it retryable), scroll-to-top on topic
+  switch, keyboard shortcuts F/[/]/K/J ignoring inputs/modals, `Quiz this topic`
   session with topic question count, `?topic=` persistence, sources jump,
   open-visual-settings scroll). Composes `CourseHeader` (breadcrumb, monogram,
   title, status/building/cancelling/dead chips, `completed/topic_count topics
   complete · mastery_pct% mastered` CountUp with `— mastered` when null,
   `Full quiz best X%` only when `full_quiz_best_score !== null`, optional
   question count, never `best_score`; Flashcards/Curate/ExportMenu/Practice/
-  Refresh, Learn/Settings tabs via `SlidingUnderline`),
-  `CourseStatusStrip` (running slim BuildStepper/cancel strip; readiness
-  "N of M sources ready" + processing/failed/batch counts + Auto-build switch +
-  Build/Rebuild now; recovery cards from `errorDiagnosis` classifying ASR,
-  scanned PDF (Enable Visual OCR & retry / settings), rate-limit, generic errors
-  with Retry failed), `TopicSidebar`/`TopicMobileDisclosure` (curriculum progress,
-  search, bookmark filter, per-topic mastery `mastered/total · %` with green
-  check at 100%, `Started` even before any answer after a topic open (backend
-  status), `New`/`No questions` states, `TopicQuizTag` `Quiz X%` from
-  `topic_quiz_best_score`, keyboard hints), `TopicReader` (toolbar
-  Save/Ask/Flashcards/prev/next/Focus (Flashcards link passes `?topic=<topic.id>`
-  so the deck opens scoped to the active topic); heading/summary/reading time/status;
-  `NoteBody` inside selection-capturing wrapper with `SelectionPopover`; lazy
-  `TopicReferences` (clicking a reference opens `SourcePlayer` via
-  `onOpenReference`, with an adjacent new-tab `ref.url` link when present);
-  `HighlightsPanel` with Ask hook; mastery card (`Complete` at 100%; `In progress`
-  says to get every question right to complete) + Quiz this topic; `TopicExtendQuestions` compact
-  "Generate more questions" disclosure calling `api.extendQuiz` and refreshing;
-  prev/next nav), `ReaderRail` (scroll-spy On this page TOC + key-takeaways/
-  sources jumps), `QuickSetup` (URL or drag/choose PDF/video staging; Build
-  course = add then arm auto-build; Add without building; settings link),
+  Refresh, Learn/Materials/Generate/Practice/More tabs via `SlidingUnderline`
+  with horizontal scroll on narrow screens), `CourseStatusStrip` (running slim
+  BuildStepper/cancel AI-generation strip with View details link when not on
+  Generate; readiness "N of M sources ready" + processing/failed/batch counts +
+  Auto-build switch + Build/Rebuild now; recovery cards from `errorDiagnosis`
+  classifying ASR, scanned PDF (Enable Visual OCR & retry / settings),
+  rate-limit, generic errors listing failed source titles/errors with a group
+  Retry N failed action; `GenerationCard` adds per-source Retry), `TopicSidebar`/`TopicMobileDisclosure` (curriculum
+  progress, search, bookmark filter, per-topic mastery `mastered/total · %` with
+  green check at 100%, `Started` even before any answer after a topic open
+  (backend status), `New`/`No questions` states, `TopicQuizTag` `Quiz X%` from
+  `topic_quiz_best_score`, collapsible topic groups above 12 topics in chunks of
+  10 persisted per course in `cg-topic-groups:<courseId>` (active topic's group
+  auto-expands; filtered views stay flat), keyboard hints), `TopicReader`
+  (toolbar Mark complete/Completed optimistic toggle with rollback and
+  `onTopicStatusChanged` refresh, Bookmark/Ask/Flashcards/prev/next/Focus
+  (Flashcards link passes `?topic=<topic.id>` so the deck opens scoped to the
+  active topic); heading/summary/reading time/status/accuracy/manual-complete
+  chip; `NoteSearch` in-note search with match count/dropdown/jump/Esc;
+  `NoteBody` inside selection-capturing wrapper with `SelectionPopover`
+  (Highlight 5 colors + optional note, Explain/Simplify via grounded
+  `askCourse` with inline answer/citations, Ask handoff, Card form via
+  `createCustomFlashcard`, Copy), `PersonalNotesPanel` (loads/saves
+  `/personal-note`, 900 ms debounced autosave + Save button, failure Retry
+  without retry loops, separate from AI notes), lazy `TopicReferences`
+  (clicking a reference opens `SourcePlayer` via `onOpenReference`, with an
+  adjacent new-tab `ref.url` link when present); `HighlightsPanel` with 5-color
+  editing and Ask hook; mastery card (`Complete` at 100% or manually complete,
+  `In progress` says to get every question right to complete) + Quiz this
+  topic; `TopicExtendQuestions` compact "Generate more questions" disclosure
+  calling `api.extendQuiz` and refreshing; prev/next nav; reading-position
+  restore/save via `readingPosition.ts` in `cg-scroll:<courseId>` throttled
+  300 ms and flushed on topic switch/unmount; notes error card with Retry),
+  `ReaderRail` (scroll-spy On this page TOC + key-takeaways/sources jumps),
+  `QuickSetup` (URL or drag/choose PDF/video staging; Build course = add then
+  arm auto-build; Add without building; settings/materials link),
   `EmptyCourseState`, `ModelFallbackModal` (animated portal dialog via
-  AnimatePresence/motion "Cannot find model", Yes use default/Cancel, Esc), `MaterialCard` (YouTube/PDF/video tabs, page
-  range fields, `PdfTocPicker` shown for selected PDF, source list filters,
-  open local file link, retry/delete; `refreshAll` after chapter uploads),
-  `AdditionalSourceForms` (Audio / Markdown-text / Web-article tabs with
-  validation/drag-drop), `PlaylistSyncPanel` (saved playlists check + per-playlist
-  new items/thumbnails, errors, navigate to selection with new items),
-  `VisualCard`, `BuildCard` (ModelCombobox, thinking, Build/Regenerate/Use
-  default/Cancel, Save as default with inline notice/error), `GenerationCard`
-  (freshness + rebuild + backup link), `BuildHistoryPanel` (collapsible recent
-  runs with status/mode/model/thinking/timestamps/message/error/counts/token
-  total/step markers, refreshKey from hook), `CoveragePanel` (matrix/gaps/
-  single-source ideas + gap-fill/extension forms), plus overlays `CurationPanel`
+  AnimatePresence/motion "Cannot find model", Yes use default/Cancel, Esc),
+  `MaterialCard` (YouTube/PDF/video tabs, page range fields, `PdfTocPicker`
+  shown for selected PDF, source list filters, open local file link,
+  retry/delete; `refreshAll` after chapter uploads), `AdditionalSourceForms`
+  (Audio / Markdown-text / Web-article tabs with validation/drag-drop),
+  `PlaylistSyncPanel` (saved playlists check + per-playlist new items/
+  thumbnails, errors, navigate to selection with new items), `VisualCard`,
+  `BuildCard` (ModelCombobox, thinking, Build/Regenerate/Use default/Cancel,
+  Save as default with inline notice/error, `manualNotes` count triggers an
+  explicit amber confirmation before Regenerate overwrites manually edited
+  notes), `GenerationCard` (freshness counters + `manual_notes` note + rebuild +
+  backup link + live AI-generation BuildStepper/cancel + failed-build recovery +
+  failed source titles/errors with Retry failed or per-source Retry),
+  `BuildHistoryPanel` (collapsible recent runs with status/mode/model/thinking/
+  timestamps/message/error/counts/token total/step markers, refreshKey from
+  hook), `CoveragePanel` (matrix/gaps/single-source ideas + gap-fill/extension
+  forms), `CoursePracticeTab` (Practice tab: parallel `getProgress` +
+  `getMistakes` with independent loading/error/retry, quick links Practice
+  quiz/Flashcards/Weak topics/Missed, MasteryRing + study stats incl. full quiz
+  best/latest, sessions submitted, missed questions, recent attempts with scope
+  pills and Review/Resume links, mistake notebook cards with topic title,
+  times-seen chip, prompt/answer/why and Review notes link), `CourseMetadataCard`
+  (More tab: topics complete, questions, mastery, last studied, reading left,
+  manual edited notes, Visual OCR, prompt version, Global Settings link), and
+  `CourseBackupCard` (More tab export grid: JSON backup, Markdown notes/quiz,
+  printable HTML, DOCX, Anki TSV, Obsidian ZIP), plus overlays `CurationPanel`
   (animated portal slide-over via AnimatePresence/motion with tabs
   Topics/Note/Questions/Regenerate: topic metadata, reorder, merge, delete;
   manual note create/edit preserving omitted fields; question edit/flag/delete;
@@ -691,13 +802,17 @@ otherwise). Local Parakeet needs no API key.
   actionable config error cards), `AskDrawer` (animated portal drawer, new chat,
   follow-up thread_id, citation chips opening the source player, actionable
   config card, Esc/backdrop close), and animated portal-mounted `SourcePlayer`
-  (voice/video/PDF/YouTube/iframe logic: right/bottom dock toggle, HTML5
+  (voice/video/PDF/YouTube/iframe logic: side-by-side right-hand panel on
+  wide screens / bottom dock toggle persisted in `cg-source-dock`, HTML5
   `<video>`/`<audio>` seek to `ts` + autoplay, YouTube no-cookie embed with
   `start`, PDF iframe `#page=`, article/text external links, open-in-new-tab
-  with `#t=`/`#page=`, media error fallback, Esc close unless typing). `useScrollSpy` observes `note-section-{i}` with
-  IntersectionObserver, and `useNoteSelection` captures in-note selections
-  (min 3 chars, max 500, nearest section index, scroll/outside dismiss). Route
-  overlays dispatch toasts via `useToast`.
+  with `#t=`/`#page=`, media error fallback, Esc close unless typing).
+  `useScrollSpy` observes `note-section-{i}` with IntersectionObserver, and
+  `useNoteSelection` captures note selections (min 3 chars, max 500, nearest
+  section index, mouse + touch/pen `selectionchange`/`touchend`/non-mouse
+  `pointerup`, blocked inside inputs/dialogs, dismiss on scroll/outside/topic
+  switch). `ShortcutHelp`/HelpButton expose the reference; `noteSearchLogic.ts`
+  powers in-note matches. Route overlays dispatch toasts via `useToast`.
   **Learn reader rendering**: `NoteBody` overview lead, reading time, in-topic
   TOC anchors `note-section-{i}`/key-takeaways, sections, worked examples, key
   points, optional diagram rendered via `MermaidDiagram`; `ReaderControls` (`Aa`
@@ -706,25 +821,34 @@ otherwise). Local Parakeet needs no API key.
   curated highlight.js grammars (registered languages include bash/c/cpp/csharp/
   css/diff/go/java/javascript/json/kotlin/markdown/php/powershell/python/ruby/
   rust/sql/typescript/xml/yaml; fenced code gets language label + copy button;
-  unfenced `looksLikeCode` snippets are fenced), GitHub callouts parsed via
-  `splitCallouts` (`note-callout-{note,tip,important,warning,caution}`), URL
-  transform allowing only http/https/mailto/in-page anchors, external links
-  target `_blank` + `rel=noreferrer noopener`, `useCopyFeedback` transient
-  "Copy failed"/"Copied". `MermaidDiagram`: lazy `import("mermaid")` once,
+  unfenced `looksLikeCode` snippets are fenced; code blocks over 12 lines start
+  collapsed with "Show more"/"Show less" via `collapseCodeLines` — only the
+  visible slice is highlighted), GitHub callouts parsed via `splitCallouts`
+  (`note-callout-{note,tip,important,warning,caution}`), GFM tables wrapped in
+  `.note-table-wrap` horizontal scroll with an Expand button opening a portal
+  wide scrollable modal (scroll lock, Escape/Close), URL transform allowing only
+  http/https/mailto/in-page anchors, external links target `_blank` +
+  `rel=noreferrer noopener`, `useCopyFeedback` transient "Copy failed"/"Copied".
+  `MermaidDiagram`: lazy `import("mermaid")` once,
   `initialize({ startOnLoad:false, securityLevel:"strict", themeVariables from
   live CSS tokens })`, MutationObserver on `[data-theme]` re-renders; loading
   spinner, parse-error fallback showing raw source with Copy Source; rendered
-  figure with hover toolbar (Zoom opens fullscreen lightbox with zoom
-  limits 0.5–4, +/-/0 keys, wheel/pinch + Ctrl wheel, double-click, Esc, backdrop
-  close; Copy SVG; Copy Source; Toggle source), caption.
+  figure with hover toolbar (Zoom opens lightbox with zoom limits 0.5–4,
+  +/-/0 keys, wheel/pinch + Ctrl wheel, double-click, Esc/backdrop close; native
+  Fullscreen toggle with graceful fallback; Reset; Download SVG via `Blob` URL
+  filename `diagram-<caption>.svg`/`diagram.svg`; Copy SVG; Copy Source; Toggle
+  source), caption.
   **SelectPage** (`SelectPage.tsx`): playlist items with lazy 16:9 thumbnails
   + placeholder on error, title search, Hide Shorts (<120 s)/Long lessons
   (>900 s) filters, range-select input parsing `1,3,5-8`-style spec (mirrors
   backend parser with errors), sessionStorage `cg-select:<courseId>` storing
-  items/url/selectedIds, already-in-course detection by parsing video ids from
-  course sources (disabled badges, existing count, selection cleanup), select
-  all/clear/summary sticky bar, submits `api.selectYouTube` then navigates to
-  the course; server batching default. **SettingsPage** (`SettingsPage.tsx`):
+  items/url/selectedIds, accepts route state `{items, url}` or `?url=` handoff
+  from CreateCourseModal (prefers route-state items, else cached snapshot only
+  when it belongs to the requested URL), already-in-course detection by parsing
+  video ids from course sources (disabled badges, existing count, selection
+  cleanup), header/summary show total playlist duration and selected duration,
+  select all/clear/summary sticky bar, submits `api.selectYouTube` then
+  navigates to the course; server batching default. **SettingsPage** (`SettingsPage.tsx`):
   URL-synced tabs `?tab=gateway|stt|data|usage` (gateway default omits param)
   rendered as a wrapping `SlidingPill` tab bar; Gateway & Models status cards (key configured/not, saved model or "No model
   selected", env key present/not), form with API key input (blank keeps),
@@ -738,8 +862,9 @@ otherwise). Local Parakeet needs no API key.
   `cg-reader-prefs` via toast and documents SQLite/settings/media/log paths;
   Usage tab lazily loads `/api/telemetry/usage`, token totals by model and
   model+task table, average build duration, Refresh/error/empty states.
-  **FlashcardsPage** (`FlashcardsPage.tsx`): loads deck + course detail; always
-  opens on filter `All cards`; filters `All cards` / `Needs review` (cards last
+  **FlashcardsPage** (`FlashcardsPage.tsx`): loads deck + course detail (deck
+  includes selection-created custom cards appended after deterministic cards);
+  always opens on filter `All cards`; filters `All cards` / `Needs review` (cards last
   self-rated Again/Hard, `last_rating` 0/1) / `Unseen` (never rated,
   `last_rating === null`, with `repetitions === 0` fallback when `last_rating`
   is absent); quiet header `N cards · N needs review · N unseen`; `?topic=<id>`
@@ -762,55 +887,92 @@ otherwise). Local Parakeet needs no API key.
   Unseen only (no Due), lengths Quick 10 (default)/Standard 20/All eligible,
   Question Pool counts + All eligible count derived from selected topics via
   `selectedPoolCounts` (so narrowing topics updates visible counts),
-  `SlidingPill` Exam mode vs Instant feedback, topic search + checklist with
+  `SlidingPill` Exam mode vs Instant feedback, optional `Timer (60s/question)`
+  toggle (`sessionTimerSeconds` = 60s per question; off by default; copy shows
+  countdown/auto-submit at 00:00), topic search + checklist with
   per-mode counts and per-topic mastery (`mastered/total · pct` or check
   `100%`; green only at 100%, 90-99% neutral) + `Quiz X%` tag from
   `topic_quiz_best_score`, Weak topics quick-select (`answered > 0` and
   accuracy < 90), Show all/Clear/Select shown, `cg-practice:
-  <courseId>` storing `{mode, size, topicIds, feedback}`. Fetches
+  <courseId>` storing `{mode, size, topicIds, feedback, timed}`. Fetches
   `/api/courses/{id}/progress` best-effort for the Course stats sidebar:
   `MasteryRing` + subtitle, Full quiz best/latest or "Not attempted yet" hint,
   Mixed samples avg/count, breakdown chips (Topics complete / Unseen / Missed /
   Weak topics), recent sessions with scope pills from server `scope_label` +
   `scopeChipClass` tint and `formatSessionScore`, Review/Resume actions. Start
   practice creates session, writes `cg-session-mode:<sessionId>`
-  (`writeSessionMode`) and navigates to session.
+  (`writeSessionMode`), writes `cg-session-timer:<sessionId>` with
+  `sessionTimerSeconds(actual item count)` when timed (or clears stale timer
+  marker when untimed; resuming leaves existing marker untouched), and navigates
+  to session.
   **SessionPage** (`SessionPage.tsx`): loads session with `cg-session-mode:
   <sessionId>` sessionStorage feedback mode; redirects to results immediately
-  when `submitted: true`; autosaves drafts (450 ms debounce, skipped once
-  submitted); Exam mode allows changing answers and confirms unanswered submit;
-  Instant feedback reveals correctness locally after choosing via `answersMatch`
-  and locks that answer; directional question slide via `AnimatePresence
+  when `submitted: true`; restores draft answers via `sanitizeAnswers` (blank/
+  whitespace normalized), backend `current_index` via `resolveInitialIndex`, and
+  `flags` filtered to session question ids; persists edits through a serialized
+  `DraftSaveQueue` (choices/flags/navigation save immediately; short-answer
+  typing debounces 200 ms; flush on unmount, Exit, pagehide, visibility hidden,
+  and submit; status shows Saving/Draft saved or "Draft not saved" + Retry
+  without dropping local answers; `beforeunload` warns while answers exist);
+  Exam mode allows changing answers and opens a Review & submit summary modal
+  (`AnimatedModal` with Answered/Unanswered/Flagged counts and an unanswered
+  skipped warning) before submit; Instant feedback reveals correctness locally
+  after choosing via `answersMatch` and locks that answer; Clear answer resets
+  reveal/lock and saves immediately; flag toggle persists; `ReportQuestionButton`
+  calls `api.reportQuestion` once (disabled "Reported" state remembered in
+  localStorage `cg-reported:<questionId>`, retry affordance on failure);
+  directional question slide via `AnimatePresence
   mode="wait"` (±24px custom direction), animated selection ring/spring
-  check/cross icons, reveal fade; keyboard shortcuts; no confidence pills or
+  check/cross icons, reveal fade; keyboard shortcuts; `QuestionNavigator`
+  renders numbered buttons for sessions of any length with answered/unanswered/
+  current/flagged states, legend counts, sticky desktop sidebar / collapsible
+  mobile panel, "Next unanswered", and "Review & Submit" (all buttons,
+  including navigator cells, receive the coarse-pointer 40px min-height like
+  other controls); `isAnswered` treats whitespace as
+  blank everywhere; `cg-session-timer:<sessionId>` counts down mm:ss once per
+  second (rose tint <=60 s), persists remaining seconds, auto-submits once at 0
+  (clearing marker), untimed sessions render no timer; no confidence pills or
   review-rating controls/state (legacy `cg-confidence`/`cg-review-rating` keys
   are no longer read or written); submit calls `api.submitResults(sessionId,
   answers)` only, caches results in sessionStorage `results:<sessionId>`,
   navigates to results; exit-to-practice behavior; reduced-motion aware.
   **ResultsPage** (`ResultsPage.tsx`): reads `results:<sessionId>` cache or
   refetches `/api/sessions/{id}/results`; `MasteryRing` + `CountUp` score
-  summary, `SlidingPill` All/Missed filter, Retry missed (explicit
-  `question_ids`), Practice again, MasteryCelebration (confetti burst + badge
-  when topic mastery crossed, remembered per session in sessionStorage
-  `cg-celebrated:<sessionId>`, reduced-motion aware), `Review topic` opens a
-  portal `SlideOver` note drawer fetched lazily from `/api/courses/{id}/notes`
-  with "Open full page"; short-answer wrong answers render `ShortAnswerDiff`;
-  "Why was I wrong?" hidden for correct answers; expanded explanation styles
-  fetched via API; no per-question review-rating control (`ReviewRating`
-  removed).
+  summary, Correct/Incorrect/Skipped summary cards (skipped = blank/whitespace
+  chosen via `isAnswered`; `resultsLogic.ts` also builds per-topic performance
+  bars from question `topic_id` + note titles, recommended revision list for
+  topics below 100%, and `isCorrectResult` guards blank picks); `SlidingPill`
+  All/Missed filter where Missed covers incorrect + skipped, Retry incorrect
+  (`question_ids` retry of non-correct results), Practice again,
+  MasteryCelebration (confetti burst + badge when topic mastery crossed,
+  remembered per session in sessionStorage `cg-celebrated:<sessionId>`,
+  reduced-motion aware), `Review topic` opens a portal `SlideOver` note drawer
+  fetched lazily from `/api/courses/{id}/notes` with "Open full page"; each
+  result offers Open notes deep link, ReportQuestionButton, skipped "Not
+  answered (skipped)" state, short-answer wrong answers render
+  `ShortAnswerDiff`; "Why was I wrong?" hidden for correct answers; expanded
+  explanation styles fetched via API; no per-question review-rating control
+  (`ReviewRating` removed).
   **Global BuildDock** (`BuildDock.tsx`): mounted in App, subscribes to
   `useEventStream` `build.*` events to upsert snapshots (stale-frame and
-  request-race reconciliation via per-course sequence numbers), fetches
-  `/api/builds/active` on mount and as fallback poll every 3 s only while SSE
-  status is not connected (skips while `document.hidden`, refreshes on
-  visibility regain), schedules terminal refreshes at 1.5 s/26 s, shows running
-  cards with compact BuildStepper/model/cancel and finished cards
-  complete/cancelled/failed with links to course settings/global settings,
+  request-race reconciliation via per-course sequence numbers; preserves
+  `current_stage`/`elapsed_seconds`/`eta_seconds`), fetches `/api/builds/active`
+  on mount and as fallback poll every 3 s only while SSE status is not
+  connected (skips while `document.hidden`, refreshes on visibility regain),
+  schedules terminal refreshes at 1.5 s/26 s, shows running cards with an
+  "AI generation" chip, compact `BuildStepper` (current stage, percent bar,
+  elapsed/estimated remaining mm:ss, step states/counters), model, View details
+  link to `/courses/:id?tab=generate`, and cancel; finished cards
+  complete/cancelled/failed with links to the Generate tab/Global Settings,
   dismissal set, Dismiss all finished. Running cards animate with
   `AnimatePresence`/`layout` and can collapse to a floating pill (`Building N%`
-  / `Regenerating N%` / `Cancelling…`) via an `aria-expanded` control, expanding
-  back to the card; collapse state clears when the run finishes and new runs
-  open expanded. `useEventStream` (shared per browser tab)
+  / `Regenerating N%` / `Cancelling…`, aria-label "AI generation progress") via
+  an `aria-expanded` control, expanding back to the card; collapse state clears
+  when the run finishes and new runs open expanded. `BuildStepper` (`BuildStepper.tsx`
+  + `course/buildProgressFormat.ts`) resolves the active step/stage label, ticks
+  a 1s local clock only for snapshots lacking server `elapsed_seconds`, formats
+  `mm:ss`, renders `Elapsed`/`Est. remaining` while running, and marks the
+  failed step for failed builds. `useEventStream` (shared per browser tab)
   keeps ONE `EventSource("/api/events")` across all hook callers (BuildDock and
   CoursePage no longer open separate connections), attaches known + caller event
   names, filters course-scoped frames client-side by payload `course_id`
@@ -819,27 +981,40 @@ otherwise). Local Parakeet needs no API key.
   browser CLOSED with bounded exponential reconnect (1 s→15 s), ignores
   malformed frames, guards handler errors, and ref-counts subscribers so the
   source closes when the last one unsubscribes.
-  **Visual design system** (`index.css`): warm light/dark token sets add
-  `--surface-elevated`, `--glow-3`, and `--panel-sheen` with refined surfaces;
+  **Visual design system** (`index.css`): clean slate neutrals + one indigo
+  accent (`--accent: #4f46e5` light, `#818cf8` dark; slate canvas
+  `#f8fafc` light / `#101114` dark) with paired semantic tint tokens
+  (green/amber/rose/sky/cyan/violet/fuchsia + indigo/neutral) and dedicated
+  `--success`/`--error`/`--danger`/`--danger-hover`/`--danger-contrast` tokens;
+  `--surface-elevated`, `--glow-3`, `--panel-sheen`, subtle slate shadows;
   panels use the elevated surface + inner sheen hairline + panel shadow;
-  ambient radial corner glows and a fixed inline-SVG noise overlay on
-  `body::before` (`opacity: 0.022`, pointer-events off, `#root` at `z-index: 1`);
-  skeleton shimmer; display headings `-0.025em` (`h1` `-0.03em`), `.stat-figure`,
-  tabular numerals on numeric roles, 11px tracked uppercase `.eyebrow`;
-  light-theme `--faint` darkened to `#6f695e` for WCAG AA. An extended
-  `prefers-reduced-motion: reduce` block settles animations/transitions instantly
-  and disables looping/skeleton/confetti/transform hover motion. CSS tokens also
-  provide bundled font variables, reader utilities (`.reader-measure`,
-  `.reader-sm/md/lg`, `.reader-sans/serif`), note-prose
-  GFM/KaTeX/callout/code styles, Mermaid/lightbox/toolbar, reader paper,
-  scroll-spy TOC links, slide-over panels, and toasts. The header search trigger
-  dispatches `cg:open-command` to the animated CommandPalette; `ExportMenu` and
-  `ModelFallbackModal` overlays animate with `AnimatePresence`/motion while
-  preserving portals/Esc/focus behavior. Notes page is gone; legacy `/notes`
-  route redirects to the course reader. Multi-format exports and backup are
-  wired through `ExportMenu` (JSON backup, HTML print, DOCX, Anki TSV/CSV,
-  Obsidian ZIP, Markdown notes/quiz) plus Course Settings backup link; Dashboard
-  exposes Import and per-card overflow-menu Export backup (.json).
+  faint radial corner glows and a fixed inline-SVG noise overlay on
+  `body::before` (`opacity: 0.012`, pointer-events off, `#root` at `z-index: 1`);
+  neutral skeleton shimmer using `surface-2`/hover tones; display headings
+  `-0.025em` (`h1` `-0.03em`), `.stat-figure`, tabular numerals on numeric roles,
+  11px tracked uppercase `.eyebrow`; light-theme `--faint: #67676f` passes AA.
+  Utilities include `.btn-primary`, `.btn-ghost`, `.btn-quiet`,
+  `.btn-danger`, `.btn-danger-ghost`, `.touch-target`, `.focus-ring`,
+  `.tooltip` (CSS `data-tooltip` on hover/focus-visible), `.chip`, `.input`,
+  `.panel`/`.panel-hover`; `ui.tsx` dismiss controls (banners/confirm cancel)
+  use lucide `X` icons with `focus-ring`/hover classes. Coarse-pointer media
+  query grows interactive controls and `.touch-target` to 40px min-height
+  (navigator numbered buttons inherit the same coarse-pointer sizing). An
+  extended `prefers-reduced-motion: reduce` block settles
+  animations/transitions instantly and disables looping/skeleton/confetti/
+  transform hover motion. CSS tokens also provide bundled font variables,
+  reader utilities (`.reader-measure`, `.reader-sm` 15px / `.reader-md` 19px /
+  `.reader-lg` 21px, `.reader-sans/serif`), note-prose GFM/KaTeX/callout/code/
+  table styles, Mermaid/lightbox/toolbar, reader paper, scroll-spy TOC links,
+  slide-over panels, and toasts. The header search trigger dispatches
+  `cg:open-command` to the animated CommandPalette; HelpButton opens
+  `ShortcutHelp`; `ExportMenu` and `ModelFallbackModal` overlays animate with
+  `AnimatePresence`/motion while preserving portals/Esc/focus behavior. Notes
+  page is gone; legacy `/notes` route redirects to the course reader.
+  Multi-format exports and backup are wired through `ExportMenu` (JSON backup,
+  HTML print, DOCX, Anki TSV/CSV, Obsidian ZIP, Markdown notes/quiz) plus the
+  More tab `CourseBackupCard`; Dashboard exposes Import and per-card overflow-
+  menu Export backup (.json).
 - Known implementation drift: `ports/` formalizes only `LLMPort` and
   `Researcher`; repositories remain concrete classes imported by
   pipeline/courses/web (split modules but no formal repository port/fake layer);
@@ -854,7 +1029,11 @@ otherwise). Local Parakeet needs no API key.
   `due`/`due_count` flags (scheduled-only: true only when a rated card's
   `next_review_at` is set and `<= now`, never for unseen/unscheduled cards) remain
   for compatibility, but Dashboard/QuizPage/FlashcardsPage do not call or
-  surface them.
+  surface them. Course library metadata, manual completions, personal notes,
+  question reports, and custom flashcards are additive local SQLite state and
+  intentionally not included in the study-content JSON dump/export; only the
+  additive session `results`/`current_index`/`flags` fields travel in `/2`
+  backups.
 
 ## 2. Domain model
 
@@ -912,6 +1091,11 @@ class Course:
     visual_enabled: bool = False
     visual_timing: str = "after"    # "during" | "after"
     visual_height: int = 480
+    favorite: bool = False          # library metadata (migration 023)
+    pinned: bool = False
+    archived_at: str | None = None
+    folder: str | None = None
+    cover_color: str | None = None
 
 @dataclass(frozen=True)
 class Source:
@@ -1104,7 +1288,7 @@ layer yet; tests use temporary SQLite databases and injected
 `data/course.db`, WAL mode, foreign keys on, busy_timeout 5000 ms. Migrations are
 numbered SQL files applied in order in one `BEGIN IMMEDIATE` transaction per
 script and recorded in `schema_migrations`. Final schema after migrations
-`001`–`022` (comments summarize evolution):
+`001`–`023` (comments summarize evolution):
 
 ```sql
 PRAGMA journal_mode = WAL;
@@ -1116,7 +1300,12 @@ CREATE TABLE courses (
   created_at    TEXT NOT NULL,
   visual_enabled INTEGER NOT NULL DEFAULT 0,     -- 003
   visual_timing TEXT NOT NULL DEFAULT 'after',   -- 005 ('during'|'after')
-  visual_height INTEGER NOT NULL DEFAULT 480     -- 006
+  visual_height INTEGER NOT NULL DEFAULT 480,    -- 006
+  favorite      INTEGER NOT NULL DEFAULT 0,      -- 023 library metadata
+  pinned        INTEGER NOT NULL DEFAULT 0,      -- 023
+  archived_at   TEXT,                            -- 023 NULL = active
+  folder        TEXT,                            -- 023 optional learner folder
+  cover_color   TEXT                             -- 023 preset key, validated in repo
 );
 
 CREATE TABLE sources (
@@ -1240,6 +1429,9 @@ CREATE TABLE quiz_sessions (
   answers_json       TEXT NOT NULL DEFAULT '{}', -- submitted answers (007)
   draft_answers_json TEXT NOT NULL DEFAULT '{}', -- 012: in-progress autosave
   submitted_at       TEXT,                       -- 012: set when answers submitted
+  results_json       TEXT,                       -- 023: immutable graded snapshot [{question, chosen, correct}]
+  current_index      INTEGER NOT NULL DEFAULT 0, -- 023: navigator position restored with draft
+  flags_json         TEXT NOT NULL DEFAULT '[]', -- 023: flagged question ids
   created_at         TEXT NOT NULL
 );
 
@@ -1396,11 +1588,47 @@ CREATE TABLE topic_views (
   viewed_at TEXT NOT NULL
 );
 
+-- 023: manually completed topics (no mastery/accuracy change).
+CREATE TABLE topic_completions (
+  topic_id     TEXT PRIMARY KEY REFERENCES topics(id) ON DELETE CASCADE,
+  completed_at TEXT NOT NULL
+);
+
+-- 023: one private learner note per topic (upserted; 100k chars enforced in repo).
+CREATE TABLE topic_personal_notes (
+  topic_id   TEXT PRIMARY KEY REFERENCES topics(id) ON DELETE CASCADE,
+  content    TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+
+-- 023: learner question reports (question flagged=1 in the same transaction).
+CREATE TABLE question_reports (
+  id          TEXT PRIMARY KEY,
+  question_id TEXT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+  course_id   TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  reason      TEXT NOT NULL DEFAULT '',
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX idx_question_reports_course ON question_reports(course_id);
+
+-- 023: selection-created flashcards appended to the deterministic deck as custom:<id>.
+CREATE TABLE custom_flashcards (
+  id         TEXT PRIMARY KEY,
+  course_id  TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  topic_id   TEXT REFERENCES topics(id) ON DELETE SET NULL,
+  front      TEXT NOT NULL,
+  back       TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_custom_flashcards_course ON custom_flashcards(course_id);
+
 -- Dropped by migrations: source_topics/topic_links (008), llm_cache (009).
 -- 012 adds quiz_sessions.draft_answers_json/submitted_at, question_stats.last_correct,
 -- sources.page_start/page_end. Later migrations: 014 build_runs, 015 FTS5 search,
 -- 016 SM-2/study_activity, 017 highlights/chat, 018 bookmarks, 019 curation columns,
--- 020 flashcard_stats, 021 source_playlists, 022 topic_views.
+-- 020 flashcard_stats, 021 source_playlists, 022 topic_views, 023 learning
+-- experience (course library metadata, topic_completions, topic_personal_notes,
+-- question_reports, custom_flashcards, quiz_sessions results/current_index/flags).
 ```
 
 `updated_at` columns and diagnostic tables (`jobs`, `question_stats`,
@@ -1499,8 +1727,11 @@ started by the web API (or invoked directly by tests/CLI tooling).
   concurrently via `ThreadPoolExecutor(max_workers=2)`. Each run creates a
   `build_runs` row and updates it on progress/finish with steps, usage
   (`usage_by_task` on the per-run adapter), and resulting topic/note/question
-  counts; build events publish to the broker. Finished snapshots stay available
-  to `/api/builds/active` for 25 s (pruned after 600 s).
+  counts; build events publish to the broker. Snapshot entries track
+  `started_ts`/`finished_ts`, `current_stage`, and derive `elapsed_seconds` and
+  `eta_seconds` (ETA only while running with computed percent >= 5; null
+  otherwise). Finished snapshots stay available to `/api/builds/active` for 25 s
+  (pruned after 600 s).
 - **ASR model download thread**: started on `POST /api/asr/model/download`;
   in-memory status on `AppContainer` tracks `running`, `error`, cumulative
   `bytes_downloaded`/`total_bytes`, `started_ts`; status endpoint computes
@@ -1544,15 +1775,20 @@ token. `run_forever` polls every 0.5 s, optionally exits after
   <course_id> [--out]` (writes `notes.md` + `quiz.md` via renderers), and `dump
   <course_id> [--out]` (full JSON snapshot). There is no CLI `add` command.
 - Web ingestion flow: `POST /api/courses/{id}/youtube {url}` enumerates via
-  `YouTubeSource.playlist_items`; a single result registers a source immediately
-  and enqueues a job; a playlist returns `{type: "playlist", items: [...]}` to the
-  SPA selection screen, each item carrying `index`, `video_id`, `title`,
-  `duration_s`, and `thumbnail_url` (best explicit/listed thumbnail or
-  deterministic `i.ytimg.com/vi/<id>/mqdefault.jpg` fallback).
-  `POST .../youtube/select {url, video_ids, batch_size?}` keeps checked ids
-  present in the playlist, rejects an empty match with `ValueError` (400), saves
-  the playlist URL via `PlaylistRepository.upsert(course_id, url)`, registers
-  sources + pending jobs, and returns `{added, queued, batch_size, batch_id}`.
+  `YouTubeSource.playlist_items`; a single result is checked by
+  `_reject_duplicate_youtube` (normalized trimmed URL or extracted video id from
+  watch/youtu.be/shorts/embed/live/v forms against existing YouTube sources;
+  duplicate -> `ValueError` 400), then registers a source and enqueues a job; a
+  playlist returns `{type: "playlist", items: [...]}` to the SPA selection screen,
+  each item carrying `index`, `video_id`, `title`, `duration_s`, and
+  `thumbnail_url` (best explicit/listed thumbnail or deterministic
+  `i.ytimg.com/vi/<id>/mqdefault.jpg` fallback).
+  `POST .../youtube/select {url, video_ids, batch_size?}` rejects any selected
+  video id already present as a course YouTube source (400), then keeps checked
+  ids present in the playlist, rejects an empty match with `ValueError` (400),
+  saves the playlist URL via `PlaylistRepository.upsert(course_id, url)`,
+  registers sources + pending jobs, and returns `{added, queued, batch_size,
+  batch_id}`.
   With an effective batch size > 0 it creates a `playlist_batches` row via
   `PlaylistBatchRepository` and advances the first chunk; the feeder registers
   each next chunk only after the current chunk's latest jobs are terminal
@@ -1719,7 +1955,7 @@ token. `run_forever` polls every 0.5 s, optionally exits after
 
 - Per-course opt-in (`courses.visual_enabled`, inherited from
   `Settings.visual_enabled` / `COURSE_VISUAL` at creation, changeable via
-  course settings). Timeline per course as §5. UI exposes switch, timing
+  the course Generate tab). Timeline per course as §5. UI exposes switch, timing
   (`during`/`after`), height `240/360/480/720/1080`, and **Add pictures (OCR)**
   button (`POST .../visual` queues OCR jobs). The shared `TesseractOcr` and
   `ml_lock` instance are also used by `PdfProcessor` for scanned-page OCR; the
@@ -1935,13 +2171,18 @@ token. `run_forever` polls every 0.5 s, optionally exits after
   variables read from live CSS tokens (re-rendering on `[data-theme]` change via
   MutationObserver), shows raw source + Copy Source on parse error, and offers a
   hover toolbar (Zoom lightbox with +/-/0/keys/wheel/pinch/double-click/Esc,
-  Copy SVG, Copy Source, Toggle source). Notes have no timestamps/source chips/
-  gap warnings; build freshness/prompt staleness appears only in Course Settings
-  → Generation. Citations/annotations: text selection in the reader opens
-  `SelectionPopover` to save a `highlight` with color/note (`POST
-  /api/courses/{id}/highlights`), listed/edited/deleted in `HighlightsPanel`;
-  references route keeps source title, timestamp/page, and local `#t=`/`#page=`
-  links.
+  native Fullscreen toggle, Reset, Download SVG, Copy SVG, Copy Source, Toggle
+  source). Long fenced code starts collapsed past 12 lines with Show more/less;
+  tables scroll horizontally inside `.note-table-wrap` and offer an Expand modal.
+  Notes have no timestamps/source chips/
+  gap warnings; build freshness/prompt staleness appears only in the course
+  Generate tab. Citations/annotations: text selection in the reader opens
+  `SelectionPopover` (five-color highlight + optional note saved via `POST
+  /api/courses/{id}/highlights`, Explain/Simplify inline grounded answers, Ask
+  handoff, custom flashcard form via `POST .../flashcards/custom`, Copy); saved
+  highlights are listed/edited/deleted in `HighlightsPanel` with the same
+  five-color palette; references route keeps source title, timestamp/page, and
+  local `#t=`/`#page=` links.
 
 ### 7.9 Quiz generation (`quiz/generator.py`)
 
@@ -1981,13 +2222,16 @@ token. `run_forever` polls every 0.5 s, optionally exits after
   prompt/options/answer/explanation/difficulty (1..5)/flagged/topic_id, enforces
   MCQ invariants (>=2 options, answer in options), validates topic ownership,
   and stamps `edited_at`; `DELETE /api/questions/{qid}` deletes the question
-  (stats cascade) and any `quiz_sessions` whose frozen `question_ids_json`
-  contains it. `_question_json` exposes `flagged`/`edited` booleans. Note
+  (stats cascade) and removes only empty unsubmitted `quiz_sessions` whose
+  frozen `question_ids_json` contains it (`submitted_at IS NULL` and empty/
+  `'{}'` `answers_json`); submitted sessions retain immutable result snapshots.
+  `_question_json` exposes `flagged`/`edited` booleans. Note
   single-topic regeneration preview (`CourseBuilder.preview_topic_regenerate`)
   generates a proposed note via `generate_note` and proposed questions via
   `generate_questions` without writing; accept/apply uses
-  `CurationRepository.replace_note_and_questions`, which deletes any
-  `quiz_sessions` freezing the topic's current questions, deletes the topic's
+  `CurationRepository.replace_note_and_questions`, which deletes only empty
+  unsubmitted `quiz_sessions` freezing the topic's current questions (submitted
+  histories stay), deletes the topic's
   questions, upserts the note with `overwrite_manual=True`, then inserts the
   normalized questions with the note's prompt_version.
 - Embedding dedupe: `dedupe_against_bank` embeds `prompt\nanswer` for new questions
@@ -2079,8 +2323,11 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
 - **Grading & mastery**: `_ResultsSubmit` declares only `answers: dict[str, str]`;
   legacy clients may still send extra `confidence`/`ratings` fields and
   Pydantic's default extra-field ignoring accepts the request, but those fields
-  are ignored. The first submit persists answers via `save_answers` (clears the
-  draft) and calls `QuestionRepository.record_answer(question_id, correct)`,
+  are ignored. On first submit, `_grade_session` grades answers against the
+  current question models, freezes a `results_json` snapshot of
+  `{"question": _question_json(q), "chosen": chosen, "correct": bool}` for every
+  item, persists answers + snapshot via `SessionRepository.save_answers` (clears
+  the draft), and calls `QuestionRepository.record_answer(question_id, correct)`,
   updating `question_stats` `times_seen`, `correct`/`wrong`, `last_seen_at`, and
   latest-attempt `last_correct` (1/0). Legacy rows with NULL `last_correct` fall
   back to `wrong == 0 and correct > 0` (in `mastery_for_course`). Submission
@@ -2088,8 +2335,11 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
   `study_activity`; SM-2 columns on the same `question_stats` row (`ease_factor`,
   `interval_days`, `repetitions`, `next_review_at`, `last_rating`) are retained
   legacy/internal state touched only by explicit `/api/reviews/*` routes or
-  `ReviewRepository.save_state`. Resubmission returns stored grading before any
-  write, so mastery stats are never double-counted.
+  `ReviewRepository.save_state`. Resubmission returns stored results/snapshot
+  before any write, so mastery stats are never double-counted; later edits or
+  deletions of questions never alter the frozen snapshot (`_grade_stored_session`
+  returns snapshot rows; only legacy submitted rows without a snapshot re-grade
+  stored answers against current bank questions).
 - **Scope classification & honest stats** (`web/progress.py::classify_session_scope`):
   a session's parsed `scope_json` is classified using `valid_question_ids`
   (session question ids still present in the bank), `question_count` (course
@@ -2111,8 +2361,12 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
 
   Each classification also returns `topic_ids` (effective topic scope list) and
   `mode`. Session aggregation (`_session_analytics`) runs over every session in
-  `sessions.list_for_course` (newest first), grades submitted sessions from
-  stored answers, and computes:
+  `sessions.list_for_course` (newest first). Submitted rows carrying a results
+  snapshot derive question ids/correct/answered from the snapshot
+  (`_snapshot_metrics`, preferring snapshot question ids so deleted questions
+  still count in the original denominator and classification uses
+  `max(question_count, len(snapshot_ids))`); legacy rows fall back to grading
+  stored answers against current bank questions. It computes:
   - `full_quiz_best_score`, `full_quiz_latest_score`, `full_quiz_count` from
     `full_course` sessions only (newest-first rows make the first full score
     latest);
@@ -2124,92 +2378,137 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
     (multi-topic, retry, missed/unseen, and legacy due sessions never affect
     topic quiz stats);
   - `sessions_submitted` (all submitted sessions) and `has_draft_session` (an
-    unsubmitted session with non-empty draft answers).
+    unsubmitted session with non-empty draft answers);
+  - `last_studied_at` = max of latest `topic_views.viewed_at`
+    (`TopicRepository.last_viewed_at`), session `created_at` for unsubmitted
+    rows, and `submitted_at`/`created_at` for submitted rows (ISO strings).
   `_learning_totals` derives `question_count`, `questions_mastered` (`last_ok`
   and seen), `questions_seen` (`times_seen > 0`), `questions_missed`
   (`seen - mastered`), and `mastery_pct` (`round(100 * mastered / question_count)`
-  or `null` when there are 0 questions). The shared top-level learning stats
+  or `null` when there are 0 questions). `_remaining_read_minutes` sums
+  `max(1, ceil(words / 200))` over notes of topics whose status is not complete
+  (word count spans summary, section headings/bodies, example titles/bodies, key
+  points). The shared top-level learning stats
   fields are exactly `COURSE_LEARNING_STAT_FIELDS`: `question_count`,
   `questions_mastered`, `questions_seen`, `questions_missed`, `mastery_pct`,
   `full_quiz_best_score`, `full_quiz_latest_score`, `full_quiz_count`,
   `mixed_sample_best_score`, `mixed_sample_latest_score`,
   `mixed_sample_avg_score`, `mixed_sample_count`, `sessions_submitted`,
-  `has_draft_session`, and deprecated `best_score`, which is always assigned
+  `has_draft_session`, `last_studied_at`, `remaining_read_minutes`, and
+  deprecated `best_score`, which is always assigned
   `full_quiz_best_score` (never cross-scope). They appear at the top level of
   `GET /api/courses` (each item also has `id`, `title`, visual settings,
-  `source_count`, `topic_count`, `job_counts`), `GET /api/courses/{id}` (each
-  topic also has `answered`/`total`/`mastered`/`missed` and `topic_quiz_*`), and
+  library metadata, `source_count`, `topic_count`, `job_counts`),
+  `GET /api/courses/{id}` (each topic also has `answered`/`total`/`mastered`/
+  `missed`/`manually_completed` and `topic_quiz_*`), and
   `GET /api/courses/{id}/progress`.
 - **Learner progress & completion**: `GET /api/courses/{id}/progress` returns
   `course_id`, `status` (`not_started` / `started` / `complete`),
-  `completed_topics`, `topic_count`, the learning stats above, `next_topic_id`
+  `completed_topics`, `topic_count`, the learning stats above (including
+  `last_studied_at`/`remaining_read_minutes`), `next_topic_id`
   (first incomplete topic id, else first topic, else null), `topics` (each:
   `id`, `title`, `status`, `accuracy`, `answered`, `total`, `mastered`,
-  `missed` = `seen - mastered`, `topic_quiz_best_score`,
-  `topic_quiz_latest_score`, `topic_quiz_count`), and `sessions` (history rows
-  newest-first, capped at 12 after full aggregation; each has `id`,
-  `created_at`, `submitted_at`, `submitted`, `answered`, `total`, `score`,
-  `has_draft`, `scope_kind`, `scope_label`, `topic_ids`, `mode`; unsubmitted
-  rows with zero answered are omitted). A question is mastered when
+  `missed` = `seen - mastered`, `manually_completed`,
+  `topic_quiz_best_score`, `topic_quiz_latest_score`, `topic_quiz_count`), and
+  `sessions` (history rows newest-first, capped at 12 after full aggregation;
+  each has `id`, `created_at`, `submitted_at`, `submitted`, `answered`, `total`,
+  `score`, `has_draft`, `scope_kind`, `scope_label`, `topic_ids`, `mode`;
+  unsubmitted rows with zero answered are omitted). A question is mastered when
   `last_correct = 1`; `TopicRepository.viewed_topic_ids` supplies opened topic
-  ids. A topic is `complete` only when `total > 0 and mastered == total` (every
-  question was seen and answered correctly on its latest attempt = 100%
-  mastery); `started` when it was opened (`topic_views`) or any question was
-  seen but it is not complete; otherwise `not_started`. Accuracy is
+  ids and `completed_topic_ids` supplies manual completions. A topic is
+  `complete` when `(total > 0 and mastered == total)` (100% latest-attempt
+  mastery) **or** manually completed (`topic_completions` row); manual
+  completion never changes `accuracy`/`mastered`/`answered`; otherwise
+  `started` when it was opened (`topic_views`) or any question was seen, else
+  `not_started`. Accuracy is
   `round(100 * mastered / total)` once seen, else `null`. Course `complete`
   when topics exist and every topic is complete; `started` when any topic was
-  opened or any question was seen; otherwise `not_started`. `course_summary`
+  opened/seen/manually completed; otherwise `not_started`. `course_summary`
   shares the same helpers for the Dashboard list; course detail topics include
   the same per-topic learning stats.
   `POST /api/courses/{id}/topics/{topic_id}/view` validates course/topic
   ownership, inserts into `topic_views` with `INSERT OR IGNORE` (first
   `viewed_at` kept), and returns `{ok, topic_id}`;
-  opening never writes `question_stats` or session rows. Completion no longer
-  accepts a 90% topic: weak-topic practice threshold remains `accuracy < 90`
-  only as a QuizPage preset.
-  Generation freshness lives only in Course Settings (`generation`: prompt
-  version, notes current/outdated, questions current/outdated, sources processed/
-  failed/outdated, `needs_rebuild`).
+  opening never writes `question_stats` or session rows.
+  `PUT /api/courses/{id}/topics/{topic_id}/complete` toggles
+  `topic_completions` (`INSERT OR IGNORE` keeps first `completed_at`, false
+  deletes) and returns `{ok, topic_id, completed}`. Personal notes are separate
+  from `notes`: `GET/PUT .../topics/{topic_id}/personal-note` read/upsert
+  `topic_personal_notes` (`content` up to 100,000 chars, empty allowed; 400
+  beyond limit; 404 cross-course/missing topic), and are never overwritten by
+  note generation.
+  Completion no longer accepts a 90% topic: weak-topic practice threshold
+  remains `accuracy < 90` only as a QuizPage preset.
+  Generation freshness lives only in the course Generate tab (`generation`:
+  prompt version, notes total/current/outdated, `manual_notes` = notes with
+  `edited_at`, questions total/current/outdated, sources processed/failed/
+  outdated, `needs_rebuild`).
 - `GET /api/sessions/{id}` returns questions in frozen order with
   `options = shuffled_options(question, order)` (stored permutation), plus
-  `draft_answers` and `submitted`. `POST /api/sessions/{id}/draft` saves
-  in-progress answers to `draft_answers_json` only when `submitted_at IS NULL`
-  AND `answers_json` is NULL/empty/`{}` (ignored after submission, including
-  legacy rows with answers but NULL `submitted_at`; missing session → 404).
-  SessionPage restores drafts and autosaves answer changes after a 450 ms
-  debounce; Exit saves/returns to practice; submitted session answers persist in
-  `answers_json` with `submitted_at` (`007` + `012`). If GET reports
-  `submitted: true`, SessionPage redirects (`replace`) to results and skips
-  autosave.
+  `draft_answers`, `current_index`, `flags`, and `submitted`.
+  `POST /api/sessions/{id}/draft {answers, current_index?, flags?}` saves
+  in-progress answers to `draft_answers_json` and navigator state to
+  `current_index`/`flags_json` (`COALESCE` keeps omitted fields) only when
+  `submitted_at IS NULL` AND `answers_json` is NULL/empty/`{}` (ignored after
+  submission, including legacy rows with answers but NULL `submitted_at`;
+  missing session → 404). SessionPage restores drafts/index/flags and persists
+  edits through `DraftSaveQueue` (choices/flags/nav immediate, short-answer
+  typing 200 ms debounce, flush on unmount/Exit/pagehide/visibility/submit);
+  Exit saves/returns to practice; submitted session answers + frozen
+  `results_json` persist with `submitted_at` (`007` + `012` + `023`). If GET
+  reports `submitted: true`, SessionPage redirects (`replace`) to results and
+  skips autosave.
 - `GET/POST /api/sessions/{id}/results` grade per frozen order; `is_submitted`
   is true when `submitted_at` is set or legacy `answers_json` is non-empty;
   `GET .../results` returns `{results: [], submitted: false}` until submitted
-  and otherwise uses `_grade_stored_session`. `POST .../results` is idempotent:
-  if already submitted it returns stored grading without mutating answers or
-  calling `record_answer` again; the first submit validates every question,
-  persists answers via `save_answers` (clears draft), then records mastery stats
-  once (no SM-2/activity writes).
+  and otherwise uses `_grade_stored_session` (snapshot when present, else legacy
+  re-grade). `POST .../results` is idempotent: if already submitted it returns
+  stored results/snapshot without mutating answers or calling `record_answer`
+  again; the first submit validates every question, persists answers + frozen
+  snapshot via `save_answers` (clears draft), then records mastery stats once
+  (no SM-2/activity writes).
   Course resets (`TopicRepository.delete_for_course`, used on stale prompt
-  rebuilds) remove sessions whose `scope_json.course_id` matches; deleting a
-  question or accepting/regenerating a topic removes sessions freezing the
-  removed questions.
+  rebuilds) remove questions and only empty unsubmitted sessions whose
+  `scope_json.course_id` matches (submitted sessions keep snapshots); deleting a
+  question or accepting/regenerating a topic removes only empty unsubmitted
+  sessions freezing removed questions.
 - Runtime UI flow: QuizPage builds sessions from All/Missed (latest attempt)/
   Unseen pools, length, topic selection, Weak topics preset (`answered > 0` and
-  accuracy < 90), and Exam/Instant feedback mode (default Quick 10, All
-  questions, all topics; localStorage `cg-practice:<courseId>` remembers `{mode,
-  size, topicIds, feedback}`); Dashboard has no due card and never calls
-  `/api/reviews/due` (ContinueCard uses last visit + draft sessions). QuizPage
+  accuracy < 90), Exam/Instant feedback, and optional 60s/question timer
+  (default Quick 10, All questions, all topics; localStorage
+  `cg-practice:<courseId>` remembers `{mode, size, topicIds, feedback, timed}`);
+  creating a timed session writes `cg-session-timer:<sessionId>` =
+  `sessionTimerSeconds(actual item count)` (clears stale marker when untimed)
+  and writes `cg-session-mode:<sessionId>`; Dashboard has no due card and never
+  calls `/api/reviews/due` (ContinueCard uses last visit + draft sessions;
+  My Library tabs/folders/Grid-List organize courses). QuizPage
   fetches `/api/courses/{id}/progress` best-effort for its Course stats sidebar,
   shows `/quiz` counts (`counts` and `topic_counts`, latest-attempt
   missed/unseen), scope-aware stats (mastery ring, full quiz vs mixed samples,
   breakdown chips), and recent sessions with scope pills (submitted →
-  score/Review; draft → Resume). SessionPage handles drafts/instant feedback/
-  keyboard and submits answers only; ResultsPage renders `MasteryRing`+
-  `CountUp`, missed retry, Review topic `SlideOver`, short-answer diff, mastery
-  celebration, and explanation styles (no review rating; details in §1.2).
-  Selecting a topic in the sidebar does not show generation/pending details.
+  score/Review; draft → Resume). SessionPage handles DraftSaveQueue auto-save/
+  Retry, navigator/flags, clear/flag/report, summary modal, countdown
+  timer/auto-submit, instant feedback/keyboard, and submits answers only;
+  ResultsPage renders `MasteryRing`+`CountUp`, Correct/Incorrect/Skipped cards,
+  topic performance bars, recommended revision, skipped-aware All/Missed filter,
+  Retry incorrect (`question_ids`), Review topic `SlideOver`, answer-report
+  buttons, Open notes links, short-answer diff, mastery celebration, and
+  explanation styles (no review rating; details in §1.2). The Practice tab
+  surfaces stats, recent attempts, and the mistake notebook from
+  `GET /api/courses/{id}/mistakes`. Selecting a topic in the sidebar does not
+  show generation/pending details.
 - `QuizScope` dataclass exists in domain for future/query use; current session
   code filters by course_id, topic_ids, mode, and question_ids directly.
+- Mistake notebook: `GET /api/courses/{id}/mistakes` walks
+  `questions.list_for_course`, keeps rows with `times_seen > 0` and
+  `last_correct` false from `mastery_for_course`, adds `topic_title` from course
+  topics (fallback `"Unassigned"`) and `times_seen`, returns
+  `{course:{id,title}, count, questions}` (ordered bank order).
+- Question reports: `CurationRepository.report_question(question_id, reason="")`
+  gets the question (LookupError 404), inserts `question_reports` with id
+  `qr_...` and reason truncated to 500 chars, and sets `questions.flagged = 1`
+  inside one transaction; `POST /api/questions/{qid}/report` returns
+  `{ok: true, flagged: true}`.
 
 ### 7.11 Explanations (`web/routers/sessions.py::_explain_text`, `llm/prompts.py`)
 
@@ -2282,25 +2581,30 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
   topics/subtopics (refs/covered_by), notes (sections/examples/gaps/timestamps/
   prompt_version; note: manual `edited_at` and question curation markers are not
   part of the dump), questions with prompt_version/stats, `unassigned_questions`,
-  sessions (scope, seed, question_ids, option_orders, answers,
-  draft_answers, submitted flag/timestamp), playlist_batches, and `bookmarks`
+  sessions (scope, seed, question_ids, option_orders, answers, draft_answers,
+  additive `results` frozen snapshot or null, `current_index`, `flags`,
+  submitted flag/timestamp), playlist_batches, and `bookmarks`
   rows (`topic_id`, `created_at`). It does not include `build_runs`,
-  highlights/chat, SM-2/flashcard review state, `source_playlists`, or manual
-  curation markers (`notes.edited_at`, `questions.flagged`/`edited_at`), and
-  legacy `Note.timestamps` are carried only as stored. `import_course` accepts `/1` and `/2`
+  highlights/chat, SM-2/flashcard review state, `source_playlists`, course
+  library metadata (`favorite`/`pinned`/`archived_at`/`folder`/`cover_color`),
+  manual topic completions, personal notes, question reports, custom flashcards,
+  or manual curation markers (`notes.edited_at`,
+  `questions.flagged`/`edited_at`), and legacy `Note.timestamps` are carried only
+  as stored. `import_course` accepts `/1` and `/2`
   snapshots: validates format/title, creates a new course, maps old→new
   source/topic/question ids, restores sources/segments (marking metadata-less
   imported sources extracted with `PROMPT_VERSION`), recreates completed
   `topics_done` jobs, subtopics refs, notes, questions (+stats deriving
   `last_correct` from wrong/correct), sessions (mapping answers/drafts/orders,
-  preserving submitted state), and bookmarks (string or dict entries; absent in
-  `/1`), and deletes the partial course on any failure. `POST /api/courses/import`
+  remapping frozen result snapshot question ids/course_id/topic_id and
+  current_index/flags, preserving submitted state), and bookmarks (string or
+  dict entries; absent in `/1`), and deletes the partial course on any failure.
+  `POST /api/courses/import`
   bounds uploads by `max_upload_bytes`; CLI `dump` writes `<course_id>.json`.
   Dashboard exposes Import course (.json) + per-card overflow-menu Export backup
-  (.json); Course side offers
-  `ExportMenu` with JSON backup, printable HTML/PDF, DOCX, Anki TSV/CSV,
-  Obsidian ZIP, and Markdown downloads. No explanation Markdown file/export
-  exists.
+  (.json); the course More tab offers `CourseBackupCard` (JSON backup, Markdown
+  notes/quiz, printable HTML, DOCX, Anki TSV, Obsidian ZIP) alongside
+  `ExportMenu`. No explanation Markdown file/export exists.
 
 ### 7.13 Additional source kinds (`audio`, `text_file`, `web_article`)
 
@@ -2391,28 +2695,36 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
   filters to `due_questions` ids (legacy backend only); `POST
   /api/sessions/{id}/results` no longer accepts or applies `confidence`/`ratings`
   (extra fields ignored; mastery only).
-- Flashcard routes: `GET /api/courses/{id}/flashcards?topic_id=` builds deck via
-  `build_flashcards` (+ `FlashcardRepository.states_for_course`, scheduled-only
-  `due` helper requiring `next_review_at is not None` + `is_due`) and returns `{course, cards:[{id, front, back, topic_id,
-  topic_title, source, state, last_rating, times_reviewed, due}], count,
-  due_count}` where `last_rating = state.last_rating` and `times_reviewed =
-  state.repetitions` (additive, backward compatible; unknown course 404).
-  `due`/`due_count` are retained compatibility flags, true only when a rated
-  card's scheduled `next_review_at <= now` (never for unseen cards), and the SPA
-  ignores them. `POST
-  /api/courses/{id}/flashcards/rate {card_id, rating}` validates card id belongs
-  to the course deck (`LookupError` 404) and persists state via
-  `FlashcardRepository.rate` (course-scoped `flashcard_stats` upsert) returning
-  `{card_id, rating, state, due}` where `due` uses the same scheduled-only rule.
-  Both routers accept injectable clock.
+- Flashcard routes: `GET /api/courses/{id}/flashcards?topic_id=` builds the
+  deterministic deck via `build_flashcards`, then appends custom rows from
+  `custom_flashcards` filtered by course/topic (oldest first) as
+  `custom:<row_id>` with `source: "custom"` and `topic_title` from the course's
+  topics (fallback `"General"` when topic_id is null/unknown); merges
+  `FlashcardRepository.states_for_course` (scheduled-only `due` helper requiring
+  `next_review_at is not None` + `is_due`). Each card returns `{id, front, back,
+  topic_id, topic_title, source, state, last_rating, times_reviewed, due}` plus
+  top-level `{course, count, due_count}` where `last_rating = state.last_rating`
+  and `times_reviewed = state.repetitions` (additive, backward compatible;
+  unknown course 404). `POST /api/courses/{id}/flashcards/custom {front, back?,
+  topic_id?}` trims/validates non-empty front (400), validates optional topic
+  belongs to course (404), inserts a `cf_...` row, and returns 201 `{card}` with
+  the deck payload (`custom:<id>`, `source:"custom"`). `due`/`due_count` are
+  retained compatibility flags, true only when a rated card's scheduled
+  `next_review_at <= now` (never for unseen cards), and the SPA ignores them.
+  `POST /api/courses/{id}/flashcards/rate {card_id, rating}` validates card id
+  belongs to the course deck (generated or custom; `LookupError` 404) and
+  persists state via `FlashcardRepository.rate` (course-scoped `flashcard_stats`
+  upsert) returning `{card_id, rating, state, due}` where `due` uses the same
+  scheduled-only rule. Both routers accept injectable clock.
   SPA `FlashcardsPage` is self-paced: default `All cards`, filters `Needs review`
   (`last_rating` 0/1) and `Unseen` (`last_rating === null`, fallback
   `repetitions === 0`), plus topic filter seeded from `?topic=<id>`; ratings are
   personal self-assessment (Again/Hard/Good/Easy keys 1–4 after reveal) and
   never block the deck with "due" wording.
-- Persistence: `flashcard_stats` rows keyed by deterministic card id with
-  `course_id` FK cascade and ease/interval/repetitions/next-review/last-rating/
-  updated_at; no LLM calls for decks or ratings.
+- Persistence: `flashcard_stats` rows keyed by deterministic or `custom:<id>`
+  card id with `course_id` FK cascade and ease/interval/repetitions/next-review/
+  last-rating/updated_at; `custom_flashcards.topic_id` FK is `ON DELETE SET NULL`
+  and rows cascade with course deletion; no LLM calls for decks or ratings.
 
 ### 7.15 Highlights, grounded Ask, and coverage
 
@@ -2424,6 +2736,13 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
   id `chat_...`, title fallback `"Course questions"`), get_thread, list_threads
   newest first, add_message (validates thread exists, stores citations JSON),
   list_messages chronological with parsed citations (safe fallback `[]`).
+  SPA highlight palette (`components/reader/highlightColors.ts`) offers five
+  colors (yellow, green, blue, pink, purple), normalizes legacy aliases
+  (`rose`->pink, `violet`->purple, `amber`->yellow, `sky`->blue, unknown->
+  yellow), and is shared by `SelectionPopover` and `HighlightsPanel` (note/color
+  editing, delete confirmation, Ask hook). Selection toolbar also offers
+  Explain/Simplify (grounded `POST /ask` with selected quote and inline answer/
+  citation chips), Card (custom flashcard form), Copy, and Ask handoff.
 - Retrieval (`research/retrieval.py`): `retrieve_course_segments(db, course_id,
   query, topic_id=None, limit=6)` returns only existing-source searchable segments
   (`transcript/ocr/pdf_text/text`); optional topic filter restricts to sources in
@@ -2497,10 +2816,13 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
   casefold/whitespace with deduped coverage/refs, moves questions to target,
   moves source note only if target has none, moves highlights, moves bookmarks,
   deletes source, uses one transaction; `update_note` described §7.8;
-  `update_question` described §7.9; `delete_question` deletes sessions whose
-  `question_ids_json` contains it then question; `replace_note_and_questions`
-  deletes topic questions, upserts note `overwrite_manual=True`, inserts
-  questions. Route payloads: `PATCH topics/{tid} {title?,summary?}` ->
+  `update_question` described §7.9; `delete_question` deletes only empty
+  unsubmitted sessions whose `question_ids_json` contains it (submitted sessions
+  keep snapshots), then question; `report_question` inserts `question_reports`
+  (reason max 500 chars) and flags question in one transaction;
+  `replace_note_and_questions` deletes topic questions, upserts note
+  `overwrite_manual=True`, inserts questions, dropping only empty unsubmitted
+  sessions referencing replaced questions. Route payloads: `PATCH topics/{tid} {title?,summary?}` ->
   `{topic:{id,title,summary}}`; `POST topics/reorder {topic_ids}` ->
   `{topics:[{id,position}]}`; `POST topics/merge {source_topic_id,
   target_topic_id}` -> `{topic_id}`; `DELETE topics/{tid}` -> `{ok:true}`;
@@ -2509,7 +2831,8 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
   _note_json}`; `PATCH /api/questions/{qid}` updates provided fields
   (prompt/options/answer/explanation/difficulty/flagged/topic_id) -> `{question:
   _question_json}`; `DELETE /api/questions/{qid}` -> `{ok:true}` (404 when
-  missing); `POST .../topics/{tid}/regenerate?preview=` calls
+  missing); `POST /api/questions/{qid}/report {reason?}` -> `{ok:true,
+  flagged:true}`; `POST .../topics/{tid}/regenerate?preview=` calls
   `preview_topic_regenerate`; `preview=true` returns `{preview:true, topic:{id,
   title}, current_note, proposed_note, current_questions, proposed_questions}`,
   otherwise applies proposal immediately returning `{note, questions}`;
@@ -2517,6 +2840,11 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
   question bodies via Pydantic request schemas (origin/type valid, MCQ
   invariants; regenerates `q_` ids when missing/invalid prefix), persists via
   `replace_note_and_questions`, returns `{note, questions}`.
+  `CourseRepository.update_metadata`/`update_course` (via `PATCH /api/courses/{id}`)
+  patches title/library metadata with omitted-field sentinels, trims/clears
+  folder, validates cover colors, stamps/clears `archived_at`, and title-cases
+  non-empty titles; `CourseRepository.delete` explicitly deletes course-scoped
+  `quiz_sessions` before deleting the course.
 - SSE route (`web/routers/events.py`): `GET /api/events?course_id=` subscribes to
   `EventBroker`, yields `event: connected` first, polls subscriber queue in a
   worker thread (0.5 s poll), emits `format_sse` frames, sends `: keep-alive`
@@ -2546,13 +2874,16 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
   validation for tests), with available ids in the message. `start_build`
   resolves effective model override > stored > env for snapshots, begins a
   persisted run, creates a cancel event, spawns daemon thread; duplicate live
-  thread for same course returns False. `_finish_build` publishes
+  thread for same course returns False. Progress callbacks record
+  `current_stage` and snapshot builds steps with `elapsed_seconds`/`eta_seconds`
+  (ETA only while running and percent >= 5). `_finish_build` publishes
   `build.finished`/`build.failed`/`build.cancelled` and persists finish; cancel
   sets event + `cancel_requested`/`"Cancelling build..."` snapshot. Regenerate
   failures/cancel never clear extraction markers; build cancel/failure clears
   markers only when progress steps had been recorded. Mid-build `ConfigError`
-  appends `"Pick a current model in Course Settings and rebuild."` and triggers
-  catalog sync when using the real gateway.
+  appends `"Pick a current model in Course Settings and rebuild."` (code string
+  retained for compatibility) and triggers catalog sync when using the real
+  gateway.
 
 ## 8. LLM gateway client (`llm/gateway.py`)
 
@@ -2831,16 +3162,17 @@ explanations.
 | Notes | upsert by `topic_id`; regenerated when touched, missing, or prompt_version outdated; manual edits (`edited_at`) excluded before LLM calls and skipped by upsert unless `overwrite_manual=True` (curation `save_manual` or accepted regeneration) |
 | Questions | exact unique `content_hash` (course-scoped) in DB + best-effort embedding cosine dedupe (>=0.9) against bank; edited/flagged rows preserved by touched-topic deletion |
 | Explanations | `(question_id, style, answer_hash, prompt_version)`; cleared on settings save only when API key or model changes (prompt version constant) |
-| Sessions | persisted `scope_json` (course + optional topic_ids/mode/question_ids; legacy `mode:"due"` accepted), seed, question ids, option permutations, submitted answers + `submitted_at`, and `draft_answers_json` for resume; submission is answers-only (legacy `confidence`/`ratings` payload fields ignored; mastery lives in `question_stats`, no review state scheduled/stored) |
-| Spaced repetition / flashcards | SM-2 columns on `question_stats` keyed by `question_id` + daily `study_activity` are retained legacy (written only by explicit `/api/reviews/*` routes, never auto-scheduled on submit); `flashcard_stats` keyed by deterministic card id with course FK holds self-paced self-assessment state (`last_rating`/`repetitions` feed Needs review/Unseen filters); no cache of LLM output |
-| Annotations / chat | `highlights` per course/topic; `chat_threads` + `chat_messages` persist grounded ask history and citation JSON; no external sync |
+| Sessions | persisted `scope_json` (course + optional topic_ids/mode/question_ids; legacy `mode:"due"` accepted), seed, question ids, option permutations, submitted answers + `submitted_at`, `draft_answers_json`, navigator `current_index`/`flags_json`, and immutable `results_json` snapshot `[{question, chosen, correct}]` on first submit; submission is answers-only (legacy `confidence`/`ratings` payload fields ignored; mastery lives in `question_stats`, no review state scheduled/stored); resubmission/GET replay snapshot, legacy rows without snapshot re-grade |
+| Spaced repetition / flashcards | SM-2 columns on `question_stats` keyed by `question_id` + daily `study_activity` are retained legacy (written only by explicit `/api/reviews/*` routes, never auto-scheduled on submit); `flashcard_stats` keyed by deterministic or `custom:<id>` card id with course FK holds self-paced self-assessment state (`last_rating`/`repetitions` feed Needs review/Unseen filters); `custom_flashcards` rows persist selection-created cards; no cache of LLM output |
+| Annotations / chat | `highlights` per course/topic (five-color SPA palette with legacy alias normalization); `chat_threads` + `chat_messages` persist grounded ask history and citation JSON; no external sync |
 | Bookmarks | SQLite `bookmarks` `(course_id, topic_id)`; legacy localStorage `cg-bookmarks:<courseId>` merged once then removed; included in JSON dump `/2` |
-| Topic views | SQLite `topic_views` (`topic_id` PK, first `viewed_at`) written by `POST /api/courses/{id}/topics/{topic_id}/view`; drives Started status only, cascades on topic/course delete, and is not included in JSON backup/import |
+| Topic views / completions / personal notes | SQLite `topic_views` (first `viewed_at` via `POST .../view`), `topic_completions` (manual complete via `PUT .../complete`, no mastery change), `topic_personal_notes` (one up-to-100k note per topic via `GET/PUT .../personal-note`); all cascade on topic/course delete and are not included in JSON backup/import |
+| Library metadata / reports / custom cards | `courses.favorite`/`pinned`/`archived_at`/`folder`/`cover_color` via `PATCH /api/courses/{id}`; `question_reports` + `questions.flagged=1` via `POST /api/questions/{qid}/report`; `custom_flashcards` via `POST .../flashcards/custom`; local SQLite only (not in dump/export) |
 | Global search | SQLite `search_index` FTS5 virtual table kept current by triggers; rebuilt via `SearchRepository.rebuild()`; no separate search cache |
-| Build progress | in-memory `BuildManager._progress` keyed by course (mode build/regenerate, stage callbacks, weighted percent, effective `model`, error, `cancel_requested`, status running/complete/failed/cancelled; snapshots returned by `/api/builds/active` for 25 s, pruned after 600 s; cancel events in `_cancel_events`); persisted `build_runs` rows carry status/steps/usage/counts and history survives restart; stale `running` rows marked failed on boot |
+| Build progress | in-memory `BuildManager._progress` keyed by course (mode build/regenerate, stage callbacks + `current_stage`, weighted percent, effective `model`, error, `cancel_requested`, status running/complete/failed/cancelled, `started_ts`/`finished_ts` -> `elapsed_seconds`/`eta_seconds`; snapshots returned by `/api/builds/active` for 25 s, pruned after 600 s; cancel events in `_cancel_events`); persisted `build_runs` rows carry status/steps/usage/counts and history survives restart; stale `running` rows marked failed on boot |
 | Live events | in-memory `EventBroker` per-subscriber queues only (default 100, drop-oldest); no replay/persistence; SSE heartbeat 15 s |
-| Full-course backup | Study-content JSON dump/import (`export/json` / `POST /api/courses/import`), format `/2` includes bookmarks, `/1` supported; restores course/sources/segments/topics/notes/questions/stats/sessions/playlist batches/bookmarks with re-keyed ids; omits operational tables (build_runs, highlights/chat, review/flashcard state, topic_views, source_playlists) and manual curation markers |
-| SPA local preferences | `cg-theme` theme; `cg-reader-prefs` reader size/font; `cg-practice:<courseId>` practice pool/size/topic selection/feedback mode; `cg-session-mode:<sessionId>` sessionStorage feedback mode; `cg-celebrated:<sessionId>` sessionStorage mastery celebration marker; `cg-last-visited:<courseId>` last opened course/topic; `cg-select:<courseId>` playlist items/url/selection in sessionStorage; `results:<sessionId>` sessionStorage result cache (server answers are source of truth); legacy `cg-bookmarks:<courseId>` removed after SQLite migration; legacy `cg-confidence:<sessionId>` / `cg-review-rating:<sessionId>` keys are no longer read or written (old entries remain inert); `cg:new-course` and `cg:open-command` are window events, not storage |
+| Full-course backup | Study-content JSON dump/import (`export/json` / `POST /api/courses/import`), format `/2` includes bookmarks plus session frozen `results`/`current_index`/`flags`, `/1` supported; restores course/sources/segments/topics/notes/questions/stats/sessions/playlist batches/bookmarks with re-keyed ids and remapped snapshot question ids; omits operational/local tables (build_runs, highlights/chat, review/flashcard state, topic_views, topic_completions, topic_personal_notes, question_reports, custom_flashcards, source_playlists, course library metadata) and manual curation markers |
+| SPA local preferences | `cg-theme` theme; `cg-reader-prefs` reader size/font; `cg-library-view` Grid/List library view; `cg-create-prefs` remembered create-course advanced options/last source type; `cg-scroll:<courseId>` per-topic reading scroll ratios; `cg-topic-groups:<courseId>` collapsed curriculum chapter groups; `cg-source-dock` source player side/bottom dock; `cg-practice:<courseId>` practice pool/size/topic selection/feedback/timed; `cg-session-mode:<sessionId>` sessionStorage feedback mode; `cg-session-timer:<sessionId>` optional timed-session remaining seconds; `cg-reported:<questionId>` reported-question marker; `cg-celebrated:<sessionId>` sessionStorage mastery celebration marker; `cg-last-visited:<courseId>` last opened course/topic; `cg-select:<courseId>` playlist items/url/selection in sessionStorage; `results:<sessionId>` sessionStorage result cache (server answers are source of truth); legacy `cg-bookmarks:<courseId>` removed after SQLite migration; legacy `cg-confidence:<sessionId>` / `cg-review-rating:<sessionId>` keys are no longer read or written (old entries remain inert); `cg:new-course`, `cg:open-command`, and `cg-toggle-theme` are window events, not storage |
 | Playlist batches / saved playlists | `playlist_batches` row with items JSON and current source ids (feeder advances one chunk at a time); `source_playlists` stores unique `(course_id, url)` rows with last-checked timestamps |
 | Upload staging | content-addressed video/audio/text blobs under `data/uploads/`; PDF moved to `data/<source_id>/book.pdf`; YouTube downloads in `data/<source_id>/`; local files served inline via `GET .../sources/{sid}/file` (Range/206 supported); source rows unique by `(course_id, kind, location)`; web articles have no local file |
 
@@ -2853,9 +3185,9 @@ explanations.
 | `ValidationError` | LLM output failed Pydantic schema after repair attempts | gateway raises after 2 feedback retries; stage fails/retries via worker; batch callers fall back per-item/per-topic |
 | `SelectionError` | invalid playlist selection spec/range | raised by selection parser/CLI helpers; `ValueError` subclass so web maps it to 400 |
 | `ConfigError` | missing key/model, unknown model, gateway 4xx | fail fast/raise; web maps to HTTP 400 with fix-it detail (or 502 for model refresh failure); Coverage panel/Ask surface actionable errors with Settings link |
-| `LookupError` | missing course/source/session/question/topic/highlight/chat thread/flashcard/playlist | web exception handler returns 404 JSON under `/api/`, redirect SPA otherwise; cross-course ownership checks raise LookupError |
+| `LookupError` | missing course/source/session/question/topic/highlight/chat thread/flashcard/playlist; cross-course topic for complete/personal-note/custom flashcard; missing question on report | web exception handler returns 404 JSON under `/api/`, redirect SPA otherwise; cross-course ownership checks raise LookupError |
 | `StarletteHTTPException` | unknown API route (404), model refresh failure (502), missing refresh key (400), wrong method | `/api/*` returns JSON `{"detail": exc.detail}` preserving real messages (`"Not found."` fallback only when detail empty); unknown non-API 404 serves SPA shell with status 404; legacy `/settings`, `/courses/...`, `/sessions/...` redirect into `/app` with query preserved |
-| `ValueError` | domain validation/web bad input (empty title, invalid selection/upload extension/range, bad explanation style, no questions for scope, empty ask question, invalid curation title/note summary/MCQ patch/reorder permutation, missing PDF header/invalid export format) | web handler returns 400 `{"detail": ...}` |
+| `ValueError` | domain validation/web bad input (empty title, invalid selection/upload extension/range, bad explanation style, no questions for scope, empty ask question, invalid curation title/note summary/MCQ patch/reorder permutation, missing PDF header/invalid export format, invalid cover color/folder type, duplicate YouTube add/select, personal note over 100,000 chars, blank custom flashcard front) | web handler returns 400 `{"detail": ...}` |
 | Web lookup/fetch failure | timeout/HTTP/parse in `WebResearcher`; SSRF/DNS/fetch errors in `fetch_web_article` | research fail-open (debug/warning log, return `""`, build continues); article errors are Permanent/Transient as classified and park/retry job |
 | Embedding dedupe failure | embed transport/schema error | warning log, keep all new questions (DB content_hash still dedupes) |
 | PDF page OCR/render failure | scanned-page fallback errors | non-PermanentError degrades that page (logs warning, no OCR text); PermanentError propagates |
@@ -2887,7 +3219,15 @@ tests/
                            # StubLLM/fake YouTube/transcriber/fetcher/clock):
                            # test_learning_flow.py, test_progress_scopes.py (scope
                            # classification + scope-aware stats/topic quiz/all-topic
-                           # normalization/12-item history cap), test_phase4_features.py
+                           # normalization/12-item history cap), test_course_library.py
+                           # (library PATCH/list/detail metadata, delete session cleanup,
+                           # manual completion/personal notes, last_studied/reading
+                           # minutes/manual_notes, snapshot progress history),
+                           # test_quiz_history.py (immutable snapshots on edit/delete/
+                           # regenerate, draft navigator state, question reports,
+                           # mistakes endpoint, custom flashcards, build stage/elapsed/
+                           # ETA snapshot, duplicate YouTube rejection, dump/import
+                           # snapshot+navigator remap), test_phase4_features.py
                            # (reviews/flashcards/highlights/ask/coverage/PDF inspect/
                            # Range/playlist sync/exports/bookmarks), test_curation.py,
                            # test_events_history.py, test_build_runs.py, test_search.py,
@@ -2900,29 +3240,29 @@ tests/
 
 Frontend tests (`webui/`, Vitest + jsdom + React Testing Library, `npm test`
 -> `vitest run`; config `vitest.config.ts`, setup `src/test/setup.ts`):
+31 files, 274 tests passed covering:
 
 ```
 webui/src/
-  components/quiz/quizLogic.test.ts  # 30 tests: short-answer matching, saved
-                                     # practice config validation, weak topics,
-                                     # topic filter, scope pill labels/classes,
-                                     # session score/mastery formatting
-  pages/Dashboard.test.tsx           # 14 tests: compact library/course-wise
-                                     # stats, no spaced/due/streak/best-avg text,
-                                     # overflow menu keyboard/delete, sort/search,
-                                     # conditional active strip, continue card/
-                                     # draft progress fetching, empty onboarding,
-                                     # create modal/event, gateway warning, import
-  pages/FlashcardsPage.test.tsx      # 7 tests: default All cards + ?topic=
-                                     # scoping, topic sync without refetch,
-                                     # Needs review/Unseen filters, keys only
-                                     # after reveal, Deck complete/Review missed,
-                                     # Shuffle all/empty filter recovery, rating
-                                     # error retry
-  components/course/useCourseReader.test.tsx
-                                     # 3 tests: not_started topic view POST once
-                                     # + reload, skip started/complete/settings,
-                                     # failed POST retry without error banner
+  pages/                         # Dashboard (library tabs/folders/grid-list/continue/
+                                 # creation modal/update/delete/import/signals),
+                                 # QuizPage (practice builder+timed toggle),
+                                 # SessionPage (draft queue/navigator/flags/timer/
+                                 # summary/report), ResultsPage (summary/topic bars/
+                                 # revision/skipped filter/report), SelectPage
+                                 # (handoff/duration totals), FlashcardsPage
+  components/dashboard/          # CreateCourseModal
+  components/creation/           # draft.ts helpers (prefs, title heuristics,
+                                 # duplicate keys, page range, material adds)
+  components/course/             # BuildCard (manual-notes regenerate guard),
+                                 # buildProgressFormat, CoursePracticeTab,
+                                 # courseTabs, errorDiagnosis, groupTopics,
+                                 # NoteSearch, noteSearchLogic, PersonalNotesPanel,
+                                 # readingPosition, TopicReader, TopicSidebar,
+                                 # useCourseData, useCourseReader, useNoteSelection
+  components/quiz/               # quizLogic, draftSaveQueue
+  components/features/           # HighlightsPanel, SelectionPopover, SourcePlayer
+  components/                    # MermaidDiagram, NoteProse, ShortcutHelp
 ```
 
 - pytest config (`pyproject.toml`): `testpaths=["tests"]`, `addopts='-q -m "not
@@ -2947,7 +3287,7 @@ webui/src/
   trees and clears localStorage/sessionStorage after each test, and polyfills
   `matchMedia`, `IntersectionObserver`, `ResizeObserver`, `scrollIntoView`, and
   `scrollTo`. Tests mock `api` or exercise pure helpers; no backend/network is
-  used. Current frontend suite: 4 files, 54 tests passed; `npm run build` is
+  used. Current frontend suite: 31 files, 274 tests passed; `npm run build` is
   clean (tsc + Vite; only Vite's >500 kB chunk-size advisory for the
   mermaid/entry chunks).
 - `tests/unit/test_hardening.py` includes Hypothesis property tests when
@@ -3003,6 +3343,40 @@ webui/src/
   selecting every topic matching the empty-filter scope; multi-topic scope and
   draft session progress fields; and aggregates covering sessions beyond the
   12-item history cap.
+- `tests/integration/test_course_library.py` covers course library metadata
+  PATCH validation/round-trip (title casing, favorite/pin/archive/folder/cover
+  clearing), list/detail metadata fields, explicit course-scoped quiz-session
+  deletion, manual topic completion toggling status without changing
+  accuracy/mastery/counts, personal-note GET/PUT round-trip/100k limit/404s,
+  `last_studied_at` from views and session create/submit, `remaining_read_minutes`
+  excluding complete topics, `generation.manual_notes`, and frozen snapshot
+  progress history after question edit/delete.
+- `tests/integration/test_quiz_history.py` covers immutable results snapshots
+  after question edit/delete and topic regeneration (submitted sessions retained,
+  only empty unsubmitted sessions removed), draft `current_index`/flags
+  round-trip, question report persistence + flagging, mistakes endpoint
+  latest-missed filtering, custom flashcard creation/deck append/rating/cascade,
+  build snapshot `current_stage`/`elapsed_seconds`/`eta_seconds`, duplicate
+  YouTube add and selection rejection, and dump/import remapping of snapshots
+  and navigator state.
+- Frontend specs cover: Dashboard library tabs/folder chips/Grid-List
+  persistence/Continue banner/favorite-pin-archive-rename-folder-cover actions/
+  processing-failed signals/CreateCourseModal; `creation/draft.ts` prefs/title
+  heuristics/duplicate keys/page-range validation/addMaterial; CoursePage tabs
+  and legacy aliases, useCourseData notes error/retry/live throttled refresh,
+  BuildCard manual-notes confirmation, buildProgressFormat mm:ss/ETA/active step,
+  errorDiagnosis grouping, groupTopics collapse storage, NoteSearch/noteSearchLogic,
+  PersonalNotesPanel autosave/retry, readingPosition restore/save, TopicReader
+  completion/selection/personal notes, TopicSidebar groups, useCourseReader view
+  recording, useNoteSelection touch/pen; HighlightsPanel 5 colors; SelectionPopover
+  highlight/Explain/Simplify/Ask/Card/Copy and inline forms; SourcePlayer dock
+  persistence/modes; MermaidDiagram zoom/fullscreen/reset/download/fallback;
+  NoteProse code collapse/table expand/sanitization; ShortcutHelp `?` rules/focus;
+  QuestionNavigator states/next-unanswered/review; draftSaveQueue serialization/
+  debounce/retry/flush/dispose; quizLogic answers/sanitizing/timer/practice prefs;
+  SessionPage restore/save/flags/timer/summary/report/clear; ResultsPage summary/
+  topic bars/revision/skipped filter/retry/report; QuizPage timed toggle/persist;
+  SelectPage handoff/duration totals; FlashcardsPage filters/flip/rating.
 - Source/title tests: `test_source_file_endpoint_serves_local_downloads_and_
   reference_links` verifies inline video/PDF serving (`inline` disposition,
   content types, 404 for missing) and local reference URLs with `#t=`/`#page=`;
@@ -3052,9 +3426,11 @@ webui/src/
   citation dropping + no-segment skip; export renderer escaping/valid OOXML/ZIP;
   and web-article SSRF/IP/redirect/error-mapping unit tests, plus document-kind
   citation validation (`TEXT_FILE`/`WEB_ARTICLE` require page). Default backend
-  suite (444 passed, 2 deselected on 2026-12-24, offline, roughly 50 s) runs
-  without network, ffmpeg, GPU, or yt-dlp; default frontend suite is 54 tests in
-  4 files (4 files/54 passed).
+  suite (461 passed, 2 deselected on 2026-12-24, offline, roughly 80 s) runs
+  without network, ffmpeg, GPU, or yt-dlp; `ruff check src tests --statistics`
+  and `ruff format --check src tests` are clean (175 files), `mypy src` passes
+  (112 source files), and the default frontend suite is 274 tests in 31 files
+  (31 files/274 passed).
 - Every bug fix adds a regression test first. Coverage target is domain +
   application logic >= 90%; coverage config exists in `pyproject.toml`.
 
@@ -3069,10 +3445,12 @@ webui/src/
 | Course merge | embeddings batched; LLM only for batch proposals, borderline titles/judges, and touched-topic regeneration |
 | Visual pass / scanned PDF OCR | optional per course; fixed 30 s frames or near-empty PDF pages rendered at 200 dpi + Tesseract; repeats dropped; no VLM budget yet |
 | Live updates | SSE push instead of idle polling; broker fan-out O(subscribers) with bounded per-subscriber queue (100); fallback polling 2–3 s only while disconnected/visible |
+| Build progress / live notes | in-memory stage snapshots with O(steps) serialization, SSE push; elapsed/ETA arithmetic constant time; live note refreshes throttled to <=1 request per ~2 s while notes are written; no polling while the SSE stream is connected |
 | Global search | FTS5 `search_index` ranking/snippet query, limited 1–100 (UI 25); no full-table LIKE scans outside fallback retrieval |
-| Self-paced flashcards / legacy review / coverage / exports | pure local computation + SQLite queries; zero LLM calls; exports stream in-memory bytes/strings |
-| Dashboard / design system | course cards sit above the fold at 1280×720 (browser smoke at ~855×670 placed card bottom ~643 px); ambient glows + fixed inline-SVG noise are CSS-only/pointer-events off; cover hover uses `motion-safe` transforms |
+| Self-paced flashcards / legacy review / coverage / exports | pure local computation + SQLite queries (including custom cards and mistake notebook reads); zero LLM calls; exports stream in-memory bytes/strings |
+| Dashboard / design system | course cards sit above the fold at 1280×720 (browser smoke at ~855×670 placed card bottom ~643 px); clean slate/indigo tokens with reduced ambient glows + fixed inline-SVG noise (`0.012`) are CSS-only/pointer-events off; cover hover uses `motion-safe` transforms; coarse pointers grow controls to 40px min-height |
 | Motion / animation | transform/opacity animations with shared `layoutId` indicators; portal overlays avoid clipping by route transforms; `prefers-reduced-motion` settles instantly and disables looping/shimmer/confetti; toasts skip rAF paint under reduced motion |
-| Frontend tests | Vitest + jsdom suite (4 files, 54 tests) runs offline in ~5 s; `npm run build` type-checks with `tsc --noEmit` then Vite build |
+| Frontend tests | Vitest + jsdom suite (31 files, 274 tests) runs offline in ~27 s; `npm run build` type-checks with `tsc --noEmit` then Vite build |
+| Live notes / draft saves | live notes refresh throttled to <=1 request/~2 s while notes are being generated; draft saves serialized single-flight with immediate choice/flag/nav saves and 200 ms short-answer debounce; timer ticks once per second only on timed sessions |
 | Grounded Ask | one retrieval query (+ fallback) + at most one LLM call over <=6 capped chunks; zero LLM calls when no segments match |
 | SQLite queries | indexed hot paths (jobs lease/state, segments by source, notes/questions by topic/course, FTS5 search_index, build_runs course/started_at, flashcard_stats course) |

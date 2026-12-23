@@ -155,6 +155,7 @@ class BuildManager:
                 "stages": {},
                 "current_stage": None,
                 "started_at": now,
+                "started_ts": time.time(),
                 "updated_at": now,
                 "finished_at": None,
                 "finished_ts": None,
@@ -334,6 +335,15 @@ class BuildManager:
                     }
                 )
             computed = 100 if status == "complete" else round(percent)
+            # Elapsed/ETA derive from the monotonic wall clock at start and
+            # finish; ETA is only meaningful once some progress exists.
+            started_ts = float(entry.get("started_ts") or time.time())
+            finished_ts = entry.get("finished_ts")
+            end_ts = float(finished_ts) if finished_ts is not None else time.time()
+            elapsed_seconds = max(0, round(end_ts - started_ts))
+            eta_seconds: int | None = None
+            if status == "running" and computed >= 5:
+                eta_seconds = max(0, round(elapsed_seconds * (100 - computed) / computed))
             return {
                 "course_id": entry["course_id"],
                 "course_title": entry["course_title"],
@@ -344,9 +354,12 @@ class BuildManager:
                 "message": entry["message"],
                 "error": entry["error"],
                 "steps": steps,
+                "current_stage": entry.get("current_stage"),
                 "started_at": entry["started_at"],
                 "updated_at": entry["updated_at"],
                 "finished_at": entry["finished_at"],
+                "elapsed_seconds": elapsed_seconds,
+                "eta_seconds": eta_seconds,
                 "cancel_requested": bool(entry.get("cancel_requested", False)),
             }
 

@@ -54,6 +54,17 @@ def _export_stem(title: str, fallback: str) -> str:
     return cleaned[:60] or fallback
 
 
+def _course_meta_json(course: Any) -> dict[str, Any]:
+    """Library metadata fields shared by course list, detail, and patch payloads."""
+    return {
+        "favorite": bool(course.favorite),
+        "pinned": bool(course.pinned),
+        "archived": course.archived_at is not None,
+        "folder": course.folder,
+        "cover_color": course.cover_color,
+    }
+
+
 def _detail_topic_json(topic: Any, progress_item: dict[str, Any], has_note: bool) -> dict[str, Any]:
     """Course-detail topic summary with full per-topic learning stats.
 
@@ -78,6 +89,7 @@ def _detail_topic_json(topic: Any, progress_item: dict[str, Any], has_note: bool
         "total": progress_item.get("total", 0),
         "mastered": progress_item.get("mastered", 0),
         "missed": progress_item.get("missed", 0),
+        "manually_completed": bool(progress_item.get("manually_completed", False)),
         "topic_quiz_best_score": progress_item.get("topic_quiz_best_score"),
         "topic_quiz_latest_score": progress_item.get("topic_quiz_latest_score"),
         "topic_quiz_count": progress_item.get("topic_quiz_count", 0),
@@ -99,6 +111,29 @@ class _CourseSettings(BaseModel):
     visual_enabled: bool | None = None
     visual_timing: str | None = None
     visual_height: int | None = None
+
+
+class _CoursePatch(BaseModel):
+    """PATCH /api/courses/{id} body: title and library metadata updates."""
+
+    title: str | None = None
+    favorite: bool | None = None
+    pinned: bool | None = None
+    archived: bool | None = None
+    folder: str | None = None
+    cover_color: str | None = None
+
+
+class _TopicComplete(BaseModel):
+    """PUT /api/courses/{id}/topics/{topic_id}/complete body."""
+
+    completed: bool
+
+
+class _PersonalNoteBody(BaseModel):
+    """PUT /api/courses/{id}/topics/{topic_id}/personal-note body."""
+
+    content: str
 
 
 def build_courses_router(container: AppContainer) -> APIRouter:
@@ -130,6 +165,7 @@ def build_courses_router(container: AppContainer) -> APIRouter:
                     "visual_enabled": course.visual_enabled,
                     "visual_timing": course.visual_timing,
                     "visual_height": course.visual_height,
+                    **_course_meta_json(course),
                     "source_count": len(rows),
                     "topic_count": summary["topic_count"],
                     "job_counts": counts,
@@ -185,6 +221,33 @@ def build_courses_router(container: AppContainer) -> APIRouter:
             "visual_enabled": course.visual_enabled,
             "visual_timing": course.visual_timing,
             "visual_height": course.visual_height,
+        }
+
+    @router.patch("/api/courses/{course_id}")
+    def api_patch_course(course_id: str, body: _CoursePatch) -> dict[str, Any]:
+        """Update course title and library metadata (favorite/pin/archive/folder/cover)."""
+        updates: dict[str, Any] = {}
+        if body.title is not None:
+            updates["title"] = body.title
+        if body.favorite is not None:
+            updates["favorite"] = body.favorite
+        if body.pinned is not None:
+            updates["pinned"] = body.pinned
+        if body.archived is not None:
+            updates["archived"] = body.archived
+        # Folder/cover color accept explicit null to clear; omitted fields stay.
+        if "folder" in body.model_fields_set:
+            updates["folder"] = body.folder
+        if "cover_color" in body.model_fields_set:
+            updates["cover_color"] = body.cover_color
+        course = container.courses.update_metadata(course_id, **updates)
+        logger.info("updated course %s library metadata", course_id)
+        return {
+            "course": {
+                "id": course.id,
+                "title": course.title,
+                **_course_meta_json(course),
+            }
         }
 
     @router.post("/api/courses/{course_id}/settings")
@@ -257,6 +320,7 @@ def build_courses_router(container: AppContainer) -> APIRouter:
         progress_topics = {item["id"]: item for item in progress["topics"]}
         return {
             "course": {"id": course.id, "title": course.title},
+            **_course_meta_json(course),
             "sources": [_source_payload(container, source, job) for source, job in rows],
             "building": container.builds.is_building(course_id),
             "topic_count": len(merged),
@@ -312,6 +376,33 @@ def build_courses_router(container: AppContainer) -> APIRouter:
         container.courses.get(course_id)
         container.course_topics.mark_viewed(course_id, topic_id)
         return {"ok": True, "topic_id": topic_id}
+
+    @router.put("/api/courses/{course_id}/topics/{topic_id}/complete")
+    def api_set_topic_complete(
+        course_id: str, topic_id: str, body: _TopicComplete
+    ) -> dict[str, Any]:
+        """Manually mark a topic complete/incomplete without touching mastery."""
+        container.courses.get(course_id)
+        container.course_topics.set_completed(course_id, topic_id, body.completed)
+        return {"ok": True, "topic_id": topic_id, "completed": body.completed}
+
+    @router.get("/api/courses/{course_id}/topics/{topic_id}/personal-note")
+    def api_get_personal_note(course_id: str, topic_id: str) -> dict[str, Any]:
+        """Learner's personal note for one topic (empty content when never saved)."""
+        container.courses.get(course_id)
+        content, updated_at = container.course_topics.get_personal_note(course_id, topic_id)
+        return {"topic_id": topic_id, "content": content, "updated_at": updated_at}
+
+    @router.put("/api/courses/{course_id}/topics/{topic_id}/personal-note")
+    def api_save_personal_note(
+        course_id: str, topic_id: str, body: _PersonalNoteBody
+    ) -> dict[str, Any]:
+        """Save the learner's personal note for one topic (max 100,000 chars)."""
+        container.courses.get(course_id)
+        content, updated_at = container.course_topics.save_personal_note(
+            course_id, topic_id, body.content
+        )
+        return {"topic_id": topic_id, "content": content, "updated_at": updated_at}
 
     @router.get("/api/courses/{course_id}/topics/{topic_id}/references")
     def api_topic_references(course_id: str, topic_id: str) -> dict[str, Any]:

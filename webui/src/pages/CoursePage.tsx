@@ -1,12 +1,14 @@
-/* Course workspace page: orchestrates the Learn/Settings views by composing
- * focused components under components/course/ and the Phase 4 feature panels
- * under components/features/. URL sync, data fetching, SSE updates, toasts,
- * build/material actions, and reader state all live in hooks (useCourseData,
- * useCourseBuild, useCourseMaterials, useCourseReader); this component wires
- * hook state/callbacks into CourseHeader, TopicSidebar, TopicReader,
- * ReaderRail, MaterialCard, VisualCard, BuildCard, GenerationCard,
- * AdditionalSourceForms, PlaylistSyncPanel, BuildHistoryPanel, CoveragePanel,
- * AskDrawer, SourcePlayer, CurationPanel, and ModelFallbackModal. */
+/* Course workspace page: orchestrates the Learn, Materials, Generate, Practice,
+ * and More tab views by composing focused components under components/course/
+ * and the Phase 4 feature panels under components/features/. URL sync, data
+ * fetching, SSE updates, toasts, build/material actions, and reader state all
+ * live in hooks (useCourseData, useCourseBuild, useCourseMaterials,
+ * useCourseReader); this component wires hook state/callbacks into
+ * CourseHeader, CourseStatusStrip, TopicSidebar, TopicReader, ReaderRail,
+ * MaterialCard, AdditionalSourceForms, PlaylistSyncPanel, VisualCard,
+ * BuildCard, GenerationCard, BuildHistoryPanel, CoveragePanel,
+ * CoursePracticeTab, CourseMetadataCard, CourseBackupCard, AskDrawer,
+ * SourcePlayer, CurationPanel, and ModelFallbackModal. */
 
 import { useCallback, useState } from "react";
 import { createPortal } from "react-dom";
@@ -24,7 +26,10 @@ import { PlaylistSyncPanel } from "../components/features/PlaylistSyncPanel";
 import { SourcePlayer } from "../components/features/SourcePlayer";
 import type { SourcePlayerReference } from "../components/features/SourcePlayer";
 import { BuildCard } from "../components/course/BuildCard";
+import { CourseBackupCard } from "../components/course/CourseBackupCard";
 import { CourseHeader } from "../components/course/CourseHeader";
+import { CourseMetadataCard } from "../components/course/CourseMetadataCard";
+import { CoursePracticeTab } from "../components/course/CoursePracticeTab";
 import { CourseStatusStrip } from "../components/course/CourseStatusStrip";
 import { EmptyCourseState } from "../components/course/EmptyCourseState";
 import { GenerationCard } from "../components/course/GenerationCard";
@@ -45,13 +50,13 @@ import { coursePalette } from "../courseTheme";
 import type { AskCitation, TopicReference } from "../types";
 
 /**
- * Render the course workspace (Learn reader, Settings panels, and overlays).
+ * Render the course workspace (five tab views and shared overlays).
  *
  * Args:
  *   None; the course id and URL view/topic params come from the router.
  *
  * Returns:
- *   The course header, active Learn or Settings view, and feature overlays
+ *   The course header, status strip, active tab view, and feature overlays
  *   (Ask drawer, source player, curation slide-over, model fallback modal).
  */
 export default function CoursePage() {
@@ -89,6 +94,9 @@ export default function CoursePage() {
     detail,
     notesMap,
     notesLoaded,
+    notesLoading,
+    notesError,
+    retryNotes,
     error,
     setError,
     refreshing,
@@ -169,6 +177,8 @@ export default function CoursePage() {
     await Promise.all([load(), loadQuizCounts()]);
   }, [load, loadQuizCounts]);
   const openGlobalSettings = useCallback(() => navigate("/settings"), [navigate]);
+  const openGenerateTab = useCallback(() => setView("generate"), [setView]);
+  const openMaterialsTab = useCallback(() => setView("materials"), [setView]);
 
   if (!detail && !error) {
     return (
@@ -183,6 +193,7 @@ export default function CoursePage() {
 
   const palette = coursePalette(detail.course.title);
   const topicNavProps = {
+    courseId,
     allTopics: detail.topics,
     filteredTopics: reader.filteredTopics,
     activeTopicId: selectedTopic?.id ?? null,
@@ -221,7 +232,7 @@ export default function CoursePage() {
         onBuildNow={() => build.onBuildClick("build")}
         onRetryDead={materials.onRetryDead}
         onCancelBuild={() => void build.onCancelBuild()}
-        onOpenSettings={() => setView("settings")}
+        onOpenSettings={openGenerateTab}
         onOpenVisualSettings={reader.onOpenVisualSettings}
         onEnableVisualAndRetry={materials.onEnableVisualAndRetry}
       />
@@ -236,14 +247,14 @@ export default function CoursePage() {
               buildBusy={build.buildingBusy || detail.building}
               onAddOnly={materials.addQuickMaterial}
               onBuild={materials.onQuickBuild}
-              onOpenSettings={() => setView("settings")}
+              onOpenSettings={openMaterialsTab}
             />
           ) : detail.topics.length === 0 ? (
             <EmptyCourseState
               building={detail.building}
               sourceCount={detail.sources.length}
               palette={palette}
-              onOpenSettings={() => setView("settings")}
+              onOpenSettings={detail.sources.length > 0 ? openGenerateTab : openMaterialsTab}
             />
           ) : (
             <>
@@ -286,6 +297,9 @@ export default function CoursePage() {
                       topicsCount={detail.topics.length}
                       note={selectedNote}
                       notesLoaded={notesLoaded}
+                      notesLoading={notesLoading}
+                      notesError={notesError}
+                      onRetryNotes={retryNotes}
                       minutes={selectedMinutes}
                       prevTopic={selectedPrev}
                       nextTopic={selectedNext}
@@ -297,12 +311,13 @@ export default function CoursePage() {
                       startingQuiz={reader.startingQuiz}
                       topicQuizCount={topicQuizCount}
                       onQuizTopic={reader.onQuizTopic}
-                      onOpenSettings={() => setView("settings")}
+                      onOpenSettings={openGenerateTab}
                       onOpenAsk={openAsk}
                       onOpenReference={openReference}
                       highlightsRefreshKey={highlightsRefreshKey}
                       onHighlightsChanged={bumpHighlights}
                       onQuestionsExtended={refreshAfterQuestions}
+                      onTopicStatusChanged={() => void load()}
                       onToast={notify}
                     />
                   ) : null}
@@ -324,13 +339,13 @@ export default function CoursePage() {
         </div>
       )}
 
-      {view === "settings" && (
+      {view === "materials" && (
         <div className="animate-rise mx-auto max-w-4xl space-y-5">
           <div>
-            <h2 className="text-ink text-lg font-semibold">Course settings</h2>
+            <h2 className="text-ink text-lg font-semibold">Course materials</h2>
             <p className="text-muted mt-1 text-sm">
-              Add material, enable optional Visual OCR, build the course, then review generation
-              status, coverage, build history, and backups.
+              Add and manage videos, PDFs, audio, text, and articles. Source processing
+              (download, transcript/OCR, extraction) runs automatically before AI generation.
             </p>
           </div>
 
@@ -373,13 +388,45 @@ export default function CoursePage() {
             onToast={notify}
           />
 
-          <AdditionalSourceForms
-            courseId={courseId}
-            onAdded={refreshCourseContent}
-            onToast={notify}
-          />
+          <section className="space-y-2" aria-labelledby="more-material-title">
+            <div>
+              <h3 id="more-material-title" className="text-ink text-base font-semibold">
+                More ways to add material
+              </h3>
+              <p className="text-muted mt-0.5 text-xs leading-relaxed">
+                Upload audio or Markdown/text files, or save a public web article as a source.
+              </p>
+            </div>
+            <AdditionalSourceForms
+              courseId={courseId}
+              onAdded={refreshCourseContent}
+              onToast={notify}
+            />
+          </section>
 
-          <PlaylistSyncPanel courseId={courseId} onToast={notify} />
+          <section className="space-y-2" aria-labelledby="playlist-sync-title">
+            <div>
+              <h3 id="playlist-sync-title" className="text-ink text-base font-semibold">
+                Playlist sync
+              </h3>
+              <p className="text-muted mt-0.5 text-xs leading-relaxed">
+                Re-check saved YouTube playlists for newly added videos and choose what to add.
+              </p>
+            </div>
+            <PlaylistSyncPanel courseId={courseId} onToast={notify} />
+          </section>
+        </div>
+      )}
+
+      {view === "generate" && (
+        <div className="animate-rise mx-auto max-w-4xl space-y-5">
+          <div>
+            <h2 className="text-ink text-lg font-semibold">Generate &amp; build</h2>
+            <p className="text-muted mt-1 text-sm">
+              Configure optional Visual OCR, choose the AI model, build or regenerate notes and
+              quiz, and review generation status and backup options.
+            </p>
+          </div>
 
           <VisualCard
             enabled={detail.visual_enabled}
@@ -394,6 +441,7 @@ export default function CoursePage() {
           <BuildCard
             building={detail.building}
             topicCount={detail.topic_count}
+            manualNotes={detail.generation.manual_notes}
             buildProgress={detail.build_progress}
             buildModel={build.buildModel}
             buildModels={build.buildModels}
@@ -421,9 +469,37 @@ export default function CoursePage() {
             cancelling={build.cancelling}
             onCancelBuild={build.onCancelBuild}
             onBuildClick={build.onBuildClick}
+            onRetryDead={materials.onRetryDead}
+            onRetrySource={materials.onRetry}
           />
+        </div>
+      )}
 
-          <BuildHistoryPanel courseId={courseId} refreshKey={buildHistoryKey} />
+      {view === "practice" && (
+        <div className="animate-rise mx-auto max-w-4xl space-y-5">
+          <div>
+            <h2 className="text-ink text-lg font-semibold">Practice</h2>
+            <p className="text-muted mt-1 text-sm">
+              Jump into a quiz, review flashcards, and track recent attempts and missed
+              questions for this course.
+            </p>
+          </div>
+          <CoursePracticeTab courseId={courseId} />
+        </div>
+      )}
+
+      {view === "more" && (
+        <div className="animate-rise mx-auto max-w-4xl space-y-5">
+          <div>
+            <h2 className="text-ink text-lg font-semibold">More</h2>
+            <p className="text-muted mt-1 text-sm">
+              Course details, exports and backups, cross-source coverage, and build history.
+            </p>
+          </div>
+
+          <CourseMetadataCard detail={detail} />
+
+          <CourseBackupCard courseId={courseId} courseTitle={detail.course.title} />
 
           <CoveragePanel
             courseId={courseId}
@@ -431,6 +507,8 @@ export default function CoursePage() {
             onOpenSettings={openGlobalSettings}
             onChanged={refreshCourseContent}
           />
+
+          <BuildHistoryPanel courseId={courseId} refreshKey={buildHistoryKey} />
         </div>
       )}
 

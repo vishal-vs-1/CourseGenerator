@@ -1,9 +1,11 @@
-/* Global build progress dock: builds keep running on the server while the
- * learner moves between pages; this floating card shows live stages, completion,
- * cancellation, or failure from anywhere in the app. Live snapshots arrive over
- * /api/events via useEventStream; a 3s active-builds poll runs only while the
- * stream is not connected and pauses while the tab is hidden. Running builds can
- * collapse to a pill and expand back to the full compact stepper card. */
+/* Global AI-generation build dock: builds keep running on the server while the
+ * learner moves between pages; this floating card shows live AI-generation
+ * stages, elapsed/ETA timing, completion, cancellation, or failure from
+ * anywhere in the app. Live snapshots arrive over /api/events via
+ * useEventStream; a 3s active-builds poll runs only while the stream is not
+ * connected and pauses while the tab is hidden. Running builds can collapse to
+ * a pill and expand back to the full compact stepper card. Source processing
+ * runs separately before AI generation and is surfaced on the course page. */
 
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ChevronDown, ChevronUp } from "lucide-react";
@@ -72,6 +74,18 @@ function parseSnapshot(raw: unknown): BuildProgress | null {
       typeof value.updated_at === "string" ? value.updated_at : value.started_at,
     finished_at: typeof value.finished_at === "string" ? value.finished_at : null,
     cancel_requested: Boolean(value.cancel_requested),
+    // Preserve optional timing/stage fields from newer backend snapshots.
+    ...(typeof value.elapsed_seconds === "number" && Number.isFinite(value.elapsed_seconds)
+      ? { elapsed_seconds: value.elapsed_seconds }
+      : {}),
+    ...(typeof value.eta_seconds === "number" && Number.isFinite(value.eta_seconds)
+      ? { eta_seconds: value.eta_seconds }
+      : value.eta_seconds === null
+        ? { eta_seconds: null }
+        : {}),
+    ...(typeof value.current_stage === "string" || value.current_stage === null
+      ? { current_stage: value.current_stage }
+      : {}),
   };
 }
 
@@ -427,8 +441,8 @@ export function BuildDock() {
                 }
                 onClick={() => toggleCollapsed(build)}
                 aria-expanded={false}
-                aria-label={`Expand build progress: ${pillLabel} for ${build.course_title}`}
-                title={`${pillLabel} · ${build.course_title}`}
+                aria-label={`Expand AI generation progress: ${pillLabel} for ${build.course_title}`}
+                title={`AI generation · ${pillLabel} · ${build.course_title}`}
                 className="border-accentline bg-surface text-ink hover:bg-hover inline-flex max-w-full cursor-pointer items-center gap-2 self-end rounded-full border px-3.5 py-2 text-xs font-medium shadow-lg transition-colors"
               >
                 <Spinner className="h-3.5 w-3.5 shrink-0" />
@@ -489,7 +503,7 @@ export function BuildDock() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <Link
-                      to={`/courses/${build.course_id}?tab=settings`}
+                      to={`/courses/${build.course_id}?tab=generate`}
                       className="text-ink hover:text-accentink min-w-0 flex-1 truncate text-sm font-semibold transition"
                     >
                       {title}
@@ -513,8 +527,8 @@ export function BuildDock() {
                           type="button"
                           className="text-muted hover:bg-hover hover:text-ink -my-1 flex h-6 w-6 items-center justify-center rounded-md transition"
                           aria-expanded={true}
-                          aria-label="Collapse build progress"
-                          title="Collapse build progress"
+                          aria-label="Collapse AI generation progress"
+                          title="Collapse AI generation progress"
                           onClick={() => toggleCollapsed(build)}
                         >
                           <ChevronDown
@@ -526,11 +540,16 @@ export function BuildDock() {
                       ) : null}
                     </div>
                   </div>
-                  {build.model ? (
-                    <p className="text-faint mt-0.5 text-[11px]">
-                      Model: <span className="text-muted font-medium">{build.model}</span>
-                    </p>
-                  ) : null}
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="chip tint-indigo !px-2 !py-0 text-[10px]">
+                      AI generation
+                    </span>
+                    {build.model ? (
+                      <span className="text-faint text-[11px]">
+                        Model: <span className="text-muted font-medium">{build.model}</span>
+                      </span>
+                    ) : null}
+                  </div>
 
                   {running ? (
                     <div className="mt-1.5">
@@ -539,7 +558,7 @@ export function BuildDock() {
                         <span className="text-muted text-[11px]">
                           {cancelRequested
                             ? "Cancelling at the next checkpoint…"
-                            : "You can keep using the app while it runs."}
+                            : "AI generation runs in the background; source processing is separate."}
                         </span>
                         <button
                           type="button"
@@ -550,24 +569,37 @@ export function BuildDock() {
                           {cancelRequested ? "Cancelling…" : "Cancel build"}
                         </button>
                       </div>
+                      <Link
+                        to={`/courses/${build.course_id}?tab=generate`}
+                        className="text-accentink mt-1 inline-block text-[11px] font-medium hover:underline"
+                      >
+                        View details
+                      </Link>
                     </div>
                   ) : (
-                    <p
-                      className={`mt-1 text-xs leading-relaxed ${
-                        failed ? "text-roseink" : "text-muted"
-                      }`}
-                    >
-                      {build.message}
-                    </p>
+                    <>
+                      <p
+                        className={`mt-1 text-xs leading-relaxed break-words ${
+                          failed ? "text-roseink" : "text-muted"
+                        }`}
+                      >
+                        {build.message}
+                      </p>
+                      {failed && build.error && build.error !== build.message ? (
+                        <p className="text-roseink mt-1 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap">
+                          {build.error}
+                        </p>
+                      ) : null}
+                    </>
                   )}
 
                   {!running ? (
                     <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
                       <Link
-                        to={`/courses/${build.course_id}?tab=settings`}
+                        to={`/courses/${build.course_id}?tab=generate`}
                         className="text-accentink font-medium hover:underline"
                       >
-                        {failed ? "Check course settings" : "Open course"}
+                        View details
                       </Link>
                       {failed ? (
                         <Link to="/settings" className="text-muted hover:text-ink hover:underline">

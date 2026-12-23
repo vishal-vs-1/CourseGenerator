@@ -1,7 +1,7 @@
 /* Learn-tab empty state shown when a course has material (or a running build)
  * but no topics yet. Explains the three-step flow (Add material, Build notes,
- * Practice) and links to Course Settings. Purely presentational; CoursePage
- * supplies detail flags and the settings callback. */
+ * Practice) and links to the relevant Materials/Generate tab. Purely
+ * presentational; CoursePage supplies detail flags and the settings callback. */
 
 export interface EmptyCourseStateProps {
   /** True while the course is building its first curriculum. */
@@ -10,7 +10,7 @@ export interface EmptyCourseStateProps {
   sourceCount: number;
   /** Cover gradient colors for the book icon tile. */
   palette: { from: string; to: string };
-  /** Switch to the Settings tab. */
+  /** Switch to Materials or Generate depending on what the course needs. */
   onOpenSettings: () => void;
 }
 
@@ -21,7 +21,7 @@ export interface EmptyCourseStateProps {
  *   building: Whether a build is currently running.
  *   sourceCount: Number of attached sources.
  *   palette: Gradient colors for the icon tile.
- *   onOpenSettings: Open Course Settings to add material or build.
+ *   onOpenSettings: Open the Materials or Generate tab to add material/build.
  *
  * Returns:
  *   The empty-state `<section>` panel.
@@ -63,8 +63,8 @@ export function EmptyCourseState({
         {building
           ? "Your first curriculum is being generated from the sources…"
           : sourceCount > 0
-            ? "Your sources are in. Build the course once the status strip above shows they are ready, or open Course settings."
-            : "Add videos or a PDF, then build your notes and quiz in Course settings."}
+            ? "Your sources are in. Start AI generation once the status strip above shows they are ready, or open the Generate tab."
+            : "Add videos or a PDF in the Materials tab, then generate your notes and quiz in the Generate tab."}
       </p>
       <ol className="mx-auto mt-6 grid max-w-2xl gap-2 text-left text-sm sm:grid-cols-3">
         {[
@@ -81,7 +81,7 @@ export function EmptyCourseState({
       </ol>
       <div className="mt-6 flex justify-center gap-2">
         <button type="button" className="btn-primary !py-2 text-sm" onClick={onOpenSettings}>
-          Add material &amp; build
+          {sourceCount > 0 ? "Open Generate" : "Add material & build"}
         </button>
       </div>
     </section>

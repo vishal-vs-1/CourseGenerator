@@ -110,6 +110,117 @@ class TopicRepository:
         )
         return {str(row["topic_id"]) for row in rows}
 
+    def _require_topic(self, course_id: str, topic_id: str) -> None:
+        """Raise LookupError when the topic is not part of the course."""
+        exists = self._db.query_one(
+            "SELECT 1 FROM topics WHERE id = ? AND course_id = ?",
+            (topic_id, course_id),
+        )
+        if exists is None:
+            raise LookupError(f"topic not found in course: {topic_id}")
+
+    def completed_topic_ids(self, course_id: str) -> set[str]:
+        """Return ids of topics in ``course_id`` manually marked complete.
+
+        Args:
+            course_id: Course whose manual completions are read.
+
+        Returns:
+            Set of topic ids with a ``topic_completions`` row.
+        """
+        rows = self._db.query(
+            "SELECT c.topic_id FROM topic_completions c"
+            " JOIN topics t ON t.id = c.topic_id"
+            " WHERE t.course_id = ?",
+            (course_id,),
+        )
+        return {str(row["topic_id"]) for row in rows}
+
+    def set_completed(self, course_id: str, topic_id: str, completed: bool) -> None:
+        """Manually mark a topic complete or incomplete (idempotent).
+
+        Args:
+            course_id: Course the topic must belong to.
+            topic_id: Topic being toggled.
+            completed: True inserts a completion row if missing; False removes it.
+
+        Raises:
+            LookupError: The topic does not exist in the given course.
+        """
+        self._require_topic(course_id, topic_id)
+        if completed:
+            # INSERT OR IGNORE keeps the first completion timestamp on repeat.
+            self._db.execute(
+                "INSERT OR IGNORE INTO topic_completions (topic_id, completed_at) VALUES (?, ?)",
+                (topic_id, utcnow()),
+            )
+        else:
+            self._db.execute("DELETE FROM topic_completions WHERE topic_id = ?", (topic_id,))
+
+    def last_viewed_at(self, course_id: str) -> str | None:
+        """Latest topic-open timestamp in a course, or None when never viewed."""
+        row = self._db.query_one(
+            "SELECT MAX(v.viewed_at) AS last_viewed FROM topic_views v"
+            " JOIN topics t ON t.id = v.topic_id"
+            " WHERE t.course_id = ?",
+            (course_id,),
+        )
+        if row is None or row["last_viewed"] is None:
+            return None
+        return str(row["last_viewed"])
+
+    def get_personal_note(self, course_id: str, topic_id: str) -> tuple[str, str | None]:
+        """Return the learner's personal note for a topic.
+
+        Args:
+            course_id: Course the topic must belong to.
+            topic_id: Topic whose personal note is fetched.
+
+        Returns:
+            ``(content, updated_at)``; ``("", None)`` when no note was saved.
+
+        Raises:
+            LookupError: The topic does not exist in the given course.
+        """
+        self._require_topic(course_id, topic_id)
+        row = self._db.query_one(
+            "SELECT content, updated_at FROM topic_personal_notes WHERE topic_id = ?",
+            (topic_id,),
+        )
+        if row is None:
+            return "", None
+        return str(row["content"]), (str(row["updated_at"]) if row["updated_at"] else None)
+
+    def save_personal_note(
+        self, course_id: str, topic_id: str, content: str
+    ) -> tuple[str, str | None]:
+        """Upsert the learner's personal note for a topic.
+
+        Args:
+            course_id: Course the topic must belong to.
+            topic_id: Topic whose personal note is saved.
+            content: Note text (up to 100,000 characters; empty allowed).
+
+        Returns:
+            ``(content, updated_at)`` for the persisted note.
+
+        Raises:
+            LookupError: The topic does not exist in the given course.
+            ValueError: Content exceeds the 100,000-character limit.
+        """
+        self._require_topic(course_id, topic_id)
+        if len(content) > 100_000:
+            raise ValueError("personal note must be at most 100000 characters")
+        updated_at = utcnow()
+        self._db.execute(
+            "INSERT INTO topic_personal_notes (topic_id, content, updated_at)"
+            " VALUES (?, ?, ?)"
+            " ON CONFLICT(topic_id) DO UPDATE SET"
+            " content = excluded.content, updated_at = excluded.updated_at",
+            (topic_id, content, updated_at),
+        )
+        return content, updated_at
+
     def source_order(self, course_id: str) -> list[str]:
         """Source ids of a course in insertion order (outline ranking)."""
         rows = self._db.query(
@@ -158,14 +269,19 @@ class TopicRepository:
         whole course is re-extracted from its sources, so old topics, notes,
         and quiz questions must not linger next to the new curriculum. Notes
         and subtopics cascade from ``topics``; questions are removed explicitly
-        because their topic FK only nulls on delete.
+        because their topic FK only nulls on delete. Submitted/legacy-answered
+        quiz sessions are kept so their immutable result snapshots survive;
+        only empty unsubmitted course-scoped sessions are dropped.
         """
         with self._db.transaction() as conn:
             conn.execute("DELETE FROM questions WHERE course_id = ?", (course_id,))
-            # Sessions hold frozen question-id lists; after the questions go
-            # away those links would 404, so drop sessions scoped to this course.
+            # Submitted sessions (and legacy rows with non-empty answers) keep
+            # immutable result snapshots for history even when their questions
+            # are regenerated; only empty unsubmitted scoped sessions are dropped.
             conn.execute(
-                "DELETE FROM quiz_sessions WHERE json_extract(scope_json, '$.course_id') = ?",
+                "DELETE FROM quiz_sessions WHERE json_extract(scope_json, '$.course_id') = ?"
+                " AND submitted_at IS NULL"
+                " AND (answers_json IS NULL OR trim(answers_json) IN ('', '{}'))",
                 (course_id,),
             )
             cursor = conn.execute("DELETE FROM topics WHERE course_id = ?", (course_id,))

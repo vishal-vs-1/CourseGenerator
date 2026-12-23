@@ -1,111 +1,98 @@
-/* Dashboard page: compact course library with honest course-wise stats.
+/* Dashboard page: My Library with filters, Continue banner, and course views.
  *
  * Responsibilities:
- * - Load course summaries, best-effort active builds, and gateway settings.
- * - Render the compact header bar, conditional active-build strip, conditional
- *   "Continue where you left off" row, toolbar, and staggered course grid.
- * - Handle course creation, import, and deletion, plus library search and
- *   sorting (including mastery), persisting the last-visited pointer through
- *   `courseTheme`.
+ * - Load course summaries, best-effort recent builds, and gateway settings.
+ * - Render the compact "My Library" header and "+ New course" action, the
+ *   conditional active-build strip, a prominent Continue learning banner, a
+ *   toolbar (filter tabs, folder chips, search, sort, Grid/List toggle), and
+ *   either grid cards or compact list rows.
+ * - Own library mutations: favorite/pin/archive/rename/folder/cover_color via
+ *   `api.updateCourse` with local list updates, plus create/import/delete.
+ * - Persist the Grid/List view under localStorage key `cg-library-view` and
+ *   keep the last-visited pointer through `courseTheme`.
  *
  * Boundaries:
  * - Zero spaced-review/due/streak fetches and no cross-course quiz averages:
  *   practice is self-paced and every stat is course-scoped.
- * - Data access goes through `api`; card/menu/strip pieces live under
- *   `components/dashboard/`.
+ * - Data access goes through `api`; card/menu/banner/toolbar pieces live under
+ *   `components/dashboard/`, and course creation/import UI is delegated to
+ *   `CreateCourseModal`.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
-import { Plus, RefreshCw, Search, Upload, X } from "lucide-react";
+import { Plus, RefreshCw, Upload } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { api } from "../api";
+import type { CourseUpdateInput } from "../api";
 import { ActiveBuildsStrip } from "../components/dashboard/ActiveBuildsStrip";
+import { CompactCourseRow } from "../components/dashboard/CompactCourseRow";
 import { ContinueCard } from "../components/dashboard/ContinueCard";
 import type { ContinueDraftInfo, ContinueTarget } from "../components/dashboard/ContinueCard";
 import { CourseCard } from "../components/dashboard/CourseCard";
+import { CreateCourseModal } from "../components/dashboard/CreateCourseModal";
 import { EmptyLibraryOnboarding } from "../components/dashboard/EmptyLibraryOnboarding";
-import { AnimatedModal, StaggerGrid, StaggerItem } from "../components/motion";
+import {
+  LIBRARY_TABS,
+  LibraryToolbar,
+  libraryTabLabel,
+} from "../components/dashboard/LibraryFilters";
+import type {
+  LibraryTab,
+  LibraryView,
+  SortKey,
+} from "../components/dashboard/LibraryFilters";
+import { deriveCourseSignals } from "../components/dashboard/librarySignals";
+import type { CourseSignals } from "../components/dashboard/librarySignals";
+import { StaggerGrid, StaggerItem } from "../components/motion";
 import { EmptyState, ErrorBanner, NoticeBanner, Skeleton, Spinner } from "../components/ui";
 import { clearLastVisited, latestLastVisited, recordLastVisited } from "../courseTheme";
 import type { BuildProgress, CourseProgress, CourseSummary } from "../types";
 
-type SortKey = "recent" | "name" | "mastery" | "topics" | "sources";
+/** localStorage key remembering the Grid/List preference. */
+const LIBRARY_VIEW_KEY = "cg-library-view";
 
 /** Format a count with a simple English plural suffix. */
 function pluralCount(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-interface CreateCourseFormProps {
-  title: string;
-  onTitleChange: (value: string) => void;
-  visualEnabled: boolean;
-  onVisualChange: (value: boolean) => void;
-  busy: boolean;
-  onSubmit: (event: FormEvent) => void;
-  titleId: string;
-  label?: string;
-  className?: string;
-  autoFocus?: boolean;
+/** Read the persisted library view, defaulting to the grid on any failure. */
+function readStoredView(): LibraryView {
+  try {
+    return window.localStorage.getItem(LIBRARY_VIEW_KEY) === "list" ? "list" : "grid";
+  } catch {
+    return "grid";
+  }
 }
 
-/** Shared create-course fields rendered inline for an empty library or in the modal. */
-function CreateCourseForm({
-  title,
-  onTitleChange,
-  visualEnabled,
-  onVisualChange,
-  busy,
-  onSubmit,
-  titleId,
-  label = "Start a new course",
-  className = "panel p-5 sm:p-6",
-  autoFocus = false,
-}: CreateCourseFormProps) {
-  return (
-    <form onSubmit={onSubmit} className={className}>
-      <label htmlFor={titleId} className="text-ink text-sm font-semibold">
-        {label}
-      </label>
-      <div className="mt-3 flex flex-col gap-2.5 md:flex-row md:items-center">
-        <input
-          id={titleId}
-          className="input flex-1 !py-2.5"
-          placeholder="e.g. Java Fundamentals, Rust ownership, Linear algebra…"
-          value={title}
-          onChange={(e) => onTitleChange(e.target.value)}
-          required
-          autoFocus={autoFocus}
-          aria-label="New course title"
-        />
-        <label
-          className="text-muted hover:border-linestrong border-line flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs transition"
-          title="Capture slide frames with OCR while ingesting (per-course, changeable later)"
-        >
-          <input
-            type="checkbox"
-            className="accent-accent h-4 w-4 rounded"
-            checked={visualEnabled}
-            onChange={(e) => onVisualChange(e.target.checked)}
-          />
-          <span>
-            <span className="text-ink2 block font-medium">Visual OCR</span>
-            <span className="block text-[11px]">read slide text from videos</span>
-          </span>
-        </label>
-        <button type="submit" className="btn-primary shrink-0" disabled={busy || !title.trim()}>
-          {busy ? (
-            <Spinner className="h-4 w-4" />
-          ) : (
-            <Plus className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
-          )}
-          Create course
-        </button>
-      </div>
-    </form>
-  );
+/**
+ * Decide whether one course belongs in the given filter tab.
+ *
+ * Archived courses are only visible in the Archived tab and are excluded from
+ * every other tab (including Favorites, Processing, Failed, and Continue).
+ */
+function matchesTab(
+  course: CourseSummary,
+  tab: LibraryTab,
+  signals: CourseSignals,
+): boolean {
+  if (tab === "archived") return course.archived;
+  if (course.archived) return false;
+  switch (tab) {
+    case "all":
+      return true;
+    case "in_progress":
+      return course.status === "started";
+    case "completed":
+      return course.status === "complete";
+    case "favorites":
+      return course.favorite;
+    case "processing":
+      return signals.processing;
+    case "failed":
+      return signals.failedCount > 0;
+  }
 }
 
 /** Skeleton with the same geometry as a loaded course card. */
@@ -136,25 +123,29 @@ function CourseCardSkeleton() {
 
 export default function Dashboard() {
   const [courses, setCourses] = useState<CourseSummary[] | null>(null);
-  const [title, setTitle] = useState("");
   const [visualEnabled, setVisualEnabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("recent");
+  const [tab, setTab] = useState<LibraryTab>("all");
+  const [view, setView] = useState<LibraryView>(readStoredView);
+  const [folderFilter, setFolderFilter] = useState<string | null>(null);
   const [settingsConfigured, setSettingsConfigured] = useState<boolean | null>(null);
-  const [activeBuilds, setActiveBuilds] = useState<BuildProgress[]>([]);
+  const [builds, setBuilds] = useState<BuildProgress[]>([]);
   const [continueTarget, setContinueTarget] = useState<ContinueTarget | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
 
-  // Command palette quick action asks the dashboard to open the create form.
+  // Command palette quick action asks the dashboard to open the create modal.
   useEffect(() => {
-    const onCreate = () => setCreateOpen(true);
+    const onCreate = () => {
+      setError(null);
+      setCreateOpen(true);
+    };
     window.addEventListener("cg:new-course", onCreate);
     return () => window.removeEventListener("cg:new-course", onCreate);
   }, []);
@@ -171,13 +162,13 @@ export default function Dashboard() {
     }
   }
 
-  /** Best-effort fetch of running builds; failures simply hide the strip. */
+  /** Best-effort fetch of recent builds; failures simply hide build signals. */
   async function loadBuilds() {
     try {
       const data = await api.activeBuilds();
-      setActiveBuilds(data.builds.filter((build) => build.status === "running"));
+      setBuilds(Array.isArray(data.builds) ? data.builds : []);
     } catch {
-      setActiveBuilds([]);
+      setBuilds([]);
     }
   }
 
@@ -186,24 +177,48 @@ export default function Dashboard() {
     void loadBuilds();
     api
       .getSettings()
-      .then((s) => setSettingsConfigured(s.configured))
+      .then((settings) => setSettingsConfigured(settings.configured))
       .catch(() => setSettingsConfigured(null));
   }, []);
 
-  // Resolve "Continue where you left off" once the library is known. Only the
+  // Stable signature of the fields that affect Continue resolution so toggling
+  // favorite/pin/folder does not refetch progress, while archive/title/progress
+  // changes (or switching to the Archived tab) re-resolve the banner.
+  const continueInputKey = useMemo(() => {
+    if (!courses) return "loading";
+    const rows = courses.map((course) =>
+      [
+        course.id,
+        course.title,
+        course.archived ? "1" : "0",
+        course.has_draft_session ? "1" : "0",
+        course.completed_topics,
+        course.topic_count,
+        course.mastery_pct ?? "",
+        course.cover_color ?? "",
+      ].join("~"),
+    );
+    return `${tab}|${rows.join("|")}`;
+  }, [courses, tab]);
+
+  // Resolve "Continue learning" once the library is known. Only the
   // last-visited course and summaries already flagged `has_draft_session` are
-  // queried for progress, so large libraries are never N+1 fetched.
+  // queried for progress, so large libraries are never N+1 fetched. Archived
+  // courses participate only while the Archived tab is selected.
   useEffect(() => {
     if (!courses) return;
     let cancelled = false;
-    const list = courses;
+    const list = courses.filter((course) =>
+      tab === "archived" ? course.archived : !course.archived,
+    );
 
     async function resolveContinue() {
       const lastVisited = latestLastVisited();
       const lastCourse = lastVisited
         ? (list.find((course) => course.id === lastVisited.courseId) ?? null)
         : null;
-      const hasLastTopic = Boolean(lastCourse && lastVisited?.topicId);
+      const lastTopicId = lastVisited?.topicId ?? null;
+      const hasLastTopic = Boolean(lastCourse && lastTopicId);
 
       const candidates: CourseSummary[] = [];
       const consider = (course: CourseSummary | null) => {
@@ -216,7 +231,7 @@ export default function Dashboard() {
         if (course.has_draft_session) consider(course);
       }
       if (candidates.length === 0) {
-        setContinueTarget(null);
+        if (!cancelled) setContinueTarget(null);
         return;
       }
 
@@ -252,23 +267,23 @@ export default function Dashboard() {
       let topicTitle: string | null = null;
       let lastVisitedAt: number | null = null;
 
-      if (lastCourse && lastVisited?.topicId) {
+      if (lastCourse && lastTopicId) {
         const progress = progressById.get(lastCourse.id) ?? null;
-        const matched = progress?.topics.find((topic) => topic.id === lastVisited.topicId);
+        const matched = progress?.topics.find((topic) => topic.id === lastTopicId);
         if (progress) {
           // The stored pointer is only "real" while the topic still exists.
           if (matched) {
             primaryCourse = lastCourse;
             topicId = matched.id;
-            topicTitle = matched.title || lastVisited.topicTitle;
-            lastVisitedAt = lastVisited.at;
+            topicTitle = matched.title || lastVisited?.topicTitle || null;
+            lastVisitedAt = lastVisited?.at ?? null;
           }
         } else {
           // Progress lookup failed: trust the local pointer so Continue still works.
           primaryCourse = lastCourse;
-          topicId = lastVisited.topicId;
-          topicTitle = lastVisited.topicTitle;
-          lastVisitedAt = lastVisited.at;
+          topicId = lastTopicId;
+          topicTitle = lastVisited?.topicTitle ?? null;
+          lastVisitedAt = lastVisited?.at ?? null;
         }
       }
 
@@ -299,6 +314,10 @@ export default function Dashboard() {
         topicId,
         topicTitle,
         draft,
+        completedTopics: primaryCourse.completed_topics,
+        topicCount: primaryCourse.topic_count,
+        masteryPct: primaryCourse.mastery_pct,
+        coverColor: primaryCourse.cover_color,
       });
     }
 
@@ -306,30 +325,66 @@ export default function Dashboard() {
     return () => {
       cancelled = true;
     };
-  }, [courses]);
+    // `continueInputKey` encodes every course/tab field that affects resolution.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [continueInputKey]);
 
   const loadedCourses = courses ?? [];
   const hasCourses = loadedCourses.length > 0;
   const isEmptyLibrary = courses !== null && loadedCourses.length === 0;
-  const showCreateModal = createOpen && hasCourses;
+  const runningBuilds = useMemo(
+    () => builds.filter((build) => build.status === "running"),
+    [builds],
+  );
 
-  // Escape closes the create-course modal even when focus sits inside its input
-  // (AnimatedModal otherwise ignores Escape while typing).
-  useEffect(() => {
-    if (!showCreateModal) return;
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") closeCreate();
+  /** Derived processing/failed signals keyed by course id. */
+  const signalsByCourse = useMemo(() => {
+    const map = new Map<string, CourseSignals>();
+    for (const course of courses ?? []) {
+      map.set(course.id, deriveCourseSignals(course, builds));
     }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [showCreateModal]);
+    return map;
+  }, [courses, builds]);
 
-  // Keep modal state clean if the library becomes empty (e.g. last course deleted).
+  /** Distinct non-empty folder names across the loaded library. */
+  const folders = useMemo(() => {
+    const names = new Set<string>();
+    for (const course of courses ?? []) {
+      const name = course.folder?.trim();
+      if (name) names.add(name);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [courses]);
+
+  // Clear a stale folder selection once that folder disappears from the library
+  // so a later course added under the same name does not silently re-filter.
   useEffect(() => {
-    if (courses && courses.length === 0 && createOpen) setCreateOpen(false);
-  }, [courses, createOpen]);
+    if (folderFilter && !folders.includes(folderFilter)) setFolderFilter(null);
+  }, [folderFilter, folders]);
 
-  /** Refresh courses and active builds, keeping the button busy until both settle. */
+  const activeFolder = folderFilter && folders.includes(folderFilter) ? folderFilter : null;
+
+  /** Course counts per filter tab (ignores search/folder, matching tab badges). */
+  const tabCounts = useMemo(() => {
+    const counts: Record<LibraryTab, number> = {
+      all: 0,
+      in_progress: 0,
+      completed: 0,
+      favorites: 0,
+      processing: 0,
+      failed: 0,
+      archived: 0,
+    };
+    for (const course of courses ?? []) {
+      const signals = signalsByCourse.get(course.id) ?? deriveCourseSignals(course, []);
+      for (const option of LIBRARY_TABS) {
+        if (matchesTab(course, option.key, signals)) counts[option.key] += 1;
+      }
+    }
+    return counts;
+  }, [courses, signalsByCourse]);
+
+  /** Refresh courses and recent builds, keeping the button busy until both settle. */
   async function onRefresh() {
     setRefreshing(true);
     try {
@@ -351,20 +406,23 @@ export default function Dashboard() {
     setError(null);
   }
 
-  /** Create a course with the current title + Visual OCR choice, then open it. */
-  async function onCreate(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
+  /** Surface transient modal messages through the dashboard notice/error banners. */
+  function onModalToast(message: string, tone: "success" | "info" | "error" = "info") {
+    if (tone === "error") setError(message);
+    else setNotice(message);
+  }
+
+  /**
+   * Handle a course created in CreateCourseModal: close the modal, remember the
+   * visit, refresh the library, and open the new course workspace.
+   */
+  async function onCourseCreated(courseId: string) {
+    setCreateOpen(false);
     setError(null);
     setNotice(null);
-    try {
-      const created = await api.createCourse(title.trim(), visualEnabled);
-      recordLastVisited(created.id, { topicId: null, topicTitle: null });
-      navigate(`/courses/${created.id}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      setBusy(false);
-    }
+    recordLastVisited(courseId, { topicId: null, topicTitle: null });
+    await load();
+    navigate(`/courses/${courseId}`);
   }
 
   /** Import a backup JSON file, record it as visited, and open the new course. */
@@ -377,11 +435,57 @@ export default function Dashboard() {
       recordLastVisited(created.id, { topicId: null, topicTitle: null });
       setNotice(`Imported “${created.title}”.`);
       navigate(`/courses/${created.id}`);
-    } catch (err) {
+    } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
-      setImporting(false);
+      // Re-throw so CreateCourseModal can surface its own inline error state.
+      throw err;
     } finally {
+      setImporting(false);
       if (importInput.current) importInput.current.value = "";
+    }
+  }
+
+  /**
+   * Apply one course PATCH (favorite, pinned, archived, title, folder,
+   * cover_color) and merge the returned fields into the local list without a
+   * full library reload. Errors surface in the dashboard error banner.
+   */
+  async function onUpdateCourse(courseId: string, patch: CourseUpdateInput): Promise<void> {
+    setError(null);
+    try {
+      const result = await api.updateCourse(courseId, patch);
+      const updated = result?.course;
+      setCourses((prev) => {
+        if (!prev) return prev;
+        return prev.map((course) => {
+          if (course.id !== courseId) return course;
+          if (!updated) return { ...course, ...patch };
+          return {
+            ...course,
+            ...patch,
+            title: updated.title ?? course.title,
+            favorite: updated.favorite ?? patch.favorite ?? course.favorite,
+            pinned: updated.pinned ?? patch.pinned ?? course.pinned,
+            archived: updated.archived ?? patch.archived ?? course.archived,
+            folder:
+              updated.folder !== undefined
+                ? updated.folder
+                : patch.folder !== undefined
+                  ? patch.folder
+                  : course.folder,
+            cover_color:
+              updated.cover_color !== undefined
+                ? updated.cover_color
+                : patch.cover_color !== undefined
+                  ? patch.cover_color
+                  : course.cover_color,
+          };
+        });
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      throw err instanceof Error ? err : new Error(message);
     }
   }
 
@@ -395,32 +499,53 @@ export default function Dashboard() {
       setContinueTarget((prev) => (prev?.courseId === courseId ? null : prev));
       setNotice(`Deleted “${deletedTitle}”.`);
       await Promise.all([load(), loadBuilds()]);
-    } catch (err) {
+    } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     }
   }
 
+  /** Persist and apply the Grid/List view preference. */
+  function changeView(next: LibraryView) {
+    setView(next);
+    try {
+      window.localStorage.setItem(LIBRARY_VIEW_KEY, next);
+    } catch {
+      /* Private mode: the view still applies for the current page load. */
+    }
+  }
+
   const visible = useMemo(() => {
+    const list = courses ?? [];
     const q = query.trim().toLowerCase();
-    const filtered = (courses ?? []).filter((c) =>
-      q ? c.title.toLowerCase().includes(q) : true,
-    );
+    const filtered = list.filter((course) => {
+      const signals = signalsByCourse.get(course.id) ?? deriveCourseSignals(course, []);
+      if (!matchesTab(course, tab, signals)) return false;
+      if (activeFolder && (course.folder?.trim() || null) !== activeFolder) return false;
+      if (q && !course.title.toLowerCase().includes(q)) return false;
+      return true;
+    });
     const sorted = [...filtered];
-    if (sort === "name") sorted.sort((a, b) => a.title.localeCompare(b.title));
-    else if (sort === "mastery") {
-      // Null mastery sorts last; higher mastered percentage leads the list.
-      sorted.sort((a, b) => (b.mastery_pct ?? -1) - (a.mastery_pct ?? -1));
-    } else if (sort === "sources") sorted.sort((a, b) => b.source_count - a.source_count);
-    else if (sort === "topics") sorted.sort((a, b) => b.topic_count - a.topic_count);
+    sorted.sort((a, b) => {
+      // Pinned courses always lead, then the chosen sort applies inside groups.
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      if (sort === "name") return a.title.localeCompare(b.title);
+      if (sort === "mastery") {
+        // Null mastery sorts last; higher mastered percentage leads the list.
+        return (b.mastery_pct ?? -1) - (a.mastery_pct ?? -1);
+      }
+      if (sort === "sources") return b.source_count - a.source_count;
+      if (sort === "topics") return b.topic_count - a.topic_count;
+      return 0;
+    });
     return sorted;
-  }, [courses, query, sort]);
+  }, [courses, query, sort, tab, activeFolder, signalsByCourse]);
 
   const summary = useMemo(() => {
     const list = courses ?? [];
     return {
       courses: list.length,
-      sources: list.reduce((sum, course) => sum + course.source_count, 0),
-      topics: list.reduce((sum, course) => sum + course.topic_count, 0),
+      sources: list.reduce((total, course) => total + course.source_count, 0),
+      topics: list.reduce((total, course) => total + course.topic_count, 0),
     };
   }, [courses]);
 
@@ -431,20 +556,80 @@ export default function Dashboard() {
     : "grid gap-4 sm:grid-cols-2 xl:grid-cols-3";
   const summaryLine = `${pluralCount(summary.courses, "course")} · ${pluralCount(summary.sources, "source")} · ${pluralCount(summary.topics, "topic")}`;
 
+  /** Build the contextual empty state for a filtered view with no matches. */
+  function renderFilteredEmpty() {
+    if (trimmedQuery) {
+      return (
+        <EmptyState
+          title="No courses match"
+          hint={`Nothing titled like “${trimmedQuery}”. Clear the search to see everything.`}
+          action={
+            <button type="button" className="btn-ghost" onClick={() => setQuery("")}>
+              Clear search
+            </button>
+          }
+        />
+      );
+    }
+    if (tab !== "all" || activeFolder) {
+      const hints: Partial<Record<LibraryTab, string>> = {
+        in_progress: "Courses you have started but not completed show up here.",
+        completed: "Complete every topic in a course to see it here.",
+        favorites: "Favorite a course from its ⋯ menu to keep it here.",
+        processing: "No builds or sources are processing right now.",
+        failed: "No failed jobs or builds right now.",
+        archived: "Courses you archive will appear here.",
+      };
+      const folderNote = activeFolder ? ` in “${activeFolder}”` : "";
+      const hint = activeFolder
+        ? `No courses match this view${folderNote}.`
+        : (hints[tab] ?? "Try another filter or switch back to All.");
+      return (
+        <EmptyState
+          title={
+            tab === "all"
+              ? "No courses in this folder"
+              : `No courses in ${libraryTabLabel(tab)}`
+          }
+          hint={hint}
+          action={
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => {
+                setTab("all");
+                setFolderFilter(null);
+              }}
+            >
+              Show all courses
+            </button>
+          }
+        />
+      );
+    }
+    return (
+      <EmptyState
+        title="No active courses"
+        hint="Everything in your library is archived. Restore a course from Archived to see it here."
+        action={
+          <button type="button" className="btn-ghost" onClick={() => setTab("archived")}>
+            View Archived
+          </button>
+        }
+      />
+    );
+  }
+
   return (
     <div className="space-y-5">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="eyebrow">Library</p>
           <h1 className="text-ink mt-0.5 text-2xl font-semibold tracking-tight sm:text-3xl">
-            Your courses
+            My Library
           </h1>
           <p className="text-muted mt-1 text-xs tabular-nums sm:text-sm">
-            {courses === null ? (
-              <Skeleton className="h-3.5 w-44" />
-            ) : (
-              summaryLine
-            )}
+            {courses === null ? <Skeleton className="h-3.5 w-44" /> : summaryLine}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -454,9 +639,9 @@ export default function Dashboard() {
             accept="application/json,.json"
             className="hidden"
             aria-label="Import course backup"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void onImport(file);
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void onImport(file).catch(() => undefined);
             }}
           />
           <button
@@ -473,16 +658,14 @@ export default function Dashboard() {
             )}
             Import
           </button>
-          {hasCourses ? (
-            <button
-              type="button"
-              className="btn-primary !h-9 !px-3.5 !py-0 text-xs sm:text-sm"
-              onClick={openCreate}
-            >
-              <Plus className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
-              New course
-            </button>
-          ) : null}
+          <button
+            type="button"
+            className="btn-primary !h-9 !px-3.5 !py-0 text-xs sm:text-sm"
+            onClick={openCreate}
+          >
+            <Plus className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+            New course
+          </button>
         </div>
       </header>
 
@@ -490,94 +673,47 @@ export default function Dashboard() {
         <div className="border-amberline bg-amberbg text-amberink flex flex-wrap items-center gap-2 rounded-lg border px-4 py-3 text-sm">
           <strong className="font-semibold">No gateway model configured.</strong>
           <span>Builds, notes, and quizzes stay disabled until you set a key and model.</span>
-          <Link
-            to="/settings"
-            className="font-semibold underline underline-offset-2"
-          >
+          <Link to="/settings" className="font-semibold underline underline-offset-2">
             Open Settings →
           </Link>
         </div>
       ) : null}
 
-      <ErrorBanner message={showCreateModal || (courses === null && error) ? null : error} />
+      <ErrorBanner message={courses === null && error ? null : error} />
       <NoticeBanner message={notice} onDismiss={() => setNotice(null)} />
 
-      <ActiveBuildsStrip builds={activeBuilds} />
+      <ActiveBuildsStrip builds={runningBuilds} />
 
       {continueTarget ? <ContinueCard target={continueTarget} /> : null}
 
       {isEmptyLibrary ? (
         <div className="space-y-4">
-          <CreateCourseForm
-            title={title}
-            onTitleChange={setTitle}
-            visualEnabled={visualEnabled}
-            onVisualChange={setVisualEnabled}
-            busy={busy}
-            onSubmit={onCreate}
-            titleId="new-course-title"
+          <EmptyState
+            title="No courses yet"
+            hint="Create a course above, add some material, and build your first curriculum."
           />
           <EmptyLibraryOnboarding />
         </div>
       ) : (
         <section className="space-y-4" aria-label="Course library">
           {hasCourses ? (
-            <div
-              className="flex flex-wrap items-center gap-2"
-              role="search"
-              aria-label="Course library toolbar"
-            >
-              <div className="relative min-w-0 flex-1 basis-48 sm:max-w-xs">
-                <Search
-                  className="text-faint pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
-                  strokeWidth={1.7}
-                  aria-hidden="true"
-                />
-                <input
-                  className="input !h-9 !py-0 !pr-8 !pl-9 text-sm"
-                  placeholder="Search courses…"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  aria-label="Search courses"
-                />
-                {query ? (
-                  <button
-                    type="button"
-                    aria-label="Clear search"
-                    onClick={() => setQuery("")}
-                    className="text-faint hover:bg-hover hover:text-ink absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 transition"
-                  >
-                    <X className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                  </button>
-                ) : null}
-              </div>
-              <select
-                value={sort}
-                onChange={(e) => setSort(e.target.value as SortKey)}
-                className="input !w-auto !py-1.5 text-xs sm:text-sm"
-                aria-label="Sort courses"
-              >
-                <option value="recent">Recent</option>
-                <option value="name">Name</option>
-                <option value="mastery">Most mastered</option>
-                <option value="topics">Most topics</option>
-                <option value="sources">Most sources</option>
-              </select>
-              <button
-                type="button"
-                className="btn-ghost !h-9 !w-9 !p-0"
-                disabled={refreshing || courses === null}
-                onClick={() => void onRefresh()}
-                aria-label="Refresh courses"
-                title="Refresh courses"
-              >
-                {refreshing ? (
-                  <Spinner className="h-4 w-4" />
-                ) : (
-                  <RefreshCw className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                )}
-              </button>
-            </div>
+            <LibraryToolbar
+              tab={tab}
+              onTabChange={setTab}
+              counts={tabCounts}
+              folders={folders}
+              folder={activeFolder}
+              onFolderChange={setFolderFilter}
+              query={query}
+              onQueryChange={setQuery}
+              sort={sort}
+              onSortChange={setSort}
+              view={view}
+              onViewChange={changeView}
+              refreshing={refreshing}
+              onRefresh={() => void onRefresh()}
+              refreshDisabled={courses === null}
+            />
           ) : null}
 
           {courses === null ? (
@@ -610,80 +746,61 @@ export default function Dashboard() {
               </div>
             )
           ) : visible.length === 0 ? (
-            <EmptyState
-              title={trimmedQuery ? "No courses match" : "No courses yet"}
-              hint={
-                trimmedQuery
-                  ? `Nothing titled like “${trimmedQuery}”. Clear the search to see everything.`
-                  : "Create a course above, add some material, and build your first curriculum."
-              }
-              action={
-                trimmedQuery ? (
-                  <button type="button" className="btn-ghost" onClick={() => setQuery("")}>
-                    Clear search
-                  </button>
-                ) : undefined
-              }
-            />
-          ) : (
+            renderFilteredEmpty()
+          ) : view === "grid" ? (
             <StaggerGrid className={gridClass}>
               {visible.map((course, cardIndex) =>
                 // Cap entrance stagger at six cards so big libraries feel instant.
                 cardIndex < 6 ? (
                   <StaggerItem key={course.id} className="h-full">
-                    <CourseCard course={course} onDelete={onDelete} />
+                    <CourseCard
+                      course={course}
+                      onDelete={onDelete}
+                      onUpdate={onUpdateCourse}
+                      signals={signalsByCourse.get(course.id)}
+                      knownFolders={folders}
+                    />
                   </StaggerItem>
                 ) : (
                   <div key={course.id} className="h-full">
-                    <CourseCard course={course} onDelete={onDelete} />
+                    <CourseCard
+                      course={course}
+                      onDelete={onDelete}
+                      onUpdate={onUpdateCourse}
+                      signals={signalsByCourse.get(course.id)}
+                      knownFolders={folders}
+                    />
                   </div>
                 ),
               )}
             </StaggerGrid>
+          ) : (
+            <div className="space-y-2" data-view="list">
+              {visible.map((course) => (
+                <CompactCourseRow
+                  key={course.id}
+                  course={course}
+                  onDelete={onDelete}
+                  onUpdate={onUpdateCourse}
+                  signals={signalsByCourse.get(course.id)}
+                  knownFolders={folders}
+                />
+              ))}
+            </div>
           )}
         </section>
       )}
 
-      <AnimatedModal
-        open={showCreateModal}
+      <CreateCourseModal
+        open={createOpen}
         onClose={closeCreate}
-        ariaLabel="Start a new course"
-        className="panel max-w-lg p-5 sm:p-6"
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="eyebrow">New course</p>
-            <h2 className="text-ink mt-1 text-lg font-semibold tracking-tight">
-              Start a new course
-            </h2>
-          </div>
-          <button
-            type="button"
-            className="btn-quiet !px-2 !py-1"
-            aria-label="Close new course dialog"
-            onClick={closeCreate}
-          >
-            <X className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
-          </button>
-        </div>
-        {error ? (
-          <div className="mt-4">
-            <ErrorBanner message={error} />
-          </div>
-        ) : null}
-        <CreateCourseForm
-          title={title}
-          onTitleChange={setTitle}
-          visualEnabled={visualEnabled}
-          onVisualChange={setVisualEnabled}
-          busy={busy}
-          onSubmit={onCreate}
-          titleId="new-course-title-dialog"
-          label="Course title"
-          className="mt-4"
-          autoFocus
-        />
-      </AnimatedModal>
+        onCreated={(courseId) => {
+          void onCourseCreated(courseId);
+        }}
+        onImport={onImport}
+        onToast={onModalToast}
+        defaultVisualEnabled={visualEnabled}
+      />
     </div>
   );
 }

@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { LayoutGroup, MotionConfig, motion } from "framer-motion";
-import { BookOpen, Moon, Search, Sun } from "lucide-react";
+import { BookOpen, HelpCircle, Moon, Search, Sun } from "lucide-react";
 import { Link, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 
 import { api } from "./api";
 import { BuildDock } from "./components/BuildDock";
 import CommandPalette, { OPEN_COMMAND_EVENT } from "./components/CommandPalette";
 import { PageTransition } from "./components/motion";
+import ShortcutHelp, { shouldToggleShortcutHelp } from "./components/ShortcutHelp";
 import { ToastProvider } from "./components/ToastProvider";
 import CoursePage from "./pages/CoursePage";
 import Dashboard from "./pages/Dashboard";
@@ -28,7 +29,7 @@ const NAV_PILL_TRANSITION = {
 /* Navigation is supporting content: muted by default, one raised active pill
    whose shared layoutId slides between courses and settings. */
 function navLinkClass(active: boolean): string {
-  return `relative inline-flex items-center justify-center rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors sm:px-3 ${
+  return `relative touch-target inline-flex items-center justify-center rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors sm:px-3 ${
     active ? "text-accentink" : "text-muted hover:bg-hover hover:text-ink"
   }`;
 }
@@ -127,7 +128,7 @@ function ThemeToggle() {
       onClick={toggle}
       aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
       title={dark ? "Light mode" : "Dark mode"}
-      className="text-muted hover:border-linestrong hover:bg-hover hover:text-ink flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface transition-colors"
+      className="text-muted hover:border-linestrong hover:bg-hover hover:text-ink touch-target flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface transition-colors"
     >
       {dark ? (
         <Sun className="h-[17px] w-[17px]" strokeWidth={1.75} aria-hidden="true" />
@@ -159,7 +160,7 @@ function HeaderSearchTrigger() {
       aria-label="Search courses, notes, questions, and transcripts"
       aria-keyshortcuts="Control+K Meta+K"
       title="Search courses & notes (Ctrl+K)"
-      className="text-muted hover:border-linestrong hover:bg-hover hover:text-ink inline-flex h-8 w-8 shrink-0 items-center justify-center gap-2 rounded-lg border border-line bg-surface px-0 transition-colors md:w-64 md:justify-start md:px-2.5 lg:w-72"
+      className="text-muted hover:border-linestrong hover:bg-hover hover:text-ink touch-target inline-flex h-8 w-8 shrink-0 items-center justify-center gap-2 rounded-lg border border-line bg-surface px-0 transition-colors md:w-64 md:justify-start md:px-2.5 lg:w-72"
     >
       <Search className="h-[15px] w-[15px] shrink-0" strokeWidth={1.9} aria-hidden="true" />
       <span className="hidden min-w-0 flex-1 truncate text-left text-[13px] md:block">
@@ -171,12 +172,33 @@ function HeaderSearchTrigger() {
 }
 
 /**
+ * Header shortcut reference trigger: opens the ShortcutHelp dialog from a
+ * compact icon button beside the theme toggle so the action cluster keeps the
+ * same spacing, border, and hover treatment at every viewport size.
+ */
+function HelpButton({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label="Keyboard shortcuts"
+      aria-keyshortcuts="?"
+      title="Keyboard shortcuts"
+      className="text-muted hover:border-linestrong hover:bg-hover hover:text-ink touch-target flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface transition-colors"
+    >
+      <HelpCircle className="h-[17px] w-[17px]" strokeWidth={1.75} aria-hidden="true" />
+    </button>
+  );
+}
+
+/**
  * Primary navigation with a shared-layout active pill. Courses owns the
  * dashboard plus every course and session route; Settings owns /settings.
  * Links keep explicit `aria-current` so assistive tech tracks the same active
- * state the pill visualizes.
+ * state the pill visualizes. The shortcut help and theme toggles ride at the
+ * end of the same cluster so the header never gains another layout row.
  */
-function PrimaryNav() {
+function PrimaryNav({ onOpenHelp }: { onOpenHelp: () => void }) {
   const { pathname } = useLocation();
   const coursesActive =
     pathname === "/" ||
@@ -213,17 +235,37 @@ function PrimaryNav() {
         ))}
       </LayoutGroup>
       <span className="mx-1 hidden h-5 w-px bg-line sm:block" aria-hidden="true" />
+      <HelpButton onOpen={onOpenHelp} />
       <ThemeToggle />
     </nav>
   );
 }
 
 export default function App() {
+  const [helpOpen, setHelpOpen] = useState(false);
+  const openHelp = useCallback(() => setHelpOpen(true), []);
+  const closeHelp = useCallback(() => setHelpOpen(false), []);
+
   // Opening the app re-checks the gateway catalog (new/removed models) once;
   // failure keeps the persisted list untouched.
   useEffect(() => {
     void api.refreshModels().catch(() => undefined);
   }, []);
+
+  // Global "?" toggles the shortcut reference. The helper ignores typing
+  // targets, modifier chords, key repeats, and other open dialogs/menus so
+  // single-key page shortcuts never stack on top of an active overlay.
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const otherOverlayOpen =
+        document.querySelector('[role="dialog"], [role="menu"], [aria-modal="true"]') !== null;
+      if (!shouldToggleShortcutHelp(event, helpOpen, otherOverlayOpen)) return;
+      event.preventDefault();
+      setHelpOpen((open) => !open);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [helpOpen]);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -249,7 +291,7 @@ export default function App() {
               </Link>
               <div className="ml-auto flex min-w-0 items-center gap-1.5 sm:gap-2.5">
                 <HeaderSearchTrigger />
-                <PrimaryNav />
+                <PrimaryNav onOpenHelp={openHelp} />
               </div>
             </div>
           </header>
@@ -267,6 +309,7 @@ export default function App() {
           <CommandPalette
             onToggleTheme={() => window.dispatchEvent(new Event("cg-toggle-theme"))}
           />
+          <ShortcutHelp open={helpOpen} onClose={closeHelp} />
 
           <footer className="mt-auto border-t border-line py-6 text-center text-xs text-faint">
             Local study workspace — your data stays on this machine

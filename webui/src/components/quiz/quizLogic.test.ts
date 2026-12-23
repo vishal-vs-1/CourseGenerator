@@ -1,35 +1,50 @@
 /**
  * Unit tests for the pure quiz helpers (`quizLogic.ts`).
  *
- * Covers answer grading parity with the backend, weak-topic selection,
- * scope pill formatting/colors for every scope kind, score formatting,
- * mastery percentage resolution, topic filtering, practice persistence, and
- * session feedback-mode storage. All tests are deterministic and offline;
- * storage helpers run against jsdom's localStorage/sessionStorage, which the
- * shared test setup clears between specs.
+ * Covers answer grading parity with the backend, blank-answer detection,
+ * resume-index and next-unanswered helpers, weak-topic selection, scope pill
+ * formatting/colors for every scope kind, score formatting, mastery percentage
+ * resolution, topic filtering, practice persistence (including the timed
+ * toggle), session feedback-mode storage, and timer marker helpers. All tests
+ * are deterministic and offline; storage helpers run against jsdom's
+ * localStorage/sessionStorage, which the shared test setup clears between
+ * specs.
  */
 
 import { describe, expect, it } from "vitest";
 
 import {
+  SECONDS_PER_QUESTION,
   WEAK_TOPIC_ACCURACY_THRESHOLD,
   answersMatch,
+  clampQuestionIndex,
+  clearSessionTimer,
   ensureSessionMode,
   filterTopics,
+  formatCountdown,
   formatSessionScore,
+  isAnswered,
+  lastAnsweredIndex,
   masteryPercent,
+  nextUnansweredIndex,
   normalizeShortAnswer,
   parseSavedPractice,
   practiceStorageKey,
   readSavedPractice,
   readSessionMode,
+  readSessionTimer,
+  resolveInitialIndex,
+  sanitizeAnswers,
   scopeChipClass,
   scopePillLabel,
   selectedPoolCounts,
   serializeSavedPractice,
+  sessionTimerKey,
+  sessionTimerSeconds,
   weakTopicIds,
   writeSavedPractice,
   writeSessionMode,
+  writeSessionTimer,
 } from "./quizLogic";
 import type { SavedPractice } from "./quizLogic";
 
@@ -67,6 +82,76 @@ describe("answersMatch", () => {
     const question = { type: "true_false", answer: "True" };
     expect(answersMatch(question, "True")).toBe(true);
     expect(answersMatch(question, "true")).toBe(false);
+  });
+});
+
+describe("isAnswered", () => {
+  it("treats empty and whitespace-only answers as blank", () => {
+    expect(isAnswered("")).toBe(false);
+    expect(isAnswered("   ")).toBe(false);
+    expect(isAnswered("\t\n ")).toBe(false);
+    expect(isAnswered(null)).toBe(false);
+    expect(isAnswered(undefined)).toBe(false);
+  });
+
+  it("accepts any non-blank text, including edges with spaces", () => {
+    expect(isAnswered("O(log n)")).toBe(true);
+    expect(isAnswered("  binary search  ")).toBe(true);
+    expect(isAnswered("0")).toBe(true);
+  });
+});
+
+describe("sanitizeAnswers", () => {
+  it("drops blank keys while preserving genuine answers", () => {
+    expect(
+      sanitizeAnswers({ q1: "A", q2: "   ", q3: "", q4: "  typed  " }),
+    ).toEqual({ q1: "A", q4: "  typed  " });
+  });
+});
+
+describe("resume index and navigation helpers", () => {
+  const ids = ["q1", "q2", "q3", "q4"];
+
+  it("clamps indices into the session range", () => {
+    expect(clampQuestionIndex(-5, 4)).toBe(0);
+    expect(clampQuestionIndex(2.9, 4)).toBe(2);
+    expect(clampQuestionIndex(9, 4)).toBe(3);
+    expect(clampQuestionIndex(3, 0)).toBe(0);
+    expect(clampQuestionIndex(Number.NaN, 4)).toBe(0);
+  });
+
+  it("restores backend current_index when positive and clamps overflow", () => {
+    expect(resolveInitialIndex(2, ids, {})).toBe(2);
+    expect(resolveInitialIndex(2, ids, { q1: "A", q4: "D" })).toBe(2);
+    expect(resolveInitialIndex(20, ids, {})).toBe(3);
+  });
+
+  it("jumps to the last answered question when legacy current_index is 0", () => {
+    expect(lastAnsweredIndex(ids, {})).toBe(-1);
+    expect(lastAnsweredIndex(ids, { q1: "A" })).toBe(0);
+    expect(lastAnsweredIndex(ids, { q1: "A", q3: "C" })).toBe(2);
+    expect(resolveInitialIndex(0, ids, { q1: "A", q3: "C" })).toBe(2);
+    expect(resolveInitialIndex(0, ids, { q1: "A", q2: "  " })).toBe(0);
+    expect(resolveInitialIndex(0, ids, {})).toBe(0);
+    expect(resolveInitialIndex(undefined, ids, { q2: "B" })).toBe(1);
+    expect(resolveInitialIndex(0, [], {})).toBe(0);
+  });
+
+  it("finds the next unanswered question with wrap-around", () => {
+    expect(nextUnansweredIndex(ids, {}, 0)).toBe(1);
+    expect(nextUnansweredIndex(ids, { q1: "A" }, 0)).toBe(1);
+    expect(nextUnansweredIndex(ids, { q1: "A", q2: "B", q3: "C" }, 0)).toBe(3);
+    expect(nextUnansweredIndex(ids, { q1: "A", q2: "B", q3: "C", q4: "D" }, 0)).toBe(
+      -1,
+    );
+    // Whitespace-only counts as unanswered: from q2 the next is q3 (index 2).
+    expect(nextUnansweredIndex(ids, { q2: "  " }, 1)).toBe(2);
+    // Wrapping from q3 (q4 answered) finds the earlier blank q2 (index 1).
+    expect(
+      nextUnansweredIndex(ids, { q1: "A", q2: "  ", q3: "C", q4: "D" }, 2),
+    ).toBe(1);
+    expect(nextUnansweredIndex(ids, { q1: "A", q2: "B", q3: "C" }, 3)).toBe(-1);
+    expect(nextUnansweredIndex([], {}, 0)).toBe(-1);
   });
 });
 
@@ -156,6 +241,7 @@ describe("parseSavedPractice", () => {
         size: 20,
         topicIds: ["t2", "gone", "t2", 7],
         feedback: "instant",
+        timed: true,
       }),
       valid,
     );
@@ -164,7 +250,35 @@ describe("parseSavedPractice", () => {
       size: 20,
       topicIds: ["t2"],
       feedback: "instant",
+      timed: true,
     });
+  });
+
+  it("defaults timed to false for older saved configs without the flag", () => {
+    expect(
+      parseSavedPractice(
+        JSON.stringify({ mode: "all", size: 10, topicIds: ["t1"], feedback: "exam" }),
+        valid,
+      ),
+    ).toEqual({
+      mode: "all",
+      size: 10,
+      topicIds: ["t1"],
+      feedback: "exam",
+      timed: false,
+    });
+    expect(
+      parseSavedPractice(
+        JSON.stringify({
+          mode: "all",
+          size: 10,
+          topicIds: ["t1"],
+          feedback: "exam",
+          timed: "yes",
+        }),
+        valid,
+      )?.timed,
+    ).toBe(false);
   });
 
   it("falls back to all valid topics when saved ids are missing or stale", () => {
@@ -173,13 +287,25 @@ describe("parseSavedPractice", () => {
         JSON.stringify({ mode: "unseen", size: 0, topicIds: ["gone"], feedback: "exam" }),
         valid,
       ),
-    ).toEqual({ mode: "unseen", size: 0, topicIds: valid, feedback: "exam" });
+    ).toEqual({
+      mode: "unseen",
+      size: 0,
+      topicIds: valid,
+      feedback: "exam",
+      timed: false,
+    });
     expect(
       parseSavedPractice(
         JSON.stringify({ mode: "all", size: 10, topicIds: [], feedback: "nonsense" }),
         valid,
       ),
-    ).toEqual({ mode: "all", size: 10, topicIds: valid, feedback: "exam" });
+    ).toEqual({
+      mode: "all",
+      size: 10,
+      topicIds: valid,
+      feedback: "exam",
+      timed: false,
+    });
   });
 
   it("rejects absent, malformed, or out-of-range saved practice", () => {
@@ -206,12 +332,13 @@ describe("parseSavedPractice", () => {
     ).toBeNull();
   });
 
-  it("serializes exactly the saved practice fields", () => {
+  it("serializes exactly the saved practice fields including timed", () => {
     const practice: SavedPractice = {
       mode: "all",
       size: 10,
       topicIds: ["t1", "t2"],
       feedback: "exam",
+      timed: true,
     };
     expect(JSON.parse(serializeSavedPractice(practice))).toEqual(practice);
   });
@@ -224,6 +351,7 @@ describe("saved practice storage", () => {
       size: 20,
       topicIds: ["t2", "t3"],
       feedback: "instant",
+      timed: true,
     };
     writeSavedPractice("course-1", practice);
     expect(practiceStorageKey("course-1")).toBe("cg-practice:course-1");
@@ -231,7 +359,7 @@ describe("saved practice storage", () => {
     expect(readSavedPractice("course-2", ["t1", "t2", "t3"])).toBeNull();
   });
 
-  it("sanitizes stored practice whose topics were deleted", () => {
+  it("sanitizes stored practice whose topics were deleted and defaults timed", () => {
     window.localStorage.setItem(
       "cg-practice:course-1",
       JSON.stringify({
@@ -246,7 +374,47 @@ describe("saved practice storage", () => {
       size: 0,
       topicIds: ["t1", "t2"],
       feedback: "instant",
+      timed: false,
     });
+  });
+});
+
+describe("session timer helpers", () => {
+  it("computes 60 seconds per question", () => {
+    expect(SECONDS_PER_QUESTION).toBe(60);
+    expect(sessionTimerSeconds(10)).toBe(600);
+    expect(sessionTimerSeconds(1)).toBe(60);
+    expect(sessionTimerSeconds(0)).toBe(0);
+    expect(sessionTimerSeconds(-3)).toBe(0);
+  });
+
+  it("formats mm:ss countdowns, including minutes above 59", () => {
+    expect(formatCountdown(0)).toBe("00:00");
+    expect(formatCountdown(59)).toBe("00:59");
+    expect(formatCountdown(60)).toBe("01:00");
+    expect(formatCountdown(125)).toBe("02:05");
+    expect(formatCountdown(3600)).toBe("60:00");
+    expect(formatCountdown(-10)).toBe("00:00");
+  });
+
+  it("writes, reads, and clears the per-session localStorage marker", () => {
+    expect(sessionTimerKey("s1")).toBe("cg-session-timer:s1");
+    expect(readSessionTimer("s1")).toBeNull();
+    writeSessionTimer("s1", 180);
+    expect(window.localStorage.getItem("cg-session-timer:s1")).toBe("180");
+    expect(readSessionTimer("s1")).toBe(180);
+    expect(readSessionTimer("other")).toBeNull();
+
+    window.localStorage.setItem("cg-session-timer:bad", "nope");
+    expect(readSessionTimer("bad")).toBeNull();
+    window.localStorage.setItem("cg-session-timer:zero", "0");
+    expect(readSessionTimer("zero")).toBeNull();
+
+    writeSessionTimer("s1", 0);
+    expect(readSessionTimer("s1")).toBeNull();
+    writeSessionTimer("s1", 90);
+    clearSessionTimer("s1");
+    expect(readSessionTimer("s1")).toBeNull();
   });
 });
 

@@ -36,6 +36,13 @@ class Course:
     # Video download height cap for the visual pass (the file is fetched
     # up front when ASR needs it and reused by a later OCR pass).
     visual_height: int = 480
+    # Library metadata (migration 023). ``archived_at`` is the archive stamp;
+    # None means active. Folder and cover color are optional learner labels.
+    favorite: bool = False
+    pinned: bool = False
+    archived_at: str | None = None
+    folder: str | None = None
+    cover_color: str | None = None
 
 
 @dataclass(frozen=True)

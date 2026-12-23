@@ -1,8 +1,9 @@
 /* Saved highlights and personal annotations list (P4-03).
  *
  * Lists highlights for a course or one topic, allows inline note editing,
- * color changes, deletion with inline confirmation, and handing a quote back
- * to the host to open the grounded "Ask this course" drawer.
+ * color changes across the five-color palette (yellow, green, blue, pink,
+ * purple), deletion with inline confirmation, and handing a quote back to the
+ * host to open the grounded "Ask this course" drawer.
  */
 
 import { useEffect, useState } from "react";
@@ -18,6 +19,11 @@ import {
 
 import { api } from "../../api";
 import type { Highlight } from "../../types";
+import {
+  HIGHLIGHT_COLORS,
+  highlightColorOption,
+  normalizeHighlightColor,
+} from "../reader/highlightColors";
 import { ErrorBanner, Skeleton, Spinner } from "../ui";
 
 type ToastTone = "success" | "info" | "error";
@@ -34,18 +40,6 @@ export interface HighlightsPanelProps {
   onOpenAsk?: (quote: string) => void;
   /** Optional transient feedback callback. */
   onToast?: (message: string, tone?: ToastTone) => void;
-}
-
-const HIGHLIGHT_COLORS = [
-  { name: "yellow", label: "Yellow", dot: "bg-amberink" },
-  { name: "green", label: "Green", dot: "bg-greenink" },
-  { name: "blue", label: "Blue", dot: "bg-skyink" },
-  { name: "rose", label: "Rose", dot: "bg-roseink" },
-] as const;
-
-/** Map a stored color name to its token dot class (unknown colors fall back). */
-function colorDot(color: string): string {
-  return HIGHLIGHT_COLORS.find((entry) => entry.name === color)?.dot ?? "bg-amberink";
 }
 
 /** Convert a thrown value into readable text. */
@@ -272,6 +266,8 @@ export function HighlightsPanel({
             const busy = busyId === highlight.id;
             const isEditing = editingId === highlight.id;
             const cardError = actionError?.id === highlight.id ? actionError.message : null;
+            const currentColor = normalizeHighlightColor(highlight.color);
+            const colorOption = highlightColorOption(highlight.color);
             return (
               <li
                 key={highlight.id}
@@ -279,12 +275,14 @@ export function HighlightsPanel({
               >
                 <div className="flex items-start gap-2.5">
                   <span
-                    className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${colorDot(highlight.color)}`}
+                    className={`mt-1 h-3 w-3 shrink-0 rounded-full ${colorOption.dot}`}
                     aria-hidden="true"
-                    title={highlight.color}
+                    title={colorOption.label}
                   />
                   <div className="min-w-0 flex-1 space-y-2">
-                    <blockquote className="border-accentline text-ink0 border-l-2 pl-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap">
+                    <blockquote
+                      className={`rounded-lg border px-2.5 py-1.5 text-sm leading-relaxed break-words whitespace-pre-wrap ${colorOption.tint}`}
+                    >
                       {highlight.quote}
                     </blockquote>
 
@@ -350,7 +348,7 @@ export function HighlightsPanel({
 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
                       <div
-                        className="flex items-center gap-1"
+                        className="flex flex-wrap items-center gap-1"
                         role="group"
                         aria-label="Highlight color"
                       >
@@ -358,18 +356,18 @@ export function HighlightsPanel({
                           <button
                             key={color.name}
                             type="button"
-                            className={`border-line flex h-5 w-5 items-center justify-center rounded-full border transition ${
-                              highlight.color === color.name
+                            className={`bg-surface touch-manipulation flex h-9 w-9 items-center justify-center rounded-full border transition ${
+                              currentColor === color.name
                                 ? "border-accent ring-accentline ring-2"
-                                : "hover:border-linestrong"
+                                : "border-line hover:border-linestrong"
                             }`}
                             onClick={() => void changeColor(highlight, color.name)}
                             disabled={busy || savingEdit}
                             aria-label={`Set highlight color to ${color.label}`}
-                            aria-pressed={highlight.color === color.name}
+                            aria-pressed={currentColor === color.name}
                             title={color.label}
                           >
-                            <span className={`h-3 w-3 rounded-full ${color.dot}`} />
+                            <span className={`h-4 w-4 rounded-full ${color.dot}`} />
                           </button>
                         ))}
                       </div>

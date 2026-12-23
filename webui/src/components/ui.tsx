@@ -1,6 +1,6 @@
 /* Shared presentational pieces: state badges, spinner, banners, source titles. */
 
-import { FileCode2, FileText, Globe, Headphones, Play } from "lucide-react";
+import { FileCode2, FileText, Globe, Headphones, Play, X } from "lucide-react";
 import { useState } from "react";
 
 import type { SourceItem } from "../types";
@@ -64,7 +64,15 @@ export function Spinner({ className = "h-5 w-5" }: { className?: string }) {
   );
 }
 
-/** Quiet placeholder block used while a page's real content is loading. */
+/**
+ * Quiet neutral shimmer placeholder used while a page's real content loads.
+ *
+ * Args:
+ *   className: Sizing/shape utilities; defaults to a plain rounded block.
+ *
+ * Returns:
+ *   An aria-hidden div styled by the `.skeleton` token-driven shimmer.
+ */
 export function Skeleton({ className = "" }: { className?: string }) {
   return <div className={`skeleton ${className}`} aria-hidden="true" />;
 }
@@ -118,9 +126,10 @@ export function NoticeBanner({
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss"
-          className="shrink-0 rounded-md px-1.5 py-0.5 transition hover:bg-hover"
+          title="Dismiss"
+          className="hover:bg-greenline/50 focus-ring flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition"
         >
-          ✕
+          <X className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />
         </button>
       ) : null}
     </div>
@@ -213,10 +222,11 @@ export function ConfirmButton({
       <button
         type="button"
         aria-label="Cancel"
-        className="hover:bg-hover text-faint hover:text-ink rounded-md px-2 py-1 text-xs transition"
+        title="Cancel"
+        className="hover:bg-hover text-faint hover:text-ink focus-ring flex h-6 w-6 items-center justify-center rounded-md transition"
         onClick={() => setArmed(false)}
       >
-        ✕
+        <X className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />
       </button>
     </span>
   );

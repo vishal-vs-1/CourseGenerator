@@ -19,6 +19,10 @@ export interface CourseLearningStats {
   mixed_sample_count: number;
   sessions_submitted: number;
   has_draft_session: boolean;
+  /** Latest study activity (topic open or quiz session), ISO UTC or null. */
+  last_studied_at: string | null;
+  /** Estimated reading minutes left across notes of incomplete topics. */
+  remaining_read_minutes: number;
   /** Deprecated cross-scope alias retained for API compatibility; prefer full_quiz_*. */
   best_score: number | null;
 }
@@ -34,6 +38,11 @@ export interface CourseSummary extends CourseLearningStats {
   job_counts: Record<string, number>;
   status: LearnerStatus;
   completed_topics: number;
+  favorite: boolean;
+  pinned: boolean;
+  archived: boolean;
+  folder: string | null;
+  cover_color: string | null;
 }
 
 export interface Job {
@@ -107,6 +116,8 @@ export interface TopicSummary {
   topic_quiz_best_score: number | null;
   topic_quiz_latest_score: number | null;
   topic_quiz_count: number;
+  /** True when the learner explicitly marked this topic complete by hand. */
+  manually_completed: boolean;
 }
 
 export interface GenerationInfo {
@@ -121,6 +132,8 @@ export interface GenerationInfo {
   sources_processed: number;
   sources_failed: number;
   sources_outdated: number;
+  /** Manually edited notes that incremental builds preserve; regenerate overwrites. */
+  manual_notes: number;
   needs_rebuild: boolean;
 }
 
@@ -148,6 +161,12 @@ export interface BuildProgress {
   updated_at: string;
   finished_at: string | null;
   cancel_requested: boolean;
+  /** Elapsed seconds since start (live or terminal). */
+  elapsed_seconds?: number;
+  /** Rough remaining seconds based on current percent, or null when unknown. */
+  eta_seconds?: number | null;
+  /** Current build stage key while running (e.g. "notes"). */
+  current_stage?: string | null;
 }
 
 export interface CourseDetail extends CourseLearningStats {
@@ -164,6 +183,11 @@ export interface CourseDetail extends CourseLearningStats {
   visual_timing: string;
   visual_height: number;
   playlist_batches: PlaylistBatchProgress[];
+  favorite: boolean;
+  pinned: boolean;
+  archived: boolean;
+  folder: string | null;
+  cover_color: string | null;
 }
 
 export interface PlaylistItem {
@@ -247,6 +271,22 @@ export interface SessionPayload {
   items: SessionItem[];
   draft_answers: Record<string, string>;
   submitted: boolean;
+  /** Last visited question index restored with the draft. */
+  current_index: number;
+  /** Question ids flagged for later review in this session. */
+  flags: string[];
+}
+
+export interface MistakesPayload {
+  course: { id: string; title: string };
+  count: number;
+  questions: (Question & { topic_title: string; times_seen: number })[];
+}
+
+export interface PersonalNotePayload {
+  topic_id: string;
+  content: string;
+  updated_at: string | null;
 }
 
 export interface ResultItem {
@@ -272,6 +312,7 @@ export interface TopicProgress {
   topic_quiz_best_score: number | null;
   topic_quiz_latest_score: number | null;
   topic_quiz_count: number;
+  manually_completed: boolean;
 }
 
 export type SessionScopeKind =

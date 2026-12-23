@@ -5,14 +5,17 @@
  *   seek to the cited timestamp, YouTube embed fallback when no local media is
  *   downloaded, PDF iframe at `#page=<n>`, or metadata + link for web articles
  *   and text files.
- * - Support right/bottom docking, "Open in new tab", and Esc-to-close without
+ * - Support "side by side" mode (right-hand fixed panel on wide screens, full
+ *   overlay on mobile) and a bottom dock toggle, persisted in localStorage
+ *   under "cg-source-dock"; "Open in new tab"; and Esc-to-close without
  *   hijacking Esc while the learner is typing in an input.
  * - Keep the drawer mounted and stable while references change: media seeks
  *   in place and iframes update their embed/page URL.
  *
  * Boundaries:
  * - Presentational only; the host page owns which reference is open and the
- *   source list. Never iframes arbitrary web articles. */
+ *   source list (CoursePage portals it to document.body). Never iframes
+ *   arbitrary web articles. */
 
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -30,6 +33,24 @@ import {
 
 import { DURATION_PANEL, EASE_OUT_EXPO } from "../motion";
 import type { SourceItem } from "../../types";
+
+/** Preferred placement of the source player; persisted across sessions. */
+export type SourceDockMode = "side" | "bottom";
+
+/** localStorage key holding the learner's dock preference. */
+export const SOURCE_DOCK_STORAGE_KEY = "cg-source-dock";
+
+/** Read the persisted dock preference, defaulting to the side panel. */
+function readStoredDock(): SourceDockMode {
+  try {
+    return window.localStorage.getItem(SOURCE_DOCK_STORAGE_KEY) === "bottom"
+      ? "bottom"
+      : "side";
+  } catch {
+    // Blocked storage falls back to the side-by-side panel.
+    return "side";
+  }
+}
 
 /** Reference descriptor passed to {@link SourcePlayer}. */
 export interface SourcePlayerReference {
@@ -206,10 +227,19 @@ function SourceNotice({
  */
 export function SourcePlayer({ courseId, sources, reference, onClose }: SourcePlayerProps) {
   const titleId = useId();
-  const [dock, setDock] = useState<"right" | "bottom">("right");
+  const [dock, setDock] = useState<SourceDockMode>(readStoredDock);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const reduce = useReducedMotion();
+
+  // Remember the chosen placement so the next reference opens the same way.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SOURCE_DOCK_STORAGE_KEY, dock);
+    } catch {
+      // Storage failures only lose the preference, not playback.
+    }
+  }, [dock]);
 
   const hasReference = reference !== null;
   const source = useMemo(
@@ -286,9 +316,12 @@ export function SourcePlayer({ courseId, sources, reference, onClose }: SourcePl
     else openHref = fileUrl;
   }
 
+  // Side mode is a full-screen overlay on mobile and a fixed right-hand panel
+  // on md+ screens (kept beside the reader without covering the full page);
+  // bottom mode remains a wide docked sheet on every breakpoint.
   const dockClasses =
-    dock === "right"
-      ? "border-line bg-surface fixed inset-y-0 right-0 z-50 flex w-full max-w-[30rem] flex-col border-l shadow-[var(--shadow-pop)]"
+    dock === "side"
+      ? "border-line bg-surface fixed inset-0 z-50 flex w-full flex-col shadow-[var(--shadow-pop)] md:inset-y-0 md:left-auto md:right-0 md:w-[min(30rem,45vw)] md:border-l"
       : "border-line bg-surface fixed inset-x-0 bottom-0 z-50 flex max-h-[78vh] w-full flex-col border-t shadow-[var(--shadow-pop)]";
 
   let body: ReactNode;
@@ -543,12 +576,12 @@ export function SourcePlayer({ courseId, sources, reference, onClose }: SourcePl
           className={dockClasses}
           aria-labelledby={titleId}
           data-dock={dock}
-          initial={reduce ? false : dock === "right" ? { x: "100%" } : { y: "100%" }}
+          initial={reduce ? false : dock === "side" ? { x: "100%" } : { y: "100%" }}
           animate={{ x: 0, y: 0 }}
           exit={
             reduce
               ? { opacity: 0, transition: { duration: 0 } }
-              : dock === "right"
+              : dock === "side"
                 ? {
                     x: "100%",
                     transition: { duration: DURATION_PANEL, ease: EASE_OUT_EXPO },
@@ -588,16 +621,21 @@ export function SourcePlayer({ courseId, sources, reference, onClose }: SourcePl
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            className="text-muted hover:bg-hover hover:text-ink flex h-8 w-8 items-center justify-center rounded-lg transition"
-            aria-label={dock === "right" ? "Dock player to bottom" : "Dock player to right"}
-            title={dock === "right" ? "Dock to bottom" : "Dock to right"}
-            onClick={() => setDock((prev) => (prev === "right" ? "bottom" : "right"))}
+            className="btn-ghost min-h-9 touch-manipulation !px-2.5 !py-1.5 text-xs"
+            aria-label={dock === "side" ? "Dock player to bottom" : "Show side by side"}
+            title={
+              dock === "side"
+                ? "Dock player to the bottom of the screen"
+                : "Show the player side by side with the reader"
+            }
+            onClick={() => setDock((prev) => (prev === "side" ? "bottom" : "side"))}
           >
-            {dock === "right" ? (
-              <PanelBottom className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            {dock === "side" ? (
+              <PanelBottom className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             ) : (
-              <PanelRight className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              <PanelRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             )}
+            {dock === "side" ? "Dock" : "Side by side"}
           </button>
           {openHref ? (
             <a

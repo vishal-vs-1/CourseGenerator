@@ -1,4 +1,4 @@
-"""Manual curation persistence: topic edits/merge/reorder/delete, notes, questions."""
+"""Manual curation persistence: topic edits/merge/reorder/delete, notes, questions, reports."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from ...domain.models import (
 )
 from ...llm.prompts import PROMPT_VERSION
 from ..db import Database
-from .common import utcnow
+from .common import new_id, utcnow
 from .notes import NotesRepository
 from .questions import QuestionRepository
 from .topics import TopicRepository
@@ -281,15 +281,59 @@ class CurationRepository:
         return self._questions.get(question_id)
 
     def delete_question(self, question_id: str) -> None:
-        """Delete one question, its stats, and sessions that freeze it."""
+        """Delete one question, its stats, and unsubmitted sessions freezing it.
+
+        Submitted sessions keep their frozen results snapshot, so historical
+        results, scores, and progress survive question deletion; only
+        unsubmitted sessions/drafts referencing the question are removed.
+
+        Raises:
+            LookupError: No such question.
+        """
         self._questions.get(question_id)  # LookupError -> 404
         with self._db.transaction() as conn:
+            # Unsubmitted = no submitted_at AND no legacy non-empty answers.
             conn.execute(
-                "DELETE FROM quiz_sessions WHERE EXISTS ("
-                " SELECT 1 FROM json_each(quiz_sessions.question_ids_json) WHERE value = ?)",
+                "DELETE FROM quiz_sessions WHERE submitted_at IS NULL"
+                " AND (answers_json IS NULL OR trim(answers_json) IN ('', '{}'))"
+                " AND EXISTS (SELECT 1 FROM json_each(quiz_sessions.question_ids_json)"
+                " WHERE value = ?)",
                 (question_id,),
             )
             conn.execute("DELETE FROM questions WHERE id = ?", (question_id,))
+
+    def report_question(self, question_id: str, reason: str = "") -> dict[str, Any]:
+        """Record a learner report for one question and flag it for review.
+
+        Args:
+            question_id: Question being reported.
+            reason: Optional free-text reason (truncated to 500 characters).
+
+        Returns:
+            The stored report row as a dict (``id``, ``question_id``,
+            ``course_id``, ``reason``, ``created_at``).
+
+        Raises:
+            LookupError: No such question.
+        """
+        question = self._questions.get(question_id)
+        report_id = new_id("qr")
+        created_at = utcnow()
+        clean_reason = str(reason or "")[:500]
+        with self._db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO question_reports (id, question_id, course_id, reason, created_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (report_id, question_id, question.course_id, clean_reason, created_at),
+            )
+            conn.execute("UPDATE questions SET flagged = 1 WHERE id = ?", (question_id,))
+        return {
+            "id": report_id,
+            "question_id": question_id,
+            "course_id": question.course_id,
+            "reason": clean_reason,
+            "created_at": created_at,
+        }
 
     def replace_note_and_questions(
         self,
@@ -298,7 +342,12 @@ class CurationRepository:
         note: Note,
         questions: Sequence[Question],
     ) -> tuple[Note, list[Question]]:
-        """Persist an accepted single-topic regeneration proposal."""
+        """Persist an accepted single-topic regeneration proposal.
+
+        Submitted sessions keep their frozen results snapshots; only
+        unsubmitted sessions referencing the topic's replaced questions are
+        removed.
+        """
         from ...llm.prompts import PROMPT_VERSION
 
         self._require_topic(course_id, topic_id)
@@ -332,8 +381,9 @@ class CurationRepository:
             )
         with self._db.transaction() as conn:
             conn.execute(
-                "DELETE FROM quiz_sessions WHERE EXISTS ("
-                " SELECT 1 FROM json_each(quiz_sessions.question_ids_json)"
+                "DELETE FROM quiz_sessions WHERE submitted_at IS NULL"
+                " AND (answers_json IS NULL OR trim(answers_json) IN ('', '{}'))"
+                " AND EXISTS (SELECT 1 FROM json_each(quiz_sessions.question_ids_json)"
                 " WHERE value IN (SELECT id FROM questions WHERE topic_id = ?))",
                 (topic_id,),
             )

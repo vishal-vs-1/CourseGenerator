@@ -1,10 +1,12 @@
-/* Session results: animated mastery ring + CountUp score summary, sliding
- * All/Missed filter, per-question explanations, short-answer token diff,
- * one-time mastery celebration, Retry missed, and a right-hand SlideOver
- * "Review topic" drawer that renders the topic's note without losing the
- * results filter or scroll position. The drawer fetches notes through the
- * existing notes API and links to the full course reader page for deeper
- * navigation. Notes and results never show source citations. */
+/* Session results: animated mastery ring + CountUp score summary, Correct /
+ * Incorrect / Skipped summary cards, per-topic performance bars, a recommended
+ * revision list with notes/practice links, sliding All/Missed filter,
+ * per-question explanations, short-answer token diff, one-time mastery
+ * celebration, Retry incorrect, question reporting, direct Open notes links,
+ * and a right-hand SlideOver "Review topic" drawer that renders the topic's
+ * note without losing the results filter or scroll position. The drawer and
+ * topic titles share the course notes fetch; links to the full course reader
+ * page cover deeper navigation. Notes and results never show source citations. */
 
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -12,6 +14,7 @@ import {
   BookOpen,
   Check,
   ChevronRight,
+  Minus,
   RotateCcw,
   X,
 } from "lucide-react";
@@ -25,6 +28,14 @@ import {
   ShortAnswerDiff,
   isShortAnswerQuestion,
 } from "../components/results/ShortAnswerDiff";
+import {
+  buildTopicPerformance,
+  isCorrectResult,
+  isSkippedResult,
+  recommendedRevisions,
+  summarizeResults,
+} from "../components/results/resultsLogic";
+import { ReportQuestionButton } from "../components/quiz/ReportQuestionButton";
 import { EmptyState, ErrorBanner, Spinner } from "../components/ui";
 import type { NotesPayload, ResultItem } from "../types";
 
@@ -69,6 +80,9 @@ export default function ResultsPage() {
   const [reviewError, setReviewError] = useState<string | null>(null);
   const reviewCloseRef = useRef<HTMLButtonElement>(null);
 
+  // Course id is needed before conditional returns so the notes effect stays hook-safe.
+  const resultsCourseId = results?.[0]?.question.course_id ?? "";
+
   // SlideOver owns Escape + scroll lock; move focus to Close once mounted.
   useEffect(() => {
     if (!reviewOpen) return;
@@ -87,7 +101,11 @@ export default function ResultsPage() {
         if (cancelled) return;
         if (payload.submitted) {
           setResults(payload.results);
-          sessionStorage.setItem(`results:${sessionId}`, JSON.stringify(payload.results));
+          try {
+            sessionStorage.setItem(`results:${sessionId}`, JSON.stringify(payload.results));
+          } catch {
+            // Cache is optional; the fetched results stay in memory.
+          }
         }
         setLoading(false);
       })
@@ -100,6 +118,33 @@ export default function ResultsPage() {
       cancelled = true;
     };
   }, [results, sessionId]);
+
+  /* Fetch notes once per course so topic performance bars and the review
+     drawer share titles/notes; failures keep the "Unassigned" fallback. */
+  useEffect(() => {
+    if (!results || !resultsCourseId) return;
+    if (reviewNotes && reviewNotesCourseId === resultsCourseId) return;
+    if (typeof api.getNotes !== "function") return;
+    let cancelled = false;
+    try {
+      api
+        .getNotes(resultsCourseId)
+        .then((payload) => {
+          if (cancelled || !payload) return;
+          setReviewNotes(payload);
+          setReviewNotesCourseId(resultsCourseId);
+          setReviewError(null);
+        })
+        .catch(() => {
+          // Titles fall back to "Unassigned"; opening the drawer retries the fetch.
+        });
+    } catch {
+      // Notes are optional metadata for bars; results still render without titles.
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [results, resultsCourseId, reviewNotes, reviewNotesCourseId]);
 
   async function onRetryMissed(missedIds: string[], courseId: string) {
     if (!courseId || missedIds.length === 0) return;
@@ -129,11 +174,11 @@ export default function ResultsPage() {
   }
 
   /**
-   * Open the topic-note slide-over, lazily loading the course notes once per
-   * course so switching between reviewed topics stays instant.
+   * Open the topic-note slide-over, lazily loading the course notes when the
+   * eager fetch has not succeeded yet.
    *
    * Args:
-   *   topicId: Topic id carried by the missed/reviewed question.
+   *   topicId: Topic id carried by the reviewed question.
    *   courseId: Course that owns the topic and notes.
    */
   function openReview(topicId: string, courseId: string) {
@@ -146,6 +191,7 @@ export default function ResultsPage() {
     api
       .getNotes(courseId)
       .then((payload) => {
+        if (!payload) return;
         setReviewNotes(payload);
         setReviewNotesCourseId(courseId);
       })
@@ -180,10 +226,11 @@ export default function ResultsPage() {
     );
   }
 
-  const correctCount = results.filter((r) => r.correct).length;
-  const pct = results.length ? Math.round((correctCount / results.length) * 100) : 0;
+  const summary = summarizeResults(results);
+  const correctCount = summary.correct;
+  const pct = summary.pct;
   const missedCount = results.length - correctCount;
-  const courseId = results[0]?.question.course_id ?? "";
+  const courseId = resultsCourseId;
   const topicIds = Array.from(
     new Set(
       results
@@ -191,20 +238,31 @@ export default function ResultsPage() {
         .filter((id): id is string => Boolean(id)),
     ),
   );
-  const missedIds = results
-    .filter((result) => !result.correct)
+  // Missed review/retry covers both wrong and skipped questions.
+  const retryIds = results
+    .filter((result) => !isCorrectResult(result))
     .map((result) => result.question.id);
   const rows = results
     .map((result, index) => ({ result, index }))
-    .filter(({ result }) => filter === "all" || !result.correct);
+    .filter(({ result }) => filter === "all" || !isCorrectResult(result));
+
+  const topicTitles: Record<string, string> = {};
+  for (const topic of reviewNotes?.topics ?? []) {
+    topicTitles[topic.id] = topic.title;
+  }
+  const performance = buildTopicPerformance(results, topicTitles);
+  const revisions = recommendedRevisions(performance, 5);
+
   const reviewNote =
     reviewTopicId && reviewNotes ? (reviewNotes.notes[reviewTopicId] ?? null) : null;
   const reviewTopicTitle =
-    (reviewTopicId && reviewNotes?.topics.find((topic) => topic.id === reviewTopicId)?.title) ||
+    (reviewTopicId &&
+      (reviewNotes?.topics.find((topic) => topic.id === reviewTopicId)?.title ||
+        performance.find((row) => row.topicId === reviewTopicId)?.title)) ||
     "Topic notes";
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
+    <div className="mx-auto max-w-4xl space-y-5">
       <header className="panel p-6 sm:p-8">
         <div className="flex flex-wrap items-center gap-x-8 gap-y-5">
           <MasteryRing
@@ -215,7 +273,8 @@ export default function ResultsPage() {
             label={<CountUp value={pct} suffix="%" durationMs={650} />}
             sublabel={
               <>
-                <CountUp value={correctCount} durationMs={650} /> of {results.length} correct
+                <CountUp value={correctCount} durationMs={650} /> of {results.length}{" "}
+                correct
               </>
             }
           />
@@ -229,7 +288,7 @@ export default function ResultsPage() {
                 topicIds={topicIds}
               />
             </div>
-            <h1 className="mt-1 text-xl font-semibold tracking-tight text-ink">
+            <h1 className="text-ink mt-1 text-xl font-semibold tracking-tight">
               Session review
             </h1>
             <p className="text-muted mt-2 text-sm leading-relaxed">
@@ -243,12 +302,13 @@ export default function ResultsPage() {
               <Link to="/" className="btn-ghost !px-3 !py-1.5 text-xs">
                 All courses
               </Link>
-              {courseId && missedCount > 0 ? (
+              {courseId && retryIds.length > 0 ? (
                 <button
                   type="button"
                   className="btn-primary !px-3 !py-1.5 text-xs"
                   disabled={retrying}
-                  onClick={() => void onRetryMissed(missedIds, courseId)}
+                  onClick={() => void onRetryMissed(retryIds, courseId)}
+                  title="Retry incorrect and skipped questions"
                 >
                   {retrying ? (
                     <Spinner className="h-3.5 w-3.5" />
@@ -259,14 +319,14 @@ export default function ResultsPage() {
                       aria-hidden="true"
                     />
                   )}
-                  Retry missed ({missedCount})
+                  Retry incorrect ({retryIds.length})
                 </button>
               ) : null}
               {courseId ? (
                 <Link
                   to={`/courses/${courseId}/quiz`}
                   className={
-                    missedCount > 0
+                    retryIds.length > 0
                       ? "btn-ghost !px-3 !py-1.5 text-xs"
                       : "btn-primary !px-3 !py-1.5 text-xs"
                   }
@@ -275,7 +335,10 @@ export default function ResultsPage() {
                 </Link>
               ) : null}
               {courseId ? (
-                <Link to={`/courses/${courseId}`} className="btn-ghost !px-3 !py-1.5 text-xs">
+                <Link
+                  to={`/courses/${courseId}`}
+                  className="btn-ghost !px-3 !py-1.5 text-xs"
+                >
                   Course notes
                 </Link>
               ) : null}
@@ -314,6 +377,144 @@ export default function ResultsPage() {
         </div>
       </header>
 
+      <section aria-label="Session summary" className="grid gap-3 sm:grid-cols-3">
+        <div className="panel p-4" data-testid="summary-correct">
+          <p className="eyebrow">Correct</p>
+          <p className="text-greenink mt-1 text-2xl font-semibold tabular-nums">
+            {summary.correct}
+          </p>
+        </div>
+        <div className="panel p-4" data-testid="summary-incorrect">
+          <p className="eyebrow">Incorrect</p>
+          <p className="text-roseink mt-1 text-2xl font-semibold tabular-nums">
+            {summary.incorrect}
+          </p>
+        </div>
+        <div className="panel p-4" data-testid="summary-skipped">
+          <p className="eyebrow">Skipped</p>
+          <p className="text-amberink mt-1 text-2xl font-semibold tabular-nums">
+            {summary.skipped}
+          </p>
+        </div>
+      </section>
+
+      <div className="grid items-start gap-4 md:grid-cols-2">
+        <section className="panel p-5" aria-label="Performance by topic">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-ink text-sm font-semibold">Performance by topic</h2>
+            <span className="text-faint text-xs tabular-nums">
+              {performance.length} {performance.length === 1 ? "topic" : "topics"}
+            </span>
+          </div>
+          <div className="mt-3 space-y-3">
+            {performance.map((row) => (
+              <div
+                key={row.topicId ?? "__unassigned__"}
+                data-testid={`topic-performance-${row.topicId ?? "unassigned"}`}
+              >
+                <div className="flex items-baseline justify-between gap-2 text-sm">
+                  <span className="text-ink min-w-0 truncate font-medium">
+                    {row.title}
+                  </span>
+                  <span
+                    className={`shrink-0 text-xs font-semibold tabular-nums ${
+                      row.pct === 100
+                        ? "text-greenink"
+                        : row.pct >= 50
+                          ? "text-amberink"
+                          : "text-roseink"
+                    }`}
+                  >
+                    {row.pct}%
+                  </span>
+                </div>
+                <div
+                  className="bg-track mt-1.5 h-2 overflow-hidden rounded-full"
+                  role="progressbar"
+                  aria-label={`${row.title} performance`}
+                  aria-valuenow={row.pct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <div
+                    className={`h-full rounded-full transition-[width] duration-500 ease-out ${
+                      row.pct === 100 ? "bg-greenink" : "bg-accent"
+                    }`}
+                    style={{ width: `${row.pct}%` }}
+                  />
+                </div>
+                <p className="text-faint mt-1 text-[11px] tabular-nums">
+                  {row.correct}/{row.total} correct
+                  {row.incorrect > 0 ? ` · ${row.incorrect} incorrect` : ""}
+                  {row.skipped > 0 ? ` · ${row.skipped} skipped` : ""}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="panel p-5" aria-label="Recommended revision">
+          <h2 className="text-ink text-sm font-semibold">Recommended revision</h2>
+          {revisions.length === 0 ? (
+            <p
+              role="status"
+              className="tint-green mt-3 rounded-lg border px-3.5 py-2.5 text-sm"
+            >
+              All topics were fully correct in this session — nothing to revise.
+            </p>
+          ) : (
+            <ul className="mt-3 space-y-2.5">
+              {revisions.map((row) => (
+                <li
+                  key={row.topicId ?? "__unassigned__"}
+                  className="border-line bg-surface2/40 rounded-lg border px-3 py-2.5"
+                  data-testid={`revision-${row.topicId ?? "unassigned"}`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-ink text-sm font-medium">{row.title}</span>
+                    <span className="text-muted text-xs tabular-nums">
+                      {row.pct}% · {row.total - row.correct} missed
+                    </span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {row.topicId && courseId ? (
+                      <Link
+                        to={`/courses/${courseId}?topic=${row.topicId}`}
+                        className="btn-ghost !px-2.5 !py-1 text-[11px]"
+                      >
+                        <BookOpen
+                          className="h-3 w-3"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        Notes
+                      </Link>
+                    ) : null}
+                    {courseId ? (
+                      <Link
+                        to={
+                          row.topicId
+                            ? `/courses/${courseId}/quiz?topic=${row.topicId}`
+                            : `/courses/${courseId}/quiz`
+                        }
+                        className="btn-ghost !px-2.5 !py-1 text-[11px]"
+                      >
+                        <RotateCcw
+                          className="h-3 w-3"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        Practice
+                      </Link>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
       <div className="space-y-4">
         {rows.length === 0 ? (
           <EmptyState
@@ -327,39 +528,51 @@ export default function ResultsPage() {
           />
         ) : (
           rows.map(({ result, index }) => {
-            // Wrong typed answers get a token diff; correct short answers keep
-            // the existing green answer styling.
-            const showShortDiff =
-              !result.correct && isShortAnswerQuestion(result.question);
+            const skipped = isSkippedResult(result);
+            const correct = isCorrectResult(result);
+            const statusLabel = correct ? "Correct" : skipped ? "Skipped" : "Needs review";
+            // Wrong and skipped typed answers get a token diff; correct short
+            // answers keep the existing green answer styling.
+            const showShortDiff = !correct && isShortAnswerQuestion(result.question);
             return (
               <article key={result.question.id} className="panel overflow-hidden">
                 <div
                   className={`flex items-center gap-2 border-b px-5 py-2.5 ${
-                    result.correct
+                    correct
                       ? "border-greenline/60 bg-greenbg/60"
-                      : "border-roseline/60 bg-rosebg/60"
+                      : skipped
+                        ? "border-amberline/60 bg-amberbg/60"
+                        : "border-roseline/60 bg-rosebg/60"
                   }`}
                 >
                   <span
                     className={`flex h-5 w-5 items-center justify-center rounded-full border ${
-                      result.correct
+                      correct
                         ? "border-greenline bg-greenbg text-greenink"
-                        : "border-roseline bg-rosebg text-roseink"
+                        : skipped
+                          ? "border-amberline bg-amberbg text-amberink"
+                          : "border-roseline bg-rosebg text-roseink"
                     }`}
                     aria-hidden="true"
                   >
-                    {result.correct ? (
+                    {correct ? (
                       <Check className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                    ) : skipped ? (
+                      <Minus className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
                     ) : (
                       <X className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
                     )}
                   </span>
                   <span
                     className={`text-xs font-semibold tracking-wide uppercase ${
-                      result.correct ? "text-greenink" : "text-roseink"
+                      correct
+                        ? "text-greenink"
+                        : skipped
+                          ? "text-amberink"
+                          : "text-roseink"
                     }`}
                   >
-                    {result.correct ? "Correct" : "Needs review"}
+                    {statusLabel}
                   </span>
                   <span className="text-faint ml-auto text-xs tabular-nums">
                     Question {index + 1}
@@ -367,18 +580,26 @@ export default function ResultsPage() {
                 </div>
 
                 <div className="p-5">
-                  <h2 className="text-[15px] leading-snug font-medium text-ink">
+                  <h2 className="text-ink text-[15px] leading-snug font-medium">
                     {result.question.prompt}
                   </h2>
 
                   <dl className="mt-4 space-y-1.5 text-sm">
                     <div className="flex gap-2">
                       <dt className="text-muted w-28 shrink-0">Your answer</dt>
-                      <dd className={result.correct ? "text-greenink" : "text-roseink"}>
-                        {result.chosen || "nothing"}
+                      <dd>
+                        {skipped ? (
+                          <span className="text-amberink italic">
+                            Not answered (skipped)
+                          </span>
+                        ) : (
+                          <span className={correct ? "text-greenink" : "text-roseink"}>
+                            {result.chosen}
+                          </span>
+                        )}
                       </dd>
                     </div>
-                    {!result.correct ? (
+                    {!correct ? (
                       <div className="flex gap-2">
                         <dt className="text-muted w-28 shrink-0">Correct answer</dt>
                         <dd className="text-greenink">{result.question.answer}</dd>
@@ -401,7 +622,7 @@ export default function ResultsPage() {
 
                   <div className="border-line mt-4 flex flex-wrap items-center gap-1.5 border-t pt-3">
                     {STYLES.filter(
-                      (style) => !(result.correct && style.value === "why_wrong"),
+                      (style) => !(correct && style.value === "why_wrong"),
                     ).map((style) => {
                       const key = `${result.question.id}:${style.value}`;
                       const isLoading = explaining === key;
@@ -419,30 +640,49 @@ export default function ResultsPage() {
                         </button>
                       );
                     })}
-                    {result.question.topic_id && courseId ? (
-                      <button
-                        type="button"
-                        className="btn-quiet text-accentink ml-auto text-xs"
-                        onClick={() => openReview(result.question.topic_id as string, courseId)}
-                        title="Open this topic's notes in a side panel"
-                      >
-                        <BookOpen
-                          className="h-3.5 w-3.5"
-                          strokeWidth={1.75}
-                          aria-hidden="true"
-                        />
-                        Review topic
-                        <ChevronRight
-                          className="h-3.5 w-3.5"
-                          strokeWidth={1.75}
-                          aria-hidden="true"
-                        />
-                      </button>
-                    ) : null}
+                    <span className="ml-auto inline-flex flex-wrap items-center gap-1">
+                      {result.question.topic_id && courseId ? (
+                        <button
+                          type="button"
+                          className="btn-quiet text-accentink text-xs"
+                          onClick={() =>
+                            openReview(result.question.topic_id as string, courseId)
+                          }
+                          title="Open this topic's notes in a side panel"
+                        >
+                          <BookOpen
+                            className="h-3.5 w-3.5"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                          Review topic
+                          <ChevronRight
+                            className="h-3.5 w-3.5"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      ) : null}
+                      {result.question.topic_id ? (
+                        <Link
+                          to={`/courses/${result.question.course_id}?topic=${result.question.topic_id}`}
+                          className="btn-quiet text-accentink text-xs"
+                          title="Open this topic in the course notes"
+                        >
+                          <BookOpen
+                            className="h-3.5 w-3.5"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                          Open notes
+                        </Link>
+                      ) : null}
+                      <ReportQuestionButton questionId={result.question.id} />
+                    </span>
                   </div>
 
                   {STYLES.filter(
-                    (style) => !(result.correct && style.value === "why_wrong"),
+                    (style) => !(correct && style.value === "why_wrong"),
                   ).map((style) => {
                     const key = `${result.question.id}:${style.value}`;
                     const text = explanations[key];

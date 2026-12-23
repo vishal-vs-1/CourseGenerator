@@ -1,8 +1,9 @@
-"""Quiz bank, course progress, extension/gap-fill, and session creation routes.
+"""Quiz bank, course progress, mistake notebook, extension/gap-fill, and session routes.
 
 Exposes the course question bank with unseen/missed counts, learner progress,
-LLM-backed bank extension/gap-fill, and seeded randomized practice-session
-creation respecting topic, mode, and explicit-question scopes.
+the mistake notebook (questions whose latest attempt is wrong), LLM-backed
+bank extension/gap-fill, and seeded randomized practice-session creation
+respecting topic, mode, and explicit-question scopes.
 
 Boundaries:
 - Grading/session persistence lives in ``sessions`` routes and repositories.
@@ -195,6 +196,33 @@ def build_quiz_router(container: AppContainer) -> APIRouter:
         container.courses.get(course_id)
         added = container.builder.extend(course_id, body.focus, body.count)
         return {"added": added}
+
+    @router.get("/api/courses/{course_id}/mistakes")
+    def api_mistakes(course_id: str) -> dict[str, Any]:
+        """Mistake notebook: questions whose latest attempt is still wrong."""
+        course = container.courses.get(course_id)
+        topic_titles = {
+            topic.id: topic.title for topic in container.course_topics.course_topics(course_id)
+        }
+        mastery = container.questions.mastery_for_course(course_id)
+        items: list[dict[str, Any]] = []
+        for question in container.questions.list_for_course(course_id):
+            last_correct, times_seen = mastery.get(question.id, (False, 0))
+            if times_seen <= 0 or last_correct:
+                continue
+            topic_title = topic_titles.get(question.topic_id or "") or "Unassigned"
+            items.append(
+                {
+                    **_question_json(question),
+                    "topic_title": topic_title,
+                    "times_seen": times_seen,
+                }
+            )
+        return {
+            "course": {"id": course.id, "title": course.title},
+            "count": len(items),
+            "questions": items,
+        }
 
     @router.post("/api/courses/{course_id}/quiz/gapfill")
     def api_gapfill(course_id: str, body: _GapFillRequest) -> dict[str, Any]:
