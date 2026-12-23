@@ -6,8 +6,8 @@ deep topic notes, self-paced practice quizzes, and flashcards — served by a
 local FastAPI backend and a React single-page app.
 
 Everything runs locally. Your courses, progress, notes, bookmarks, and settings
-stay in a local SQLite database and `data/` directory; only LLM calls go to the
-gateway you configure.
+stay in a local SQLite database and `data/` directory; only LLM calls go to
+**OpenCode Zen** using the API key you configure.
 
 ## Highlights
 
@@ -85,9 +85,10 @@ gateway you configure.
   (`course-generator-dump/2`, includes bookmarks plus session result snapshots
   and navigator state) works alongside printable HTML, Word `.docx`, Anki
   TSV/CSV, Obsidian ZIP, and Markdown exports.
-- **LLM**: any OpenAI-compatible gateway; first-class support for the OpenCode
-  gateway (Go subscription or pay-as-you-go key). Calls go live — there is no
-  cached or offline fallback.
+- **LLM**: **OpenCode Zen is the only supported AI provider right now** — bring
+  one OpenCode Zen API key and pick a model from its catalog. Direct OpenAI,
+  Anthropic, Google, OpenRouter, or local-model keys are not supported. Calls go
+  live — there is no cached or offline fallback.
 
 ## Tech stack
 
@@ -106,7 +107,8 @@ gateway you configure.
   - `ffmpeg` and `ffprobe` on `PATH` for audio/video transcription and OCR
     frame extraction
   - Tesseract for Visual OCR over video frames and scanned PDF pages
-- An **OpenAI-compatible gateway API key and model** configured in Settings
+- An **OpenCode Zen API key** (the only supported AI provider) and a model
+  selected in Global Settings — see [AI API key](#ai-api-key-opencode-zen-only)
 
 Python extras in `pyproject.toml`:
 
@@ -116,6 +118,35 @@ Python extras in `pyproject.toml`:
 | `pdf` | `PyMuPDF` | PDF books |
 | `ml` | `sherpa-onnx` | Local speech-to-text (Parakeet) |
 | `dev` | pytest, Hypothesis, ruff, mypy | Development and tests |
+
+## AI API key: OpenCode Zen only
+
+Course generation, rebuilds/regeneration, explanations, grounded **Ask this
+course**, and extension/gap-fill questions require an **OpenCode Zen** API key.
+**OpenCode Zen is the only AI provider this app supports right now** — you cannot
+paste direct OpenAI, Anthropic, Google, OpenRouter, or other provider keys.
+
+1. Sign in to OpenCode Zen at <https://opencode.ai/auth> (also shown as the
+   OpenCode Console at <https://opencode.ai/console>).
+2. Add billing/credits to your account and create a personal API key. Copy it
+   immediately — the key starts with `oc_sk_...` and is only shown once.
+3. Start the app and open <http://127.0.0.1:8081/app/settings> → **Gateway &
+   Models**. Paste the key into **Gateway API key**, save, refresh the model list
+   if needed, then choose the model you want and save again.
+4. Alternatively, set the key in your environment before starting the app:
+
+   ```powershell
+   $env:OPENCODE_API_KEY = "oc_sk_..."
+   ```
+
+   `OPENCODE_GO_API_KEY` and `OC_API_KEY` are accepted as legacy fallback
+   variable names. A key saved in Settings is stored in gitignored
+   `data/llm_settings.json` and is never committed or logged.
+
+Local transcription (Parakeet ASR), OCR, PDF/text extraction, notes reading,
+bookmarks, and offline exports do not call AI; generation and explanation
+features stay disabled until a key and model are configured. Every AI call goes
+live — there is no cached or offline fallback.
 
 ## Getting started
 
@@ -148,10 +179,11 @@ $env:COURSE_VISUAL = "1"   # OCR pass over video frames + scanned PDF pages
 python -m uvicorn course_generator.web.app:create_app --factory --host 127.0.0.1 --port 8081
 ```
 
-Then open <http://127.0.0.1:8081/app/settings> to enter your gateway API key and
-pick a model. Builds and explanations require a saved key and model; there is no
-offline fallback. The local ASR model can be downloaded once from the
-**Speech-to-Text** settings tab.
+Then open <http://127.0.0.1:8081/app/settings> to enter your **OpenCode Zen API
+key** and pick a model (see [AI API key](#ai-api-key-opencode-zen-only) above).
+Builds and explanations require a saved OpenCode Zen key and model; there is no
+offline fallback and no support for other AI providers yet. The local ASR model
+can be downloaded once from the **Speech-to-Text** settings tab.
 
 The default `run.bat` enables GPU ASR with a CUDA sherpa-onnx build and expects
 the Parakeet model under `data\models\parakeet-tdt-0.6b-v2-fp32`; comment out
@@ -212,3 +244,5 @@ docs/           # HLD and LLD design documents
 - Hosted multi-user service (this is a local personal tool).
 - Redistribution of downloaded media.
 - Running an OpenCode process inside the app.
+- Direct support for other AI providers (only OpenCode Zen API keys are
+  supported right now).

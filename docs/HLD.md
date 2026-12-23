@@ -85,7 +85,9 @@ Goals:
 - Keep topics grounded in source evidence internally; study notes and quizzes
   stay clean and reference-free for the learner, while grounded Q&A cites only
   retrieved course segments it can verify.
-- Swap LLM providers without touching business logic (OpenCode gateway first).
+- Use OpenCode Zen as the only supported LLM provider today; calls go through an
+  HTTP adapter behind `LLMPort` so adding providers later stays an adapter
+  change rather than business-logic edits.
 - Reuse the quiz bank across self-paced sessions with seeded randomization of
   question and option order; practice pools All / Missed (latest attempt wrong)
   / Unseen, a Weak topics quick-select, Quick 10 / Standard 20 / All eligible
@@ -144,7 +146,7 @@ Non-goals:
 | YouTube | Media, captions, metadata, playlist previews/sync checks fetched through yt-dlp |
 | Web articles | Public http/https pages fetched with httpx behind a resolver-backed SSRF guard; readable text extracted into segments |
 | PDF books | Local files read with PyMuPDF (text, page images for OCR, TOC outline) |
-| OpenCode gateway | OpenAI-compatible LLM + embedding HTTP API (Go or pay-as-you-go key) |
+| OpenCode Zen | OpenAI-compatible LLM + embedding HTTP API authenticated with an OpenCode Zen API key (the only supported provider right now) |
 | Local filesystem / SQLite | Course, sources, jobs, timeline, FTS index, quiz bank, build runs, annotations, bookmarks, cached artifacts |
 | Browser/SSE | `GET /api/events` streams live build/job/playlist events; SPA falls back to polling when disconnected |
 
@@ -156,7 +158,7 @@ flowchart LR
     APP -->|"yt-dlp"| YT["YouTube"]
     APP -->|"PyMuPDF"| PDF["PDF books"]
     APP -->|"httpx + SSRF guard"| WEB["Public web articles"]
-    APP -->|"HTTP + API key"| GW["OpenCode gateway"]
+    APP -->|"HTTP + API key"| GW["OpenCode Zen"]
     GW --> M["LLM / embedding models"]
     APP --> DB[("SQLite + FTS5 + data/ artifacts")]
     APP --> OUT["notes.md / quiz.md / HTML / DOCX / Anki / Obsidian / JSON v2"]
@@ -300,7 +302,7 @@ over SSE.
 | `quiz/` | Question generation/validation/dedupe, seeded weighted sampling/shuffling, deterministic flashcards, retained legacy SM-2 scheduler | `llm/`, `ports/`, `domain/` |
 | `research/` | Keyless fail-open web naming lookups; hybrid segment retrieval, grounded Ask answer + citation verification | `ports/`, httpx, `storage/` |
 | `storage/` | SQLite migrations (`001`–`023`), split repositories (`storage/repos/`), playlist batches | sqlite3 |
-| `llm/` | OpenCode gateway client, prompts (incl. `ask_course_messages`), schemas, runtime rebuild | httpx, pydantic |
+| `llm/` | OpenCode Zen HTTP client (sole supported provider), prompts (incl. `ask_course_messages`), schemas, runtime rebuild | httpx, pydantic |
 | `render/` | Pure Markdown, printable HTML, minimal OOXML `.docx`, Anki CSV/TSV, Obsidian ZIP renderers | `domain/` |
 | `web/` | FastAPI app composition (`deps`, serializers, builds, progress, media, events) + routers + built SPA | all services/adapters |
 | `webui/` | Vite + React + Tailwind + Framer Motion SPA source (My Library dashboard + creation modal, five-tab course workspace, reader tools, quiz navigator/timer/results, flashcards, settings, results/quiz/dashboard/course components, shared motion primitives, hooks, bundled fonts, Vitest + Testing Library specs) built into `web/static/spa/` | browser fetch API, SSE |
@@ -604,10 +606,10 @@ Invariants:
 
 ## 11. Security and privacy
 
-- API keys come from the Settings page (stored in gitignored
-  `data/llm_settings.json`) or the environment (`OPENCODE_API_KEY`, plus the
-  `OPENCODE_GO_API_KEY`/`OC_API_KEY` fallbacks); keys are never committed or
-  logged.
+- OpenCode Zen API keys (the only supported AI provider currently) come from the
+  Settings page (stored in gitignored `data/llm_settings.json`) or the
+  environment (`OPENCODE_API_KEY`, plus the `OPENCODE_GO_API_KEY`/`OC_API_KEY`
+  fallbacks); keys are never committed or logged.
 - Downloaded media, uploads, and PDFs stay under gitignored `data/`.
 - Cross-site state-changing requests are rejected by the web middleware
   (`Sec-Fetch-Site`/`Origin` host check); access logs record paths only (no
@@ -679,7 +681,7 @@ Invariants:
 | 2 | yt-dlp | Personal tool; simplest ingestion | Official API (no media/captions) |
 | 3 | SQLite | Single-user, transactional, zero ops | JSON files, Postgres |
 | 4 | Stage-level thread pools | Bounded memory/concurrency while keeping the pipeline fed; no process-pool complexity on Windows | Fully parallel videos (OOM), process-per-job ML |
-| 5 | OpenCode gateway over HTTP | One key works in any harness; no process management | Embedding the OpenCode SDK |
+| 5 | OpenCode Zen over HTTP (only supported provider today) | One OpenCode Zen API key works without bundling provider SDKs or managing a process; direct provider keys are not supported | Embedding provider SDKs, direct OpenAI/Anthropic/OpenRouter integrations |
 | 6 | Mermaid diagrams rendered inline in the SPA (lazy-loaded, strict security, themed, zoom lightbox) and kept in Markdown exports | Notes illustrate flows without leaving the reader or trusting raw HTML; strict mode and SVG sanitization block script injection | PlantUML, Graphviz, raw Mermaid text with external links |
 | 7 | Quiz `origin` tagging without citations; varied prompt types/difficulty | Preserves source-vs-extension labeling without noisy source chips; prompt asks mostly MCQ plus true/false/short and difficulty 1-3 | Mixing origins; mandatory citations on every question |
 | 8 | PDF via PyMuPDF, whole-book LLM topic extraction; TOC/page-range picker; scanned near-empty pages OCR when Visual OCR is enabled | Same AI-decided boundaries as video; optional chapter ranges; scanned books work when the learner opts into OCR instead of failing forever | OCR every page by default, TOC-only boundaries, permanent scan failure |

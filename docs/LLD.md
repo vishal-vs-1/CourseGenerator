@@ -437,7 +437,9 @@ otherwise). Local Parakeet needs no API key.
   `GET /api/courses/{id}/coverage`).
 - `llm/`: `GatewayLLM` over HTTP (`base_url` default
   `https://opencode.ai/inference/go`; chat `/openai/v1/chat/completions`,
-  embeddings `/openai/v1/embeddings`, catalog `/v1/models`), bearer auth,
+  embeddings `/openai/v1/embeddings`, catalog `/v1/models`). OpenCode Zen is the
+  only supported provider today; the adapter stays behind `LLMPort` so other
+  providers would be additive. Bearer auth,
   `x-opencode-session` only on `*.opencode.ai` hosts, JSON-object mode on
   OpenCode hosts, Pydantic validation with 2 repair attempts, retry 429/5xx/
   timeouts honoring `Retry-After`, per-task model resolution/usage tracking,
@@ -2887,20 +2889,23 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
 
 ## 8. LLM gateway client (`llm/gateway.py`)
 
-`GatewayLLM` implements `LLMPort` against the OpenCode gateway (or any
-OpenAI-compatible base URL).
+`GatewayLLM` implements `LLMPort` against **OpenCode Zen**, the only supported AI
+provider today (direct OpenAI/Anthropic/Google/OpenRouter keys are not
+supported). The HTTP adapter is base-URL compatible so other providers could be
+added later without touching business logic.
 
 | Concern | Detail |
 |---|---|
-| Base URL (Go) | `https://opencode.ai/inference/go` (default) |
-| Base URL (pay-as-you-go) | `https://opencode.ai/inference` via env |
+| Provider | OpenCode Zen only |
+| Base URL (default) | `https://opencode.ai/inference/go` (`OPENCODE_BASE_URL` internal/env override) |
+| Alternate base URL | `https://opencode.ai/inference` via `OPENCODE_BASE_URL` (still OpenCode Zen, not a separate provider) |
 | Chat path | `/openai/v1/chat/completions` |
 | Embeddings path | `/openai/v1/embeddings` |
 | Model list path | `/v1/models` |
 | Auth | `Authorization: Bearer <key>` |
 | Key source | `/settings` stored key (`data/llm_settings.json`) → `OPENCODE_API_KEY` → `OPENCODE_GO_API_KEY` → legacy `OC_API_KEY` |
 | Model source | `/settings` stored model → `COURSE_LLM_MODEL`/default; task overrides `COURSE_MODEL_<TASK>` for segmentation/merge/notes/quiz/validation/explain/embed (plus `task_models["ask"]` if set programmatically); IDs validated against stored `gateway_models` catalog |
-| Session header | `x-opencode-session: ses_course_generator` only when base host is `opencode.ai` or `*.opencode.ai`; omitted for arbitrary compatible endpoints |
+| Session header | `x-opencode-session: ses_course_generator` only when base host is `opencode.ai` or `*.opencode.ai`; omitted otherwise |
 | Model discovery | `GET /v1/models` fetched at startup, on settings save, and on `POST /api/settings/models/refresh`; reconciled into `gateway_models` (insert new, delete removed; never wiped on failure). Catalog sync never rewrites `data/llm_settings.json`; an absent saved model is shown as "No model selected" and build requests must send an explicit listed model. Views/validation read SQLite; GatewayLLM falls back to lazy discovery once if no stored catalog; `GET /api/settings` also exposes enriched chat `model_catalog` metadata |
 | Usage | Per-task token totals accumulated from chat/embedding response `usage` (`usage_by_task`); `BuildManager` copies this on build finish into `build_runs.usage_json` (aggregated by `/api/telemetry/usage`); no `/v1/usage` call exists |
 | User agent | `course-generator/0.1` |
