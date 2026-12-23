@@ -1,0 +1,573 @@
+/* API payload types mirroring the FastAPI serializers in web/app.py. */
+
+export type LearnerStatus = "not_started" | "started" | "complete";
+
+/** Honest, scope-aware learning stats shared by course list/detail/progress. */
+export interface CourseLearningStats {
+  question_count: number;
+  questions_mastered: number;
+  questions_seen: number;
+  questions_missed: number;
+  mastery_pct: number | null;
+  /* Quiz scores are separated by session scope so partial quizzes never inflate. */
+  full_quiz_best_score: number | null;
+  full_quiz_latest_score: number | null;
+  full_quiz_count: number;
+  mixed_sample_best_score: number | null;
+  mixed_sample_latest_score: number | null;
+  mixed_sample_avg_score: number | null;
+  mixed_sample_count: number;
+  sessions_submitted: number;
+  has_draft_session: boolean;
+  /** Deprecated cross-scope alias retained for API compatibility; prefer full_quiz_*. */
+  best_score: number | null;
+}
+
+export interface CourseSummary extends CourseLearningStats {
+  id: string;
+  title: string;
+  visual_enabled: boolean;
+  visual_timing: string;
+  visual_height: number;
+  source_count: number;
+  topic_count: number;
+  job_counts: Record<string, number>;
+  status: LearnerStatus;
+  completed_topics: number;
+}
+
+export interface Job {
+  id: string;
+  state: string;
+  retry_count: number;
+  error: string | null;
+  claimed_at: string | null;
+  next_attempt_at: string | null;
+}
+
+export interface SourceItem {
+  id: string;
+  course_id: string;
+  kind: string;
+  title: string;
+  location: string;
+  duration_s: number | null;
+  page_count: number | null;
+  page_start: number | null;
+  page_end: number | null;
+  file_url: string | null;
+  job: Job | null;
+}
+
+export interface PlaylistBatchProgress {
+  id: string;
+  batch_size: number;
+  total: number;
+  registered: number;
+  pending: number;
+  running: number;
+}
+
+export interface NoteSection {
+  heading: string;
+  body: string;
+}
+
+export interface NoteExample {
+  title: string;
+  body: string;
+}
+
+export interface Note {
+  topic_id: string;
+  summary: string;
+  sections: NoteSection[];
+  examples: NoteExample[];
+  key_points: string[];
+  diagram: { kind: string; mermaid: string; caption: string } | null;
+  prompt_version: string;
+  gaps?: Record<string, string[]>;
+  timestamps?: Record<string, string>[];
+  edited?: boolean;
+}
+
+export interface TopicSummary {
+  id: string;
+  title: string;
+  summary: string;
+  position: number;
+  subtopics: number;
+  has_note: boolean;
+  status: LearnerStatus;
+  accuracy: number | null;
+  answered: number;
+  total: number;
+  mastered: number;
+  missed: number;
+  topic_quiz_best_score: number | null;
+  topic_quiz_latest_score: number | null;
+  topic_quiz_count: number;
+}
+
+export interface GenerationInfo {
+  prompt_version: string;
+  notes_total: number;
+  notes_current: number;
+  notes_outdated: number;
+  questions_total: number;
+  questions_current: number;
+  questions_outdated: number;
+  sources_total: number;
+  sources_processed: number;
+  sources_failed: number;
+  sources_outdated: number;
+  needs_rebuild: boolean;
+}
+
+export interface BuildStep {
+  key: string;
+  label: string;
+  done: number;
+  total: number;
+  percent: number;
+  state: "pending" | "running" | "complete";
+  message: string;
+}
+
+export interface BuildProgress {
+  course_id: string;
+  course_title: string;
+  model: string | null;
+  mode: "build" | "regenerate";
+  status: "running" | "complete" | "failed" | "cancelled";
+  percent: number;
+  message: string;
+  error: string | null;
+  steps: BuildStep[];
+  started_at: string;
+  updated_at: string;
+  finished_at: string | null;
+  cancel_requested: boolean;
+}
+
+export interface CourseDetail extends CourseLearningStats {
+  course: { id: string; title: string };
+  sources: SourceItem[];
+  building: boolean;
+  topic_count: number;
+  status: LearnerStatus;
+  completed_topics: number;
+  generation: GenerationInfo;
+  build_progress: BuildProgress | null;
+  topics: TopicSummary[];
+  visual_enabled: boolean;
+  visual_timing: string;
+  visual_height: number;
+  playlist_batches: PlaylistBatchProgress[];
+}
+
+export interface PlaylistItem {
+  index: number;
+  video_id: string;
+  title: string;
+  duration_s: number | null;
+  thumbnail_url?: string | null;
+}
+
+export interface SelectResult {
+  added: number;
+  queued?: number;
+  batch_size?: number;
+  batch_id?: string | null;
+}
+
+export interface Subtopic {
+  text: string;
+}
+
+export interface Topic {
+  id: string;
+  course_id: string;
+  title: string;
+  summary: string;
+  position: number;
+  subtopics: Subtopic[];
+}
+
+export interface NotesPayload {
+  course: { id: string; title: string };
+  topics: Topic[];
+  notes: Record<string, Note>;
+  sources: SourceItem[];
+}
+
+export interface Question {
+  id: string;
+  course_id: string;
+  topic_id: string | null;
+  origin: string;
+  type: string;
+  prompt: string;
+  options: string[];
+  answer: string;
+  explanation: string;
+  difficulty: number;
+  flagged?: boolean;
+  edited?: boolean;
+}
+
+export interface QuizTopic {
+  id: string;
+  title: string;
+}
+
+export interface TopicQuestionCounts {
+  questions: number;
+  unseen: number;
+  missed: number;
+}
+
+export interface QuizPayload {
+  course: { id: string; title: string };
+  topics: QuizTopic[];
+  topic_counts: Record<string, TopicQuestionCounts>;
+  counts: { all: number; unseen: number; missed: number };
+  questions: Question[];
+  sources: SourceItem[];
+}
+
+export interface SessionItem {
+  question: Question;
+  options: string[];
+}
+
+export interface SessionPayload {
+  session_id: string;
+  seed: number;
+  items: SessionItem[];
+  draft_answers: Record<string, string>;
+  submitted: boolean;
+}
+
+export interface ResultItem {
+  question: Question;
+  chosen: string;
+  correct: boolean;
+}
+
+export interface SessionResults {
+  results: ResultItem[];
+  submitted?: boolean;
+}
+
+export interface TopicProgress {
+  id: string;
+  title: string;
+  status: LearnerStatus;
+  accuracy: number | null;
+  answered: number;
+  total: number;
+  mastered: number;
+  missed: number;
+  topic_quiz_best_score: number | null;
+  topic_quiz_latest_score: number | null;
+  topic_quiz_count: number;
+}
+
+export type SessionScopeKind =
+  | "full_course"
+  | "mixed_sample"
+  | "multi_topic"
+  | "single_topic"
+  | "missed"
+  | "unseen"
+  | "retry"
+  | "due";
+
+export interface SessionSummary {
+  id: string;
+  created_at: string;
+  submitted_at: string | null;
+  submitted: boolean;
+  answered: number;
+  total: number;
+  score: number | null;
+  has_draft: boolean;
+  scope_kind: SessionScopeKind;
+  scope_label: string;
+  topic_ids: string[];
+  mode: string;
+}
+
+export interface CourseProgress extends CourseLearningStats {
+  course_id: string;
+  status: LearnerStatus;
+  completed_topics: number;
+  topic_count: number;
+  next_topic_id: string | null;
+  topics: TopicProgress[];
+  sessions: SessionSummary[];
+}
+
+export interface TopicReference {
+  source_id: string;
+  title: string;
+  kind: string;
+  ts: string | null;
+  page: number | null;
+  url: string | null;
+}
+
+export interface TopicReferenceItem {
+  subtopic: string;
+  refs: TopicReference[];
+}
+
+export interface TopicReferencesPayload {
+  topic_id: string;
+  items: TopicReferenceItem[];
+}
+
+export interface ModelCatalogItem {
+  id: string;
+  label: string;
+  reasoning: boolean;
+  efforts: string[];
+  vision: boolean;
+  free: boolean;
+  context: number | null;
+}
+
+export interface AsrModelStatus {
+  provider: string;
+  model_dir: string;
+  installed: boolean;
+  downloading: boolean;
+  error: string | null;
+  bytes_downloaded: number;
+  total_bytes: number;
+  percent: number;
+  eta_seconds: number | null;
+}
+
+export interface SettingsStatus {
+  key_configured: boolean;
+  env_key: boolean;
+  stored_model: string | null;
+  env_model: string;
+  thinking_mode: string;
+  models: string[];
+  model_catalog: ModelCatalogItem[];
+  model_error: string;
+  configured: boolean;
+}
+
+/* Phase 3/4 payloads */
+
+export interface BuildRun {
+  id: string;
+  course_id: string;
+  mode: string;
+  model: string | null;
+  thinking_mode: string | null;
+  status: "running" | "complete" | "failed" | "cancelled";
+  message: string | null;
+  error: string | null;
+  steps: BuildStep[];
+  usage: Record<
+    string,
+    { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+  >;
+  topics_count: number | null;
+  notes_count: number | null;
+  questions_count: number | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface BuildHistoryPayload {
+  runs: BuildRun[];
+  total: number;
+}
+
+export interface UsageSummary {
+  by_model: {
+    model: string;
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+  }[];
+  by_model_task: {
+    model: string;
+    task: string;
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+  }[];
+  avg_build_seconds: number | null;
+  runs_counted: number;
+}
+
+export interface SearchHit {
+  entity_type: string;
+  entity_id: string;
+  course_id: string;
+  topic_id: string | null;
+  title: string;
+  snippet: string;
+  rank: number;
+}
+
+export interface SearchResponse {
+  query: string;
+  groups: {
+    courses: SearchHit[];
+    topics: SearchHit[];
+    questions: SearchHit[];
+    transcripts: SearchHit[];
+  };
+  results: SearchHit[];
+}
+
+export interface ReviewState {
+  ease_factor: number;
+  interval_days: number;
+  repetitions: number;
+  next_review_at: string | null;
+  last_rating: number | null;
+}
+
+export interface Flashcard {
+  id: string;
+  front: string;
+  back: string;
+  topic_id: string | null;
+  topic_title: string;
+  source: string;
+  state: ReviewState;
+  /** Additive self-paced filter metadata; state.last_rating stays compatible. */
+  last_rating?: number | null;
+  times_reviewed?: number;
+  due: boolean;
+}
+
+export interface FlashcardsPayload {
+  course: { id: string; title: string };
+  cards: Flashcard[];
+  count: number;
+  due_count: number;
+}
+
+export interface Highlight {
+  id: string;
+  course_id: string;
+  topic_id: string;
+  section_index: number;
+  quote: string;
+  note_text: string;
+  color: string;
+  created_at: string;
+}
+
+export interface AskCitation {
+  source_id: string;
+  segment_id: string;
+  title: string;
+  ts: string | null;
+  page: number | null;
+  excerpt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  thread_id: string;
+  role: "user" | "assistant";
+  content: string;
+  citations: AskCitation[];
+  created_at: string;
+}
+
+export interface ChatThread {
+  id: string;
+  course_id: string;
+  topic_id: string | null;
+  title: string;
+  created_at: string;
+}
+
+export interface AskResponse {
+  course_id: string;
+  thread_id: string;
+  thread_title: string;
+  answer: string;
+  citations: AskCitation[];
+  grounded: boolean;
+  messages: ChatMessage[];
+}
+
+export interface CoverageSource {
+  id: string;
+  title: string;
+  kind: string;
+}
+
+export interface CoverageSubtopic {
+  text: string;
+  covered_by: string[];
+  missing: string[];
+}
+
+export interface CoverageTopic {
+  id: string;
+  title: string;
+  subtopics: CoverageSubtopic[];
+}
+
+export interface SingleSourceSubtopic {
+  topic_id: string;
+  topic_title: string;
+  subtopic: string;
+  source_id: string;
+  source_title: string;
+}
+
+export interface CoveragePayload {
+  course_id: string;
+  sources: CoverageSource[];
+  topics: CoverageTopic[];
+  gaps_by_source: Record<string, string[]>;
+  single_source_subtopics: SingleSourceSubtopic[];
+  source_ids: string[];
+}
+
+export interface SavedPlaylist {
+  id: string;
+  course_id: string;
+  url: string;
+  title: string;
+  last_checked_at: string | null;
+  created_at: string;
+}
+
+export interface PlaylistSyncItem extends SavedPlaylist {
+  new_items: PlaylistItem[];
+  count: number;
+  error?: string;
+}
+
+export interface PlaylistCheckPayload {
+  course: { id: string; title: string };
+  playlists: PlaylistSyncItem[];
+  count: number;
+}
+
+export interface PdfTocEntry {
+  level: number;
+  title: string;
+  page: number;
+}
+
+export interface PdfInspectPayload {
+  page_count: number;
+  toc: PdfTocEntry[];
+}

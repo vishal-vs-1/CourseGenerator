@@ -1,0 +1,386 @@
+/**
+ * Unit tests for the pure quiz helpers (`quizLogic.ts`).
+ *
+ * Covers answer grading parity with the backend, weak-topic selection,
+ * scope pill formatting/colors for every scope kind, score formatting,
+ * mastery percentage resolution, topic filtering, practice persistence, and
+ * session feedback-mode storage. All tests are deterministic and offline;
+ * storage helpers run against jsdom's localStorage/sessionStorage, which the
+ * shared test setup clears between specs.
+ */
+
+import { describe, expect, it } from "vitest";
+
+import {
+  WEAK_TOPIC_ACCURACY_THRESHOLD,
+  answersMatch,
+  ensureSessionMode,
+  filterTopics,
+  formatSessionScore,
+  masteryPercent,
+  normalizeShortAnswer,
+  parseSavedPractice,
+  practiceStorageKey,
+  readSavedPractice,
+  readSessionMode,
+  scopeChipClass,
+  scopePillLabel,
+  selectedPoolCounts,
+  serializeSavedPractice,
+  weakTopicIds,
+  writeSavedPractice,
+  writeSessionMode,
+} from "./quizLogic";
+import type { SavedPractice } from "./quizLogic";
+
+describe("normalizeShortAnswer", () => {
+  it("lowercases, collapses whitespace, and strips edge punctuation", () => {
+    expect(normalizeShortAnswer("  Binary   Search. ")).toBe("binary search");
+    expect(normalizeShortAnswer("BINARY SEARCH!!")).toBe("binary search");
+    expect(normalizeShortAnswer("?  Linear   Search  !")).toBe("linear search");
+  });
+
+  it("returns an empty string for whitespace-only input", () => {
+    expect(normalizeShortAnswer("   \t  ")).toBe("");
+  });
+});
+
+describe("answersMatch", () => {
+  it("normalizes case, whitespace, and edge punctuation for short answers", () => {
+    const question = { type: "short", answer: "Binary Search" };
+    expect(answersMatch(question, "  binary   search  ")).toBe(true);
+    expect(answersMatch(question, "BINARY SEARCH.")).toBe(true);
+    expect(answersMatch(question, "binary search!")).toBe(true);
+    expect(answersMatch(question, "binary")).toBe(false);
+    expect(answersMatch(question, "")).toBe(false);
+  });
+
+  it("requires an exact match for multiple-choice answers", () => {
+    const question = { type: "mcq", answer: "O(log n)" };
+    expect(answersMatch(question, "O(log n)")).toBe(true);
+    expect(answersMatch(question, "o(log n)")).toBe(false);
+    expect(answersMatch(question, "O(log n) ")).toBe(false);
+    expect(answersMatch(question, "O(n)")).toBe(false);
+  });
+
+  it("treats true/false answers as exact matches too", () => {
+    const question = { type: "true_false", answer: "True" };
+    expect(answersMatch(question, "True")).toBe(true);
+    expect(answersMatch(question, "true")).toBe(false);
+  });
+});
+
+describe("weakTopicIds", () => {
+  it("selects only seen topics whose accuracy is below 90%", () => {
+    expect(WEAK_TOPIC_ACCURACY_THRESHOLD).toBe(90);
+    const topics = [
+      { id: "unseen-zero", answered: 0, accuracy: 0 },
+      { id: "unseen-null", answered: 0, accuracy: null },
+      { id: "weak-low", answered: 2, accuracy: 50 },
+      { id: "weak-edge", answered: 4, accuracy: 89 },
+      { id: "ok-edge", answered: 4, accuracy: 90 },
+      { id: "perfect", answered: 4, accuracy: 100 },
+      { id: "seen-null-accuracy", answered: 3, accuracy: null },
+    ];
+    expect(weakTopicIds(topics)).toEqual(["weak-low", "weak-edge"]);
+  });
+
+  it("returns an empty list when no topics are weak", () => {
+    expect(weakTopicIds([])).toEqual([]);
+    expect(weakTopicIds([{ id: "a", answered: 3, accuracy: 95 }])).toEqual([]);
+  });
+});
+
+describe("scopeChipClass", () => {
+  it("maps full-course, sample, topic, and practice scopes to semantic tints", () => {
+    expect(scopeChipClass("full_course")).toBe("tint-green");
+    expect(scopeChipClass("mixed_sample")).toBe("tint-indigo");
+    expect(scopeChipClass("single_topic")).toBe("tint-amber");
+    expect(scopeChipClass("multi_topic")).toBe("tint-amber");
+    expect(scopeChipClass("missed")).toBe("tint-rose");
+    expect(scopeChipClass("retry")).toBe("tint-rose");
+    expect(scopeChipClass("unseen")).toBe("tint-neutral");
+  });
+
+  it("falls back to neutral for unknown or legacy scopes", () => {
+    expect(scopeChipClass("due")).toBe("tint-neutral");
+    expect(scopeChipClass("something_new")).toBe("tint-neutral");
+    expect(scopeChipClass(null)).toBe("tint-neutral");
+    expect(scopeChipClass(undefined)).toBe("tint-neutral");
+  });
+});
+
+describe("scopePillLabel", () => {
+  it("prefers the server-provided scope label and trims it", () => {
+    expect(
+      scopePillLabel({ scope_kind: "single_topic", scope_label: "Topic: Streams" }),
+    ).toBe("Topic: Streams");
+    expect(
+      scopePillLabel({ scope_kind: "mixed_sample", scope_label: "  Mixed sample (10/40)  " }),
+    ).toBe("Mixed sample (10/40)");
+    expect(scopePillLabel({ scope_kind: "multi_topic", scope_label: "3 topics" })).toBe(
+      "3 topics",
+    );
+  });
+
+  it("falls back to deterministic labels for every scope kind", () => {
+    expect(scopePillLabel({ scope_kind: "full_course", scope_label: null })).toBe(
+      "Full course",
+    );
+    expect(scopePillLabel({ scope_kind: "mixed_sample", scope_label: "" })).toBe(
+      "Mixed sample",
+    );
+    expect(scopePillLabel({ scope_kind: "single_topic", scope_label: "   " })).toBe(
+      "Topic quiz",
+    );
+    expect(scopePillLabel({ scope_kind: "multi_topic" })).toBe("Multi-topic");
+    expect(scopePillLabel({ scope_kind: "missed" })).toBe("Missed practice");
+    expect(scopePillLabel({ scope_kind: "unseen" })).toBe("Unseen practice");
+    expect(scopePillLabel({ scope_kind: "retry" })).toBe("Retry missed");
+  });
+
+  it("returns a neutral label for unknown or legacy scopes without a label", () => {
+    expect(scopePillLabel({ scope_kind: "due", scope_label: null })).toBe("Practice");
+    expect(scopePillLabel({ scope_kind: "unknown", scope_label: "" })).toBe("Practice");
+    expect(scopePillLabel({})).toBe("Practice");
+  });
+});
+
+describe("parseSavedPractice", () => {
+  const valid = ["t1", "t2", "t3"];
+
+  it("parses valid selections and filters stale topic ids", () => {
+    const saved = parseSavedPractice(
+      JSON.stringify({
+        mode: "missed",
+        size: 20,
+        topicIds: ["t2", "gone", "t2", 7],
+        feedback: "instant",
+      }),
+      valid,
+    );
+    expect(saved).toEqual({
+      mode: "missed",
+      size: 20,
+      topicIds: ["t2"],
+      feedback: "instant",
+    });
+  });
+
+  it("falls back to all valid topics when saved ids are missing or stale", () => {
+    expect(
+      parseSavedPractice(
+        JSON.stringify({ mode: "unseen", size: 0, topicIds: ["gone"], feedback: "exam" }),
+        valid,
+      ),
+    ).toEqual({ mode: "unseen", size: 0, topicIds: valid, feedback: "exam" });
+    expect(
+      parseSavedPractice(
+        JSON.stringify({ mode: "all", size: 10, topicIds: [], feedback: "nonsense" }),
+        valid,
+      ),
+    ).toEqual({ mode: "all", size: 10, topicIds: valid, feedback: "exam" });
+  });
+
+  it("rejects absent, malformed, or out-of-range saved practice", () => {
+    expect(parseSavedPractice(null, valid)).toBeNull();
+    expect(parseSavedPractice("{not json", valid)).toBeNull();
+    expect(parseSavedPractice("null", valid)).toBeNull();
+    expect(
+      parseSavedPractice(
+        JSON.stringify({ mode: "due", size: 10, topicIds: [], feedback: "exam" }),
+        valid,
+      ),
+    ).toBeNull();
+    expect(
+      parseSavedPractice(
+        JSON.stringify({ mode: "all", size: 15, topicIds: [], feedback: "exam" }),
+        valid,
+      ),
+    ).toBeNull();
+    expect(
+      parseSavedPractice(
+        JSON.stringify({ mode: "all", size: 10, topicIds: "t1", feedback: "exam" }),
+        valid,
+      ),
+    ).toBeNull();
+  });
+
+  it("serializes exactly the saved practice fields", () => {
+    const practice: SavedPractice = {
+      mode: "all",
+      size: 10,
+      topicIds: ["t1", "t2"],
+      feedback: "exam",
+    };
+    expect(JSON.parse(serializeSavedPractice(practice))).toEqual(practice);
+  });
+});
+
+describe("saved practice storage", () => {
+  it("round-trips practice selections through localStorage per course", () => {
+    const practice: SavedPractice = {
+      mode: "missed",
+      size: 20,
+      topicIds: ["t2", "t3"],
+      feedback: "instant",
+    };
+    writeSavedPractice("course-1", practice);
+    expect(practiceStorageKey("course-1")).toBe("cg-practice:course-1");
+    expect(readSavedPractice("course-1", ["t1", "t2", "t3"])).toEqual(practice);
+    expect(readSavedPractice("course-2", ["t1", "t2", "t3"])).toBeNull();
+  });
+
+  it("sanitizes stored practice whose topics were deleted", () => {
+    window.localStorage.setItem(
+      "cg-practice:course-1",
+      JSON.stringify({
+        mode: "unseen",
+        size: 0,
+        topicIds: ["removed-topic"],
+        feedback: "instant",
+      }),
+    );
+    expect(readSavedPractice("course-1", ["t1", "t2"])).toEqual({
+      mode: "unseen",
+      size: 0,
+      topicIds: ["t1", "t2"],
+      feedback: "instant",
+    });
+  });
+});
+
+describe("session feedback-mode storage", () => {
+  it("defaults to exam mode when nothing is stored", () => {
+    expect(readSessionMode("session-a")).toBe("exam");
+  });
+
+  it("writes and reads the chosen feedback mode per session", () => {
+    writeSessionMode("session-a", "instant");
+    expect(readSessionMode("session-a")).toBe("instant");
+    expect(readSessionMode("session-b")).toBe("exam");
+    writeSessionMode("session-a", "exam");
+    expect(readSessionMode("session-a")).toBe("exam");
+  });
+
+  it("keeps an existing valid mode and stores the fallback only when missing", () => {
+    expect(ensureSessionMode("session-c", "instant")).toBe("instant");
+    expect(readSessionMode("session-c")).toBe("instant");
+    expect(ensureSessionMode("session-c", "exam")).toBe("instant");
+    expect(ensureSessionMode("session-d", "exam")).toBe("exam");
+    expect(readSessionMode("session-d")).toBe("exam");
+  });
+});
+
+describe("formatSessionScore", () => {
+  it("formats submitted sessions as correct/total · percent", () => {
+    expect(
+      formatSessionScore({ submitted: true, score: 80, total: 10, answered: 10 }),
+    ).toBe("8/10 · 80%");
+    expect(
+      formatSessionScore({ submitted: true, score: 67, total: 3, answered: 3 }),
+    ).toBe("2/3 · 67%");
+    expect(
+      formatSessionScore({ submitted: true, score: 100, total: 1, answered: 1 }),
+    ).toBe("1/1 · 100%");
+  });
+
+  it("handles submitted sessions without a score and in-progress drafts", () => {
+    expect(
+      formatSessionScore({ submitted: true, score: null, total: 5, answered: 5 }),
+    ).toBe("—/5");
+    expect(
+      formatSessionScore({ submitted: false, score: null, total: 10, answered: 2 }),
+    ).toBe("In progress · 2/10 answered");
+  });
+});
+
+describe("masteryPercent", () => {
+  it("prefers the server mastery_pct when present", () => {
+    expect(
+      masteryPercent({ mastery_pct: 42, questions_mastered: 1, question_count: 2 }),
+    ).toBe(42);
+    expect(
+      masteryPercent({ mastery_pct: 0, questions_mastered: 0, question_count: 10 }),
+    ).toBe(0);
+  });
+
+  it("recomputes from mastered/total when mastery_pct is null", () => {
+    expect(
+      masteryPercent({ mastery_pct: null, questions_mastered: 3, question_count: 4 }),
+    ).toBe(75);
+    expect(
+      masteryPercent({ mastery_pct: null, questions_mastered: 1, question_count: 3 }),
+    ).toBe(33);
+    expect(
+      masteryPercent({ mastery_pct: null, questions_mastered: 0, question_count: 0 }),
+    ).toBeNull();
+  });
+});
+
+describe("filterTopics", () => {
+  const topics = [
+    { id: "1", title: "Java Streams" },
+    { id: "2", title: "Concurrency Basics" },
+    { id: "3", title: "Stream pipelines" },
+  ];
+
+  it("returns all topics for a blank query", () => {
+    expect(filterTopics(topics, "")).toEqual(topics);
+    expect(filterTopics(topics, "   ")).toEqual(topics);
+  });
+
+  it("matches titles case-insensitively", () => {
+    expect(filterTopics(topics, "  STREAM ").map((topic) => topic.id)).toEqual(["1", "3"]);
+    expect(filterTopics(topics, "basics").map((topic) => topic.id)).toEqual(["2"]);
+    expect(filterTopics(topics, "missing")).toEqual([]);
+  });
+});
+
+describe("selectedPoolCounts", () => {
+  const topics = [{ id: "t1" }, { id: "t2" }, { id: "t3" }];
+  const counts = {
+    t1: { questions: 3, unseen: 2, missed: 1 },
+    t2: { questions: 5, unseen: 5, missed: 0 },
+    t3: { questions: 4, unseen: 1, missed: 2 },
+  };
+
+  it("sums question and mode counts only for selected topics", () => {
+    expect(selectedPoolCounts(topics, counts, new Set(["t1"]))).toEqual({
+      all: 3,
+      missed: 1,
+      unseen: 2,
+    });
+    expect(selectedPoolCounts(topics, counts, new Set(["t1", "t3"]))).toEqual({
+      all: 7,
+      missed: 3,
+      unseen: 3,
+    });
+  });
+
+  it("returns all-course totals when every topic is selected and zeros when none", () => {
+    expect(selectedPoolCounts(topics, counts, new Set(["t1", "t2", "t3"]))).toEqual({
+      all: 12,
+      missed: 3,
+      unseen: 8,
+    });
+    expect(selectedPoolCounts(topics, counts, new Set())).toEqual({
+      all: 0,
+      missed: 0,
+      unseen: 0,
+    });
+  });
+
+  it("skips stale topic selections and topics without count metadata", () => {
+    expect(selectedPoolCounts(topics, counts, new Set(["t2", "deleted"]))).toEqual({
+      all: 5,
+      missed: 0,
+      unseen: 5,
+    });
+    expect(selectedPoolCounts([{ id: "missing" }], counts, new Set(["missing"]))).toEqual({
+      all: 0,
+      missed: 0,
+      unseen: 0,
+    });
+  });
+});

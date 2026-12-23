@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+*.egg-info/
+build/
+dist/
+
+# Secrets
+.env
+.env.*
+
+# Generated data (media, SQLite, artifacts)
+data/
+
+# Frontend (webui/): dependencies and the built SPA (rebuild: npm run build)
+node_modules/
+src/course_generator/web/static/spa/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

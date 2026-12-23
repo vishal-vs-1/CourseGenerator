@@ -1,0 +1,172 @@
+"""Merged course topic and subtopic persistence."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+
+from ...domain.models import CourseTopic, Subtopic
+from ..db import Database
+from .common import _citation_from_json, _citation_to_json, new_id, utcnow
+
+
+class TopicRepository:
+    """Merged course topics and their subtopics."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    def course_topics(self, course_id: str) -> list[CourseTopic]:
+        """Merged topics with their subtopics, in outline order.
+
+        Two queries total (topics, then all their subtopics grouped in Python)
+        instead of one query per topic.
+        """
+        rows = self._db.query(
+            "SELECT * FROM topics WHERE course_id = ? ORDER BY position", (course_id,)
+        )
+        if not rows:
+            return []
+        sub_rows = self._db.query(
+            "SELECT s.* FROM topic_subtopics s"
+            " JOIN topics t ON t.id = s.topic_id"
+            " WHERE t.course_id = ? ORDER BY s.topic_id, s.rowid",
+            (course_id,),
+        )
+        by_topic: dict[str, list[Subtopic]] = {}
+        for sub in sub_rows:
+            by_topic.setdefault(sub["topic_id"], []).append(
+                Subtopic(
+                    text=sub["text"],
+                    covered_by=tuple(json.loads(sub["covered_by_json"])),
+                    refs=tuple(_citation_from_json(item) for item in json.loads(sub["refs_json"])),
+                )
+            )
+        return [
+            CourseTopic(
+                id=row["id"],
+                course_id=row["course_id"],
+                title=row["title"],
+                summary=row["summary"] or "",
+                position=int(row["position"]),
+                subtopics=tuple(by_topic.get(row["id"], [])),
+            )
+            for row in rows
+        ]
+
+    def create_topic(self, course_id: str, title: str, summary: str) -> str:
+        """Create a merged topic at the end of the course outline.
+
+        Position is computed in the INSERT itself (``MAX(position)+1`` as a
+        subquery) so two concurrent creates cannot read the same next slot.
+        """
+        topic_id = new_id("topic")
+        self._db.execute(
+            "INSERT INTO topics (id, course_id, title, summary, position)"
+            " VALUES (?, ?, ?, ?,"
+            "  (SELECT COALESCE(MAX(position), -1) + 1 FROM topics WHERE course_id = ?))",
+            (topic_id, course_id, title, summary, course_id),
+        )
+        return topic_id
+
+    def mark_viewed(self, course_id: str, topic_id: str) -> None:
+        """Record that the learner opened a topic (idempotent).
+
+        Opening a topic marks it (and its course) as Started without touching
+        quiz mastery. The first view timestamp is kept on repeated opens.
+
+        Args:
+            course_id: Course the topic must belong to.
+            topic_id: Topic that was opened.
+
+        Raises:
+            LookupError: The topic does not exist in the given course.
+        """
+        exists = self._db.query_one(
+            "SELECT 1 FROM topics WHERE id = ? AND course_id = ?",
+            (topic_id, course_id),
+        )
+        if exists is None:
+            raise LookupError(f"topic not found in course: {topic_id}")
+        self._db.execute(
+            "INSERT OR IGNORE INTO topic_views (topic_id, viewed_at) VALUES (?, ?)",
+            (topic_id, utcnow()),
+        )
+
+    def viewed_topic_ids(self, course_id: str) -> set[str]:
+        """Return ids of topics in ``course_id`` that were opened at least once.
+
+        Args:
+            course_id: Course whose viewed topics are read.
+
+        Returns:
+            Set of topic ids with a recorded view row.
+        """
+        rows = self._db.query(
+            "SELECT v.topic_id FROM topic_views v"
+            " JOIN topics t ON t.id = v.topic_id"
+            " WHERE t.course_id = ?",
+            (course_id,),
+        )
+        return {str(row["topic_id"]) for row in rows}
+
+    def source_order(self, course_id: str) -> list[str]:
+        """Source ids of a course in insertion order (outline ranking)."""
+        rows = self._db.query(
+            "SELECT id FROM sources WHERE course_id = ? ORDER BY created_at, rowid",
+            (course_id,),
+        )
+        return [str(row["id"]) for row in rows]
+
+    def update_topic(self, topic_id: str, title: str, summary: str) -> None:
+        """Refresh the merged title/summary after new links arrive."""
+        self._db.execute(
+            "UPDATE topics SET title = ?, summary = ? WHERE id = ?",
+            (title, summary, topic_id),
+        )
+
+    def replace_subtopics(self, topic_id: str, subtopics: Sequence[Subtopic]) -> None:
+        """Atomically replace a topic's subtopics and their coverage."""
+        with self._db.transaction() as conn:
+            conn.execute("DELETE FROM topic_subtopics WHERE topic_id = ?", (topic_id,))
+            conn.executemany(
+                "INSERT INTO topic_subtopics"
+                " (id, topic_id, text, covered_by_json, refs_json)"
+                " VALUES (?, ?, ?, ?, ?)",
+                [
+                    (
+                        new_id("sub"),
+                        topic_id,
+                        subtopic.text,
+                        json.dumps(list(subtopic.covered_by)),
+                        json.dumps([_citation_to_json(ref) for ref in subtopic.refs]),
+                    )
+                    for subtopic in subtopics
+                ],
+            )
+
+    def set_positions(self, ordered_ids: Sequence[str]) -> None:
+        """Persist the outline order."""
+        with self._db.transaction() as conn:
+            for position, topic_id in enumerate(ordered_ids):
+                conn.execute("UPDATE topics SET position = ? WHERE id = ?", (position, topic_id))
+
+    def delete_for_course(self, course_id: str) -> int:
+        """Remove every merged topic of a course plus its notes and questions.
+
+        Used when a prompt-version change makes legacy extraction stale: the
+        whole course is re-extracted from its sources, so old topics, notes,
+        and quiz questions must not linger next to the new curriculum. Notes
+        and subtopics cascade from ``topics``; questions are removed explicitly
+        because their topic FK only nulls on delete.
+        """
+        with self._db.transaction() as conn:
+            conn.execute("DELETE FROM questions WHERE course_id = ?", (course_id,))
+            # Sessions hold frozen question-id lists; after the questions go
+            # away those links would 404, so drop sessions scoped to this course.
+            conn.execute(
+                "DELETE FROM quiz_sessions WHERE json_extract(scope_json, '$.course_id') = ?",
+                (course_id,),
+            )
+            cursor = conn.execute("DELETE FROM topics WHERE course_id = ?", (course_id,))
+            return int(cursor.rowcount or 0)

@@ -1,0 +1,1151 @@
+@import "tailwindcss";
+
+/*
+ * Course Generator design system.
+ *
+ * Personality: a calm study desk. Warm paper neutrals carry the surface
+ * hierarchy; one indigo accent marks interactive and active states, and
+ * semantic tints appear only where meaning needs them. Every value comes
+ * from a fixed scale so pages never hand-pick a color, size, or shadow.
+ *
+ * Light is the base theme; [data-theme="dark"] flips every token so
+ * components never branch on theme.
+ */
+:root {
+  color-scheme: light;
+
+  /* Surfaces, from page canvas up through raised, elevated panels. */
+  --canvas: #f3f1ec;
+  --surface: #fdfcfa;
+  --surface-2: #f1eee8;
+  --surface-elevated: #ffffff;
+  --hover: #e9e6df;
+  --line: #dbd6cc;
+  --line-strong: #c5bfb3;
+
+  /* Text: primary, secondary, supporting, decorative. */
+  --ink: #1d1b16;
+  --ink-2: #45423a;
+  --ink-0: #575248;
+  --muted: #686258;
+  --faint: #6f695e;
+
+  --track: #e9e5dd;
+  --track-2: #cfc9bd;
+
+  /* One accent, used sparingly. */
+  --accent: #4f46e5;
+  --accent-2: #6366f1;
+  --accent-ink: #3f38b8;
+  --accent-contrast: #ffffff;
+  --accent-soft: #eef0fd;
+  --accent-line: #cdd0f5;
+  --ring: rgb(79 70 229 / 0.22);
+  --glow: rgb(79 70 229 / 0.075);
+  --glow-2: rgb(180 83 9 / 0.06);
+  --glow-3: rgb(15 118 110 / 0.045);
+
+  /* Code stays dark in both themes so snippets keep their contrast. */
+  --code-bg: #17181c;
+  --code-bar: #202127;
+  --code-ink: #e7e7ea;
+  --code-muted: #9b9ba3;
+
+  /* Semantic tints: paired background / ink / line shades. */
+  --green-bg: #edf7f0;
+  --green-ink: #1f6b40;
+  --green-line: #c9e6d3;
+  --amber-bg: #fdf6e7;
+  --amber-ink: #8a5a12;
+  --amber-line: #eddcb7;
+  --rose-bg: #fceef0;
+  --rose-ink: #a52d43;
+  --rose-line: #f0c9d0;
+  --sky-bg: #edf5fb;
+  --sky-ink: #23628f;
+  --sky-line: #c9e0f0;
+  --cyan-bg: #ebf7f7;
+  --cyan-ink: #16616a;
+  --cyan-line: #c3e5e7;
+  --violet-bg: #f2effc;
+  --violet-ink: #5b3fa8;
+  --violet-line: #dcd2f3;
+  --fuchsia-bg: #fbf0f8;
+  --fuchsia-ink: #8a2f6e;
+  --fuchsia-line: #efcde5;
+
+  /* Elevation: a crisp paper shadow (contact + soft ambient) plus a top
+     specular hairline that reads subtly in both themes. */
+  --shadow-panel:
+    0 1px 2px rgb(29 27 22 / 0.05),
+    0 2px 4px rgb(29 27 22 / 0.03),
+    0 12px 28px -20px rgb(29 27 22 / 0.26);
+  --shadow-pop:
+    0 1px 2px rgb(29 27 22 / 0.06),
+    0 4px 10px rgb(29 27 22 / 0.04),
+    0 26px 48px -24px rgb(29 27 22 / 0.34);
+  --panel-sheen: inset 0 1px 0 rgb(255 255 255 / 0.85);
+  --shadow-accent: 0 6px 16px -8px rgb(79 70 229 / 0.5);
+
+  /* Motion: one easing curve and one duration keep transitions coherent. */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-base: 240ms;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --canvas: #0f0e0d;
+  --surface: #171513;
+  --surface-2: #211e1b;
+  --surface-elevated: #1c1a17;
+  --hover: #292622;
+  --line: #36322c;
+  --line-strong: #48423a;
+
+  --ink: #f4f1ec;
+  --ink-2: #d8d3c9;
+  --ink-0: #c4beb2;
+  --muted: #b2ac9f;
+  --faint: #8e887d;
+
+  --track: #2b2722;
+  --track-2: #464038;
+
+  --accent: #818cf8;
+  --accent-2: #a5b4fc;
+  --accent-ink: #c7d2fe;
+  --accent-contrast: #14121c;
+  --accent-soft: rgb(129 140 248 / 0.14);
+  --accent-line: rgb(129 140 248 / 0.34);
+  --ring: rgb(129 140 248 / 0.3);
+  --glow: rgb(129 140 248 / 0.1);
+  --glow-2: rgb(245 158 11 / 0.05);
+  --glow-3: rgb(45 212 191 / 0.035);
+
+  --code-bg: #0e0e11;
+  --code-bar: #17171b;
+  --code-ink: #e7e7ea;
+  --code-muted: #9b9ba3;
+
+  --green-bg: rgb(52 211 153 / 0.12);
+  --green-ink: #7dd8ac;
+  --green-line: rgb(52 211 153 / 0.28);
+  --amber-bg: rgb(245 158 11 / 0.12);
+  --amber-ink: #f0c169;
+  --amber-line: rgb(245 158 11 / 0.28);
+  --rose-bg: rgb(244 63 94 / 0.12);
+  --rose-ink: #f2a1af;
+  --rose-line: rgb(244 63 94 / 0.28);
+  --sky-bg: rgb(56 189 248 / 0.12);
+  --sky-ink: #8ed0f2;
+  --sky-line: rgb(56 189 248 / 0.28);
+  --cyan-bg: rgb(34 211 238 / 0.12);
+  --cyan-ink: #82dde7;
+  --cyan-line: rgb(34 211 238 / 0.28);
+  --violet-bg: rgb(167 139 250 / 0.12);
+  --violet-ink: #c4b5fd;
+  --violet-line: rgb(167 139 250 / 0.28);
+  --fuchsia-bg: rgb(232 121 249 / 0.12);
+  --fuchsia-ink: #eda6e2;
+  --fuchsia-line: rgb(232 121 249 / 0.28);
+
+  --shadow-panel:
+    0 1px 2px rgb(0 0 0 / 0.4),
+    0 1px 1px rgb(0 0 0 / 0.25),
+    0 12px 30px -20px rgb(0 0 0 / 0.66);
+  --shadow-pop:
+    0 1px 2px rgb(0 0 0 / 0.45),
+    0 24px 52px -22px rgb(0 0 0 / 0.8);
+  --panel-sheen: inset 0 1px 0 rgb(255 255 255 / 0.045);
+  --shadow-accent: 0 6px 18px -8px rgb(129 140 248 / 0.45);
+}
+
+@theme {
+  /* Local variable fonts (bundled in main.tsx); system stacks stay as fallbacks. */
+  --font-sans: "Inter Variable", "Inter", "Segoe UI Variable Text", "Segoe UI",
+    ui-sans-serif, system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Code",
+    ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-serif: "Newsreader Variable", "Newsreader", "Iowan Old Style",
+    "Palatino Linotype", "Book Antiqua", Georgia, "Times New Roman", serif;
+
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface2: var(--surface-2);
+  --color-surfaceelevated: var(--surface-elevated);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-linestrong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink2: var(--ink-2);
+  --color-ink0: var(--ink-0);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-track: var(--track);
+  --color-track2: var(--track-2);
+  --color-accent: var(--accent);
+  --color-accent2: var(--accent-2);
+  --color-accentink: var(--accent-ink);
+  --color-accentsoft: var(--accent-soft);
+  --color-accentline: var(--accent-line);
+  --color-greenink: var(--green-ink);
+  --color-greenbg: var(--green-bg);
+  --color-greenline: var(--green-line);
+  --color-amberink: var(--amber-ink);
+  --color-amberbg: var(--amber-bg);
+  --color-amberline: var(--amber-line);
+  --color-roseink: var(--rose-ink);
+  --color-rosebg: var(--rose-bg);
+  --color-roseline: var(--rose-line);
+  --color-skyink: var(--sky-ink);
+  --color-cyanink: var(--cyan-ink);
+  --color-violetink: var(--violet-ink);
+  --color-fuchsiaink: var(--fuchsia-ink);
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    scroll-behavior: smooth;
+  }
+  [data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-canvas text-ink antialiased;
+    font-family: var(--font-sans);
+    /* Ultra-subtle radial corner glows keep large empty areas from reading as
+       flat grey in either theme (warm indigo / amber / teal studio light). */
+    background-image:
+      radial-gradient(900px 520px at 8% -10%, var(--glow), transparent 62%),
+      radial-gradient(760px 440px at 96% -8%, var(--glow-2), transparent 60%),
+      radial-gradient(760px 520px at 92% 108%, var(--glow-3), transparent 64%),
+      radial-gradient(620px 420px at 0% 100%, var(--glow-2), transparent 62%);
+    background-attachment: fixed;
+    font-feature-settings: "cv11", "ss01";
+  }
+
+  /* Faint fixed paper/slate grain behind #root content: pure inline SVG data
+     URI keeps the SPA fully offline, and pointer-events stay off the canvas. */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    opacity: 0.022;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-size: 160px 160px;
+  }
+  /* Content sits above the grain layer; portals keep their own z-indexes. */
+  #root {
+    position: relative;
+    z-index: 1;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    /* Display tracking: crisp -0.025em; h1 tightens slightly further below. */
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+  h1 {
+    /* Display headings settle slightly tighter than supporting headings. */
+    letter-spacing: -0.03em;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  code,
+  kbd,
+  samp,
+  time,
+  [data-numeric] {
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  ::selection {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply rounded-full;
+    background: var(--track-2);
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  details > summary {
+    @apply list-none;
+  }
+  details > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  select option {
+    background-color: var(--surface);
+    color: var(--ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* Surfaces separate by tone and one soft shadow; borders stay hairline.
+     Panels sit on the raised surface with a top specular hairline. */
+  .panel {
+    background: var(--surface-elevated);
+    border: 1px solid var(--line);
+    border-radius: 0.875rem;
+    box-shadow: var(--panel-sheen), var(--shadow-panel);
+  }
+
+  .panel-hover {
+    transition:
+      border-color 160ms ease,
+      box-shadow 160ms ease,
+      transform 160ms ease,
+      background-color 160ms ease;
+    &:hover {
+      border-color: var(--line-strong);
+      box-shadow: var(--panel-sheen), var(--shadow-pop);
+      transform: translateY(-2px);
+    }
+  }
+
+  .glass {
+    background: color-mix(in srgb, var(--canvas) 80%, transparent);
+    backdrop-filter: blur(16px) saturate(145%);
+    -webkit-backdrop-filter: blur(16px) saturate(145%);
+  }
+
+  /* Small, quiet section label: the supporting role a heading plays in an
+     application UI (document hierarchy is separate from visual hierarchy). */
+  .eyebrow {
+    @apply text-[11px] font-semibold tracking-[0.1em] uppercase;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+
+  .input {
+    @apply w-full rounded-lg px-3.5 py-2.5 text-sm outline-none transition;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--ink);
+    &::placeholder {
+      color: var(--faint);
+    }
+    &:hover {
+      border-color: var(--line-strong);
+    }
+    &:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--ring);
+    }
+  }
+
+  /* One obvious primary action per region; everything else steps down. */
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition disabled:cursor-not-allowed;
+    background: var(--accent);
+    color: var(--accent-contrast);
+    box-shadow: var(--shadow-accent);
+    &:hover:not(:disabled) {
+      background: var(--accent-2);
+      transform: translateY(-1px);
+    }
+    &:active:not(:disabled) {
+      transform: scale(0.99);
+    }
+    /* Disabled reads as unavailable, not as a washed-out primary color. */
+    &:disabled {
+      background: var(--surface-2);
+      color: var(--faint);
+      box-shadow: inset 0 0 0 1px var(--line);
+    }
+  }
+
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-45;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--ink-2);
+    &:hover:not(:disabled) {
+      background: var(--hover);
+      border-color: var(--line-strong);
+      color: var(--ink);
+    }
+    &:active:not(:disabled) {
+      transform: scale(0.99);
+    }
+  }
+
+  /* Tertiary actions read as links, not buttons. */
+  .btn-quiet {
+    @apply inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
+    color: var(--muted);
+    &:hover:not(:disabled) {
+      color: var(--ink);
+      background: var(--hover);
+    }
+  }
+
+  /* Destructive actions rest neutral; danger color appears on hover/arm so
+     a page full of deletes does not shout. */
+  .btn-danger-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-45;
+    background: transparent;
+    border: 1px solid var(--line);
+    color: var(--ink-0);
+    &:hover:not(:disabled) {
+      border-color: var(--rose-line);
+      color: var(--rose-ink);
+      background: var(--rose-bg);
+    }
+    &:active:not(:disabled) {
+      transform: scale(0.99);
+    }
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium tracking-wide;
+    border-color: var(--line);
+    background: var(--surface-2);
+    color: var(--ink-0);
+  }
+
+  /* Semantic tints: paired bg/ink/line shades, readable in both themes. */
+  .tint-green {
+    background: var(--green-bg);
+    color: var(--green-ink);
+    border-color: var(--green-line);
+  }
+  .tint-amber {
+    background: var(--amber-bg);
+    color: var(--amber-ink);
+    border-color: var(--amber-line);
+  }
+  .tint-rose {
+    background: var(--rose-bg);
+    color: var(--rose-ink);
+    border-color: var(--rose-line);
+  }
+  .tint-sky {
+    background: var(--sky-bg);
+    color: var(--sky-ink);
+    border-color: var(--sky-line);
+  }
+  .tint-cyan {
+    background: var(--cyan-bg);
+    color: var(--cyan-ink);
+    border-color: var(--cyan-line);
+  }
+  .tint-violet {
+    background: var(--violet-bg);
+    color: var(--violet-ink);
+    border-color: var(--violet-line);
+  }
+  .tint-fuchsia {
+    background: var(--fuchsia-bg);
+    color: var(--fuchsia-ink);
+    border-color: var(--fuchsia-line);
+  }
+  .tint-indigo {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    border-color: var(--accent-line);
+  }
+  .tint-neutral {
+    background: var(--surface-2);
+    color: var(--ink-0);
+    border-color: var(--line);
+  }
+
+  .code-block {
+    background: var(--code-bg);
+    color: var(--code-ink);
+  }
+  .code-block pre,
+  .code-block code {
+    color: var(--code-ink);
+  }
+  .code-block-bar {
+    background: var(--code-bar);
+    border-color: rgb(148 163 184 / 0.16);
+    color: var(--code-muted);
+  }
+  .code-block-bar .eyebrow,
+  .code-copy {
+    color: var(--code-muted);
+  }
+  .code-copy:hover {
+    background: rgb(148 163 184 / 0.16);
+    color: var(--code-ink);
+  }
+  .code-keyword {
+    color: #c4b5fd;
+  }
+  .code-string {
+    color: #86efac;
+  }
+  .code-comment {
+    color: #94a3b8;
+    font-style: italic;
+  }
+  .code-number {
+    color: #fdba74;
+  }
+  .inline-code {
+    @apply rounded-md px-1.5 py-0.5 font-mono text-[0.86em];
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    color: var(--accent-ink);
+  }
+
+  /* Articles are the one place long lines are allowed to breathe: the
+     reading pane caps its own measure, so no extra width utility is needed. */
+
+  /* Motion vocabulary: entry (rise), emphasis (pop), loading (shimmer).
+     Everything is opt-out via prefers-reduced-motion below. */
+  .animate-rise {
+    animation: rise var(--motion-base) var(--ease-out) both;
+  }
+  .animate-pop {
+    animation: pop var(--motion-base) var(--ease-out) both;
+  }
+  .skeleton {
+    background: linear-gradient(
+      100deg,
+      var(--surface-2) 20%,
+      var(--hover) 42%,
+      var(--surface-2) 64%
+    );
+    background-size: 240% 100%;
+    animation: shimmer 1.6s var(--ease-out) infinite;
+    border-radius: 0.5rem;
+  }
+  .kbd {
+    @apply inline-flex min-w-5 items-center justify-center rounded border px-1 py-0.5 font-mono text-[10px] font-semibold;
+    border-color: var(--line);
+    background: var(--surface);
+    color: var(--ink-0);
+    box-shadow: 0 1px 0 var(--line);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  /* Reading comfort: NoteBody sets reader-{sm,md,lg} and reader-{sans,serif}
+     on its root. Note typography is sized in em units, so these classes scale
+     the TOC, prose, examples, and takeaways together and cap the measure. */
+  .reader-measure {
+    max-width: 68ch;
+  }
+  .reader-sm {
+    font-size: 0.9375rem;
+  }
+  .reader-md {
+    font-size: 1rem;
+  }
+  .reader-lg {
+    font-size: 1.125rem;
+  }
+  .reader-sans {
+    font-family: var(--font-sans);
+  }
+  .reader-serif {
+    font-family: var(--font-serif);
+    font-optical-sizing: auto;
+    letter-spacing: 0.003em;
+  }
+  .reader-serif .code-block,
+  .reader-serif .code-block pre,
+  .reader-serif .code-block code,
+  .reader-serif .note-prose code {
+    font-family: var(--font-mono);
+    letter-spacing: normal;
+  }
+
+  /* Full GFM note prose rendered by NoteProse. */
+  .note-prose {
+    color: var(--ink-2);
+    font-size: 1em;
+    line-height: 1.75;
+    overflow-wrap: anywhere;
+  }
+  .note-prose > :first-child {
+    margin-top: 0;
+  }
+  .note-prose > :last-child {
+    margin-bottom: 0;
+  }
+  .note-prose p {
+    margin: 0.9em 0;
+  }
+  .note-prose h1,
+  .note-prose h2,
+  .note-prose h3,
+  .note-prose h4,
+  .note-prose h5,
+  .note-prose h6 {
+    margin: 1.35em 0 0.45em;
+    color: var(--ink);
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+  }
+  .note-prose h1 {
+    font-size: 1.4em;
+  }
+  .note-prose h2 {
+    font-size: 1.25em;
+  }
+  .note-prose h3 {
+    font-size: 1.125em;
+  }
+  .note-prose h4 {
+    font-size: 1.02em;
+  }
+  .note-prose h5,
+  .note-prose h6 {
+    font-size: 0.95em;
+  }
+  .note-prose strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .note-prose em {
+    font-style: italic;
+  }
+  .note-prose a {
+    color: var(--accent-ink);
+    text-decoration: underline;
+    text-decoration-color: var(--accent-line);
+    text-underline-offset: 3px;
+  }
+  .note-prose a:hover {
+    color: var(--accent);
+  }
+  .note-prose del {
+    color: var(--muted);
+  }
+  .note-prose hr {
+    margin: 1.6em 0;
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+  .note-image {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 1em auto;
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+  }
+  .note-prose ul,
+  .note-prose ol {
+    margin: 0.9em 0;
+    padding-left: 1.4em;
+  }
+  .note-prose ul {
+    list-style: disc;
+  }
+  .note-prose ol {
+    list-style: decimal;
+  }
+  .note-prose li {
+    margin: 0.35em 0;
+    padding-left: 0.2em;
+  }
+  .note-prose li::marker {
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+  .note-prose li > p {
+    margin: 0.35em 0;
+  }
+  .note-prose ul.contains-task-list {
+    padding-left: 0.1em;
+    list-style: none;
+  }
+  .note-prose li.task-list-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5em;
+    padding-left: 0;
+  }
+  .note-prose li.task-list-item::marker {
+    content: "";
+  }
+  .note-prose li.task-list-item > input[type="checkbox"] {
+    flex: none;
+    width: 1em;
+    height: 1em;
+    margin-top: 0.42em;
+    accent-color: var(--accent);
+  }
+  .note-prose blockquote {
+    margin: 1em 0;
+    padding: 0.15em 0 0.15em 1em;
+    border-left: 3px solid var(--accent-line);
+    color: var(--ink-0);
+  }
+  .note-prose blockquote > :first-child {
+    margin-top: 0;
+  }
+  .note-prose blockquote > :last-child {
+    margin-bottom: 0;
+  }
+  .note-prose :not(pre) > code {
+    padding: 0.1em 0.36em;
+    border: 1px solid var(--line);
+    border-radius: 0.4rem;
+    background: var(--surface-2);
+    color: var(--accent-ink);
+    font-family: var(--font-mono);
+    font-size: 0.86em;
+    overflow-wrap: break-word;
+  }
+
+  /* GFM tables scroll horizontally inside a rounded card. */
+  .note-table-wrap {
+    margin: 1.1em 0;
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    background: var(--surface);
+  }
+  .note-table-wrap table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92em;
+    line-height: 1.55;
+  }
+  .note-table-wrap th {
+    padding: 0.6em 0.85em;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 0.82em;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-align: left;
+    text-transform: uppercase;
+    vertical-align: bottom;
+    white-space: nowrap;
+  }
+  .note-table-wrap td {
+    padding: 0.6em 0.85em;
+    border-top: 1px solid var(--line);
+    color: var(--ink-2);
+    vertical-align: top;
+  }
+  .note-table-wrap tbody tr:first-child td {
+    border-top: 0;
+  }
+
+  /* GitHub-style callouts: [!NOTE] sky, [!TIP] green, [!IMPORTANT] violet,
+     [!WARNING] amber, [!CAUTION] rose. */
+  .note-callout {
+    margin: 1.1em 0;
+    padding: 0.85em 1em;
+    border: 1px solid var(--line);
+    border-left-width: 3px;
+    border-radius: 0.75rem;
+    background: var(--surface-2);
+  }
+  .note-callout-title,
+  .note-prose .note-callout-title {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+    margin: 0 0 0.3em;
+    font-size: 0.76em;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+  }
+  .note-prose .note-callout-body > :first-child {
+    margin-top: 0;
+  }
+  .note-prose .note-callout-body > :last-child {
+    margin-bottom: 0;
+  }
+  .note-callout-note {
+    border-color: var(--sky-line);
+    border-left-color: var(--sky-ink);
+    background: var(--sky-bg);
+  }
+  .note-callout-note .note-callout-title {
+    color: var(--sky-ink);
+  }
+  .note-callout-tip {
+    border-color: var(--green-line);
+    border-left-color: var(--green-ink);
+    background: var(--green-bg);
+  }
+  .note-callout-tip .note-callout-title {
+    color: var(--green-ink);
+  }
+  .note-callout-important {
+    border-color: var(--violet-line);
+    border-left-color: var(--violet-ink);
+    background: var(--violet-bg);
+  }
+  .note-callout-important .note-callout-title {
+    color: var(--violet-ink);
+  }
+  .note-callout-warning {
+    border-color: var(--amber-line);
+    border-left-color: var(--amber-ink);
+    background: var(--amber-bg);
+  }
+  .note-callout-warning .note-callout-title {
+    color: var(--amber-ink);
+  }
+  .note-callout-caution {
+    border-color: var(--rose-line);
+    border-left-color: var(--rose-ink);
+    background: var(--rose-bg);
+  }
+  .note-callout-caution .note-callout-title {
+    color: var(--rose-ink);
+  }
+
+  /* KaTeX math sits inline with prose and scrolls horizontally when wide. */
+  .note-prose .katex {
+    font-size: 1.08em;
+  }
+  .note-prose .katex-display {
+    margin: 1em 0;
+    padding: 0.2em 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  /* highlight.js tokens on the dark code surface (same palette in both themes). */
+  .code-block .hljs {
+    background: transparent;
+    color: var(--code-ink);
+    padding: 0;
+  }
+  .code-block .hljs-comment,
+  .code-block .hljs-quote {
+    color: #94a3b8;
+    font-style: italic;
+  }
+  .code-block .hljs-keyword,
+  .code-block .hljs-selector-tag,
+  .code-block .hljs-literal,
+  .code-block .hljs-doctag,
+  .code-block .hljs-built_in,
+  .code-block .hljs-operator {
+    color: #c4b5fd;
+  }
+  .code-block .hljs-string,
+  .code-block .hljs-regexp,
+  .code-block .hljs-addition,
+  .code-block .hljs-attribute,
+  .code-block .hljs-template-tag,
+  .code-block .hljs-template-variable {
+    color: #86efac;
+  }
+  .code-block .hljs-number,
+  .code-block .hljs-symbol,
+  .code-block .hljs-bullet,
+  .code-block .hljs-link {
+    color: #fdba74;
+  }
+  .code-block .hljs-title,
+  .code-block .hljs-section,
+  .code-block .hljs-selector-id,
+  .code-block .hljs-selector-class {
+    color: #7dd3fc;
+  }
+  .code-block .hljs-type,
+  .code-block .hljs-class .hljs-title,
+  .code-block .hljs-variable,
+  .code-block .hljs-params {
+    color: #fde68a;
+  }
+  .code-block .hljs-attr,
+  .code-block .hljs-name,
+  .code-block .hljs-tag {
+    color: #a5b4fc;
+  }
+  .code-block .hljs-meta,
+  .code-block .hljs-punctuation {
+    color: #9b9ba3;
+  }
+  .code-block .hljs-deletion {
+    color: #fda4af;
+  }
+  .code-block .hljs-emphasis {
+    font-style: italic;
+  }
+  .code-block .hljs-strong {
+    font-weight: 700;
+  }
+
+  /* Mermaid diagrams and zoom lightbox. */
+  .mermaid-stage {
+    min-height: 4rem;
+  }
+  .mermaid-stage svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+  }
+  .mermaid-toolbar {
+    transition: opacity 150ms ease;
+  }
+  /* With a hover-capable pointer the toolbar stays out of the way until the
+     diagram is hovered or a toolbar button receives keyboard focus. Touch
+     devices (hover: none) keep the toolbar visible at all times. */
+  @media (hover: hover) {
+    .mermaid-toolbar {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .mermaid-diagram:hover .mermaid-toolbar,
+    .mermaid-diagram:focus-within .mermaid-toolbar {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+  .mermaid-lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    display: flex;
+    flex-direction: column;
+    background: color-mix(in srgb, var(--canvas) 94%, transparent);
+    backdrop-filter: blur(10px);
+  }
+  .mermaid-lightbox-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.65rem 1rem;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .mermaid-lightbox-viewport {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    padding: 1.5rem;
+    overflow: auto;
+  }
+  .mermaid-lightbox-canvas {
+    margin: auto;
+    transform-origin: center center;
+    transition: transform 140ms ease;
+  }
+  .mermaid-lightbox-canvas svg {
+    display: block;
+    width: min(88vw, 1100px) !important;
+    max-width: none !important;
+    height: auto !important;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 180% 0;
+  }
+  to {
+    background-position: -80% 0;
+  }
+}
+
+/* Typography & figure utilities: display headings tighten to -0.025em and
+   numeric counters lock to lining tabular figures so values never jitter. */
+@layer utilities {
+  .text-3xl,
+  .text-4xl {
+    letter-spacing: -0.025em;
+  }
+  .stat-figure {
+    font-variant-numeric: tabular-nums lining-nums;
+    font-feature-settings: "tnum", "lnum";
+  }
+}
+
+/* P2-06 editorial Learn reader, scroll-spy rail, Focus Mode and Results
+ * slide-over additions. Purely additive: existing tokens and classes are
+ * unchanged so all earlier pages keep their styling. */
+@layer components {
+  /* On xl+ viewports the course workspace breaks out of the standard main
+     column to a 90rem editorial canvas for the 3-column Learn layout. The
+     negative margin keeps it centered without a transform (which would
+     re-anchor fixed-position descendants). */
+  @media (min-width: 1280px) {
+    .course-wide {
+      width: min(90rem, calc(100vw - 2rem));
+      margin-left: calc(50% - min(45rem, 50vw - 1rem));
+    }
+  }
+
+  /* Crisp paper surface for the center reading pane. */
+  .reader-paper {
+    background: var(--surface-elevated);
+    border: 1px solid var(--line);
+    border-radius: 1rem;
+    box-shadow: var(--panel-sheen), var(--shadow-panel);
+  }
+
+  /* Right-rail scroll-spy TOC links: active section highlighted via aria-current. */
+  .toc-link {
+    display: flex;
+    align-items: baseline;
+    gap: 0.125rem;
+    margin-left: -1px;
+    padding: 0.3rem 0.45rem 0.3rem 0.75rem;
+    border-left: 2px solid transparent;
+    border-radius: 0 0.375rem 0.375rem 0;
+    color: var(--muted);
+    font-size: 0.75rem;
+    line-height: 1.4;
+    transition:
+      color 150ms ease,
+      background-color 150ms ease,
+      border-color 150ms ease;
+  }
+  .toc-link:hover {
+    color: var(--ink);
+    background: var(--hover);
+  }
+  .toc-link[aria-current="true"] {
+    color: var(--accent-ink);
+    border-left-color: var(--accent);
+    background: var(--accent-soft);
+    font-weight: 600;
+  }
+
+  .toc-jump {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    border-radius: 0.375rem;
+    padding: 0.3rem 0.45rem;
+    color: var(--ink-2);
+    font-size: 0.75rem;
+    font-weight: 500;
+    transition:
+      color 150ms ease,
+      background-color 150ms ease;
+  }
+  .toc-jump:hover {
+    color: var(--ink);
+    background: var(--hover);
+  }
+
+  /* Results "Review topic" right-hand slide-over sheet. */
+  .slideover-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    display: flex;
+    justify-content: flex-end;
+    background: rgb(15 14 12 / 0.42);
+    backdrop-filter: blur(2px);
+  }
+  .slideover-panel {
+    display: flex;
+    flex-direction: column;
+    width: min(46rem, 100vw);
+    height: 100%;
+    background: var(--surface);
+    border-left: 1px solid var(--line);
+    box-shadow: var(--shadow-pop);
+    animation: slideover-in 220ms var(--ease-out) both;
+  }
+}
+
+@keyframes slideover-in {
+  from {
+    opacity: 0.4;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Users who ask for less motion get the final state immediately. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  /* Looping/decorative animations stop outright instead of running one
+     near-instant iteration; static final styles stay fully legible. */
+  .animate-rise,
+  .animate-pop,
+  .skeleton,
+  .slideover-panel {
+    animation: none !important;
+  }
+  .skeleton {
+    background-position: 50% 0;
+  }
+  .panel-hover:hover,
+  .btn-primary:hover:not(:disabled),
+  .btn-primary:active:not(:disabled),
+  .btn-ghost:active:not(:disabled),
+  .btn-danger-ghost:active:not(:disabled) {
+    transform: none !important;
+  }
+  .cg-confetti-layer,
+  .cg-confetti-piece {
+    display: none !important;
+    animation: none !important;
+  }
+}

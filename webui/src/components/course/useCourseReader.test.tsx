@@ -1,0 +1,173 @@
+/* Behavior tests for useCourseReader's open-topic tracking.
+ *
+ * Verifies that showing a not_started topic records one server-side view,
+ * reloads course detail, retries after a failed POST, and skips already
+ * started/complete topics or Settings. Uses a mocked `api` module plus
+ * MemoryRouter; no network. */
+
+import { renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { api } from "../../api";
+import type { CourseDetail, TopicSummary } from "../../types";
+import { useCourseReader } from "./useCourseReader";
+import type { UseCourseReaderArgs } from "./useCourseReader";
+
+vi.mock("../../api", () => ({
+  api: {
+    getBookmarks: vi.fn(),
+    markTopicViewed: vi.fn(),
+    addBookmark: vi.fn(),
+    removeBookmark: vi.fn(),
+    createSession: vi.fn(),
+  },
+}));
+
+const COURSE_ID = "course-1";
+
+/** Build a topic summary with explicit status and zero quiz counts. */
+function makeTopic(id: string, status: TopicSummary["status"]): TopicSummary {
+  return {
+    id,
+    title: `Topic ${id}`,
+    summary: "Summary",
+    position: 0,
+    subtopics: 1,
+    has_note: true,
+    status,
+    accuracy: null,
+    answered: 0,
+    total: 3,
+    mastered: 0,
+    missed: 0,
+    topic_quiz_best_score: null,
+    topic_quiz_latest_score: null,
+    topic_quiz_count: 0,
+  };
+}
+
+/** Build a minimal course detail containing the supplied topics. */
+function makeDetail(topics: TopicSummary[]): CourseDetail {
+  return {
+    course: { id: COURSE_ID, title: "Test Course" },
+    sources: [],
+    building: false,
+    topic_count: topics.length,
+    status: "not_started",
+    completed_topics: 0,
+    topics,
+  } as unknown as CourseDetail;
+}
+
+/** Build hook args around one selected topic with the status under test. */
+function makeArgs(overrides: Partial<UseCourseReaderArgs> = {}): UseCourseReaderArgs {
+  const topic = makeTopic("t1", "not_started");
+  return {
+    courseId: COURSE_ID,
+    view: "learn",
+    setView: vi.fn(),
+    setSelectedTopicId: vi.fn(),
+    detail: makeDetail([topic]),
+    notesMap: {},
+    selectedTopic: topic,
+    selectedPrev: null,
+    selectedNext: null,
+    selectedNote: null,
+    topicQuizCount: 0,
+    showQuickSetup: false,
+    setError: vi.fn(),
+    reloadCourse: vi.fn().mockResolvedValue(undefined),
+    fallbackPrompt: null,
+    ...overrides,
+  };
+}
+
+/** Provide the router context required by useNavigate inside the hook. */
+function Wrapper({ children }: { children: ReactNode }) {
+  return <MemoryRouter initialEntries={[`/courses/${COURSE_ID}`]}>{children}</MemoryRouter>;
+}
+
+beforeEach(() => {
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  vi.mocked(api.getBookmarks).mockResolvedValue({ bookmarks: [] });
+  vi.mocked(api.markTopicViewed).mockResolvedValue({ ok: true, topic_id: "t1" });
+});
+
+describe("useCourseReader topic views", () => {
+  it("records a not_started topic once, then reloads course detail", async () => {
+    const args = makeArgs();
+    const { rerender } = renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: args,
+    });
+
+    await waitFor(() => {
+      expect(api.markTopicViewed).toHaveBeenCalledWith(COURSE_ID, "t1");
+    });
+    await waitFor(() => {
+      expect(args.reloadCourse).toHaveBeenCalledTimes(1);
+    });
+
+    // A detail refresh yielding a fresh still-unmarked topic object must not POST again.
+    rerender({
+      ...args,
+      detail: makeDetail([makeTopic("t1", "not_started")]),
+      selectedTopic: makeTopic("t1", "not_started"),
+    });
+    expect(api.markTopicViewed).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips topics that are already started or complete, and skips Settings", async () => {
+    renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: makeArgs({
+        selectedTopic: makeTopic("t2", "started"),
+        detail: makeDetail([makeTopic("t2", "started")]),
+      }),
+    });
+    renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: makeArgs({
+        selectedTopic: makeTopic("t3", "complete"),
+        detail: makeDetail([makeTopic("t3", "complete")]),
+      }),
+    });
+    renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: makeArgs({ view: "settings" }),
+    });
+
+    await waitFor(() => {
+      expect(api.getBookmarks).toHaveBeenCalled();
+    });
+    expect(api.markTopicViewed).not.toHaveBeenCalled();
+  });
+
+  it("does not reload detail when the view POST fails and retries on refresh", async () => {
+    vi.mocked(api.markTopicViewed).mockRejectedValueOnce(new Error("offline"));
+    const first = makeArgs();
+    const { rerender } = renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: first,
+    });
+
+    await waitFor(() => {
+      expect(api.markTopicViewed).toHaveBeenCalledTimes(1);
+    });
+    expect(first.reloadCourse).not.toHaveBeenCalled();
+    expect(first.setError).not.toHaveBeenCalled();
+
+    vi.mocked(api.markTopicViewed).mockResolvedValueOnce({ ok: true, topic_id: "t1" });
+    rerender({
+      ...first,
+      detail: makeDetail([makeTopic("t1", "not_started")]),
+      selectedTopic: makeTopic("t1", "not_started"),
+    });
+    await waitFor(() => {
+      expect(api.markTopicViewed).toHaveBeenCalledTimes(2);
+      expect(first.reloadCourse).toHaveBeenCalledTimes(1);
+    });
+  });
+});

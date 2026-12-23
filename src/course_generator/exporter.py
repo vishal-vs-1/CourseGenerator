@@ -1,0 +1,670 @@
+"""Offline course backup/restore: full JSON dump and import.
+
+Unlike Markdown exports (notes/quiz only), a dump carries everything the
+database knows for a course — sources with segments, topics/subtopics, notes,
+questions with prompt versions and stats, practice sessions with drafts and
+answers — so backup/restore never needs the Markdown files. LLM cache rows are
+excluded (there is no response cache).
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from .domain.enums import (
+    JobState,
+    QuestionOrigin,
+    QuestionType,
+    SegmentKind,
+    SourceKind,
+)
+from .domain.models import (
+    Locator,
+    Note,
+    NoteExample,
+    NoteSection,
+    Question,
+    Segment,
+    SourceCitation,
+    Subtopic,
+)
+from .llm.prompts import PROMPT_VERSION
+from .storage.db import Database
+from .storage.repos.bookmarks import BookmarkRepository
+from .storage.repositories import (
+    CourseRepository,
+    JobRepository,
+    NotesRepository,
+    QuestionRepository,
+    SegmentRepository,
+    SessionRepository,
+    SourceRepository,
+    TopicRepository,
+    new_id,
+    utcnow,
+)
+
+DUMP_FORMAT = "course-generator-dump/2"
+_SUPPORTED_FORMATS = {"course-generator-dump/1", "course-generator-dump/2"}
+
+
+def _citation_json(ref: SourceCitation | None) -> dict[str, Any] | None:
+    """Serialize a SourceCitation (or None) for the dump."""
+    if ref is None:
+        return None
+    return {
+        "source_id": ref.source_id,
+        "kind": ref.kind.value,
+        "ts": ref.ts,
+        "page": ref.page,
+        "excerpt": ref.excerpt,
+    }
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    """Return ``value`` when it is a dictionary, else an empty dictionary."""
+    return value if isinstance(value, dict) else {}
+
+
+def _parse_json(raw: Any, fallback: Any) -> Any:
+    """Parse a JSON column defensively."""
+    if raw is None:
+        return fallback
+    try:
+        parsed = json.loads(str(raw))
+    except ValueError:
+        return fallback
+    return parsed if isinstance(parsed, type(fallback)) else fallback
+
+
+def dump_course(db: Database, course_id: str) -> dict[str, Any]:
+    """Collect every stored row for one course into a JSON-serializable dict.
+
+    Args:
+        db: Open database.
+        course_id: Course to dump.
+
+    Returns:
+        Nested dict with course, sources (each with its latest job and
+        segments), topics (with subtopics, note, and questions), sessions,
+        and playlist-batch progress.
+
+    Raises:
+        LookupError: No such course.
+    """
+    course = CourseRepository(db).get(course_id)  # LookupError when missing
+    sources = SourceRepository(db)
+    jobs = JobRepository(db)
+    topics = TopicRepository(db)
+    notes = NotesRepository(db)
+    questions = QuestionRepository(db)
+
+    source_rows = []
+    segments_repo = SegmentRepository(db)
+    for source in sources.list(course_id):
+        job = jobs.latest_for_source(source.id)
+        raw_source = db.query_one(
+            "SELECT external_id, metadata_json FROM sources WHERE id = ?", (source.id,)
+        )
+        external_id = (
+            str(raw_source["external_id"]) if raw_source and raw_source["external_id"] else None
+        )
+        metadata = _parse_json(raw_source["metadata_json"] if raw_source else None, {})
+        segments = [
+            {
+                "id": segment.id,
+                "kind": segment.kind.value,
+                "text": segment.text,
+                "start_s": segment.locator.start_s,
+                "end_s": segment.locator.end_s,
+                "page_start": segment.locator.page_start,
+                "page_end": segment.locator.page_end,
+                "confidence": segment.confidence,
+            }
+            for segment in segments_repo.list(source.id)
+        ]
+        source_rows.append(
+            {
+                "id": source.id,
+                "kind": source.kind.value,
+                "title": source.title,
+                "location": source.location,
+                "external_id": external_id,
+                "duration_s": source.duration_s,
+                "page_count": source.page_count,
+                "page_start": source.page_start,
+                "page_end": source.page_end,
+                "metadata": metadata if metadata else None,
+                "job": (
+                    {
+                        "state": job.state.value,
+                        "retry_count": job.retry_count,
+                        "error": job.error,
+                    }
+                    if job is not None
+                    else None
+                ),
+                "segments": segments,
+            }
+        )
+
+    notes_by_topic = notes.list_for_course(course_id)
+    questions_by_topic: dict[str | None, list[dict[str, Any]]] = {}
+    stats = questions.stats_for_course(course_id)
+    question_versions = {
+        str(row["id"]): str(row["prompt_version"])
+        for row in db.query(
+            "SELECT id, prompt_version FROM questions WHERE course_id = ?", (course_id,)
+        )
+    }
+    for question in questions.list_for_course(course_id):
+        seen, correct, wrong = stats.get(question.id, (0, 0, 0))
+        questions_by_topic.setdefault(question.topic_id, []).append(
+            {
+                "id": question.id,
+                "origin": question.origin.value,
+                "type": question.type.value,
+                "prompt": question.prompt,
+                "options": list(question.options),
+                "answer": question.answer,
+                "explanation": question.explanation,
+                "difficulty": question.difficulty,
+                "source_ref": _citation_json(question.source_ref),
+                "prompt_version": question_versions.get(question.id, PROMPT_VERSION),
+                "stats": {"seen": seen, "correct": correct, "wrong": wrong},
+            }
+        )
+
+    topic_rows = []
+    for topic in topics.course_topics(course_id):
+        note = notes_by_topic.get(topic.id)
+        topic_rows.append(
+            {
+                "id": topic.id,
+                "title": topic.title,
+                "summary": topic.summary,
+                "position": topic.position,
+                "subtopics": [
+                    {
+                        "text": subtopic.text,
+                        "covered_by": list(subtopic.covered_by),
+                        "refs": [_citation_json(ref) for ref in subtopic.refs],
+                    }
+                    for subtopic in topic.subtopics
+                ],
+                "note": (
+                    {
+                        "summary": note.summary,
+                        "sections": [
+                            {"heading": section.heading, "body": section.body}
+                            for section in note.sections
+                        ],
+                        "examples": [
+                            {"title": example.title, "body": example.body}
+                            for example in note.examples
+                        ],
+                        "key_points": list(note.key_points),
+                        "diagram": note.diagram,
+                        "gaps": note.gaps,
+                        "timestamps": [dict(item) for item in note.timestamps],
+                        "prompt_version": note.prompt_version,
+                    }
+                    if note is not None
+                    else None
+                ),
+                "questions": questions_by_topic.get(topic.id, []),
+            }
+        )
+
+    session_rows = []
+    for row in db.query("SELECT * FROM quiz_sessions ORDER BY created_at"):
+        stored_answers = _parse_json(row["answers_json"], {})
+        draft_answers = _parse_json(row["draft_answers_json"], {})
+        option_orders = _parse_json(row["option_orders_json"], {})
+        question_ids = _parse_json(row["question_ids_json"], [])
+        scope = _parse_json(row["scope_json"], {})
+        session_rows.append(
+            {
+                "id": row["id"],
+                "scope": scope,
+                "seed": int(row["seed"]),
+                "question_ids": question_ids,
+                "option_orders": option_orders,
+                "answers": stored_answers,
+                "draft_answers": draft_answers,
+                "submitted": bool(row["submitted_at"]) or bool(stored_answers),
+                "submitted_at": row["submitted_at"],
+                "created_at": row["created_at"],
+            }
+        )
+
+    batches = [
+        {
+            "id": row["id"],
+            "playlist_url": row["playlist_url"],
+            "batch_size": int(row["batch_size"]),
+            "next_index": int(row["next_index"]),
+            "total": int(row["total"]),
+        }
+        for row in db.query(
+            "SELECT * FROM playlist_batches WHERE course_id = ? ORDER BY created_at",
+            (course_id,),
+        )
+    ]
+
+    return {
+        "format": DUMP_FORMAT,
+        "course": {
+            "id": course.id,
+            "title": course.title,
+            "visual_enabled": course.visual_enabled,
+            "visual_timing": course.visual_timing,
+            "visual_height": course.visual_height,
+        },
+        "sources": source_rows,
+        "topics": topic_rows,
+        "unassigned_questions": questions_by_topic.get(None, []),
+        "sessions": session_rows,
+        "playlist_batches": batches,
+        "bookmarks": BookmarkRepository(db).list_rows(course_id),
+    }
+
+
+def import_course(db: Database, snapshot: dict[str, Any]) -> str:
+    """Restore one full-course dump as a new course; returns its new id.
+
+    Args:
+        db: Open database.
+        snapshot: Parsed JSON object produced by :func:`dump_course`.
+
+    Returns:
+        New course id.
+
+    Raises:
+        ValueError: The snapshot is malformed or unsupported.
+    """
+    if not isinstance(snapshot, dict):
+        raise ValueError("course file must contain a JSON object")
+    fmt = str(snapshot.get("format") or "")
+    if fmt not in _SUPPORTED_FORMATS:
+        raise ValueError(f"unsupported course file format: {fmt or 'missing'}")
+    raw_course = snapshot.get("course")
+    if not isinstance(raw_course, dict):
+        raise ValueError("course file is missing the course section")
+    title = str(raw_course.get("title") or "").strip()
+    if not title:
+        raise ValueError("course file has an empty course title")
+
+    courses = CourseRepository(db)
+    course = courses.create(
+        title,
+        visual_enabled=bool(raw_course.get("visual_enabled", False)),
+        visual_timing=str(raw_course.get("visual_timing") or "after"),
+        visual_height=int(raw_course.get("visual_height") or 480),
+    )
+    try:
+        source_map = _import_sources(db, course.id, snapshot.get("sources"))
+        topic_map = _import_topics(db, course.id, snapshot.get("topics"), source_map)
+        question_map = _import_questions(db, course.id, snapshot, topic_map)
+        _import_sessions(db, course.id, snapshot.get("sessions"), question_map, topic_map)
+        _import_bookmarks(db, course.id, snapshot.get("bookmarks"), topic_map)
+    except Exception:
+        # A failed import must not leave a half-created course behind.
+        courses.delete(course.id)
+        raise
+    return course.id
+
+
+def _import_sources(db: Database, course_id: str, raw_sources: Any) -> dict[str, str]:
+    """Restore sources/segments/jobs; returns old->new source id map."""
+    if raw_sources is None:
+        raw_sources = []
+    if not isinstance(raw_sources, list):
+        raise ValueError("course file sources must be a list")
+    sources = SourceRepository(db)
+    segments = SegmentRepository(db)
+    jobs = JobRepository(db)
+    source_map: dict[str, str] = {}
+    for raw in raw_sources:
+        if not isinstance(raw, dict):
+            raise ValueError("course file contains an invalid source entry")
+        old_id = str(raw.get("id") or "")
+        kind = SourceKind(str(raw.get("kind") or ""))
+        title = str(raw.get("title") or "").strip() or "Imported source"
+        location = str(raw.get("location") or "").strip()
+        if not old_id or not location:
+            raise ValueError("course file source is missing id or location")
+        metadata = raw.get("metadata")
+        if not isinstance(metadata, dict):
+            metadata = None
+        source = sources.add(
+            course_id,
+            kind,
+            title,
+            location,
+            external_id=(str(raw["external_id"]) if raw.get("external_id") else None),
+            duration_s=(float(raw["duration_s"]) if raw.get("duration_s") is not None else None),
+            page_count=(int(raw["page_count"]) if raw.get("page_count") is not None else None),
+            page_start=(int(raw["page_start"]) if raw.get("page_start") is not None else None),
+            page_end=(int(raw["page_end"]) if raw.get("page_end") is not None else None),
+            metadata=metadata,
+        )
+        source_map[old_id] = source.id
+        # Restored content is treated as already extracted so a later build is
+        # incremental rather than wiping imported topics on the next run.
+        if metadata is None:
+            sources.mark_topics_extracted(source.id, PROMPT_VERSION)
+        job_id = jobs.enqueue(source.id)
+        jobs.transition(job_id, JobState.PENDING, JobState.TOPICS_DONE)
+        raw_segments = raw.get("segments")
+        if isinstance(raw_segments, list) and raw_segments:
+            built_segments: list[Segment] = []
+            for item in raw_segments:
+                if not isinstance(item, dict):
+                    continue
+                seg_kind = SegmentKind(str(item.get("kind") or "transcript"))
+                text = str(item.get("text") or "")
+                if not text:
+                    continue
+                if seg_kind is SegmentKind.PDF_TEXT:
+                    page_start = int(item.get("page_start") or 1)
+                    page_end = int(item.get("page_end") or page_start)
+                    locator = Locator(page_start=page_start, page_end=page_end)
+                else:
+                    start_s = float(item.get("start_s") or 0.0)
+                    raw_end = item.get("end_s")
+                    end_s = float(raw_end) if raw_end is not None else start_s
+                    locator = Locator(start_s=start_s, end_s=max(start_s, end_s))
+                built_segments.append(
+                    Segment(
+                        id=new_id("seg"),
+                        source_id=source.id,
+                        kind=seg_kind,
+                        text=text,
+                        locator=locator,
+                        confidence=float(item.get("confidence", 1.0)),
+                    )
+                )
+            if built_segments:
+                segments.add_many(source.id, built_segments)
+    return source_map
+
+
+def _import_topics(
+    db: Database,
+    course_id: str,
+    raw_topics: Any,
+    source_map: dict[str, str],
+) -> dict[str, str]:
+    """Restore topics/subtopics/notes; returns old->new topic id map."""
+    if raw_topics is None:
+        raw_topics = []
+    if not isinstance(raw_topics, list):
+        raise ValueError("course file topics must be a list")
+    topics_repo = TopicRepository(db)
+    notes_repo = NotesRepository(db)
+    topic_map: dict[str, str] = {}
+    for raw in raw_topics:
+        if not isinstance(raw, dict):
+            raise ValueError("course file contains an invalid topic entry")
+        old_id = str(raw.get("id") or "")
+        title = str(raw.get("title") or "").strip()
+        if not old_id or not title:
+            raise ValueError("course file topic is missing id or title")
+        summary = str(raw.get("summary") or "")
+        new_topic_id = topics_repo.create_topic(course_id, title, summary)
+        topic_map[old_id] = new_topic_id
+        subtopics: list[Subtopic] = []
+        raw_subtopics = raw.get("subtopics")
+        if isinstance(raw_subtopics, list):
+            for item in raw_subtopics:
+                if not isinstance(item, dict):
+                    continue
+                text = str(item.get("text") or "").strip()
+                if not text:
+                    continue
+                covered_by = tuple(
+                    mapped
+                    for sid in (item.get("covered_by") or [])
+                    if (mapped := source_map.get(str(sid))) is not None
+                )
+                refs: list[SourceCitation] = []
+                for ref in item.get("refs") or []:
+                    if not isinstance(ref, dict):
+                        continue
+                    mapped = source_map.get(str(ref.get("source_id") or ""))
+                    if mapped is None:
+                        continue
+                    try:
+                        refs.append(
+                            SourceCitation(
+                                source_id=mapped,
+                                kind=SourceKind(str(ref.get("kind") or "")),
+                                ts=(str(ref["ts"]) if ref.get("ts") is not None else None),
+                                page=(int(ref["page"]) if ref.get("page") is not None else None),
+                                excerpt=(
+                                    str(ref["excerpt"]) if ref.get("excerpt") is not None else None
+                                ),
+                            )
+                        )
+                    except (ValueError, TypeError):
+                        continue
+                if not covered_by and refs:
+                    covered_by = tuple(dict.fromkeys(ref.source_id for ref in refs))
+                subtopics.append(Subtopic(text=text, covered_by=covered_by, refs=tuple(refs)))
+        if subtopics:
+            topics_repo.replace_subtopics(new_topic_id, subtopics)
+        raw_note = raw.get("note")
+        if isinstance(raw_note, dict):
+            raw_sections = raw_note.get("sections") or []
+            raw_examples = raw_note.get("examples") or []
+            raw_gaps = raw_note.get("gaps") or {}
+            gaps = (
+                {
+                    source_map.get(str(sid), ""): [str(item) for item in items]
+                    for sid, items in raw_gaps.items()
+                    if source_map.get(str(sid)) and isinstance(items, list)
+                }
+                if isinstance(raw_gaps, dict)
+                else {}
+            )
+            notes_repo.upsert(
+                Note(
+                    topic_id=new_topic_id,
+                    summary=str(raw_note.get("summary") or ""),
+                    key_points=tuple(str(item) for item in raw_note.get("key_points") or []),
+                    diagram=(
+                        raw_note.get("diagram")
+                        if isinstance(raw_note.get("diagram"), dict)
+                        else None
+                    ),
+                    gaps=gaps,
+                    timestamps=tuple(
+                        dict(item)
+                        for item in raw_note.get("timestamps") or []
+                        if isinstance(item, dict)
+                    ),
+                    prompt_version=str(raw_note.get("prompt_version") or PROMPT_VERSION),
+                    sections=tuple(
+                        NoteSection(
+                            heading=str(item.get("heading") or ""),
+                            body=str(item.get("body") or ""),
+                        )
+                        for item in raw_sections
+                        if isinstance(item, dict)
+                    ),
+                    examples=tuple(
+                        NoteExample(
+                            title=str(item.get("title") or ""),
+                            body=str(item.get("body") or ""),
+                        )
+                        for item in raw_examples
+                        if isinstance(item, dict)
+                    ),
+                )
+            )
+    return topic_map
+
+
+def _import_questions(
+    db: Database, course_id: str, snapshot: dict[str, Any], topic_map: dict[str, str]
+) -> dict[str, str]:
+    """Restore questions and their stats; returns old->new question id map."""
+    raw_items: list[tuple[dict[str, Any], str | None]] = []
+    topics = snapshot.get("topics") or []
+    if isinstance(topics, list):
+        for topic in topics:
+            if not isinstance(topic, dict):
+                continue
+            new_topic = topic_map.get(str(topic.get("id") or ""))
+            for question in topic.get("questions") or []:
+                if isinstance(question, dict):
+                    raw_items.append((question, new_topic))
+    for question in snapshot.get("unassigned_questions") or []:
+        if isinstance(question, dict):
+            raw_items.append((question, None))
+
+    questions_repo = QuestionRepository(db)
+    question_map: dict[str, str] = {}
+    pending: dict[str, list[Question]] = {}
+    stats_rows: list[tuple[Any, ...]] = []
+    for raw, new_topic_id in raw_items:
+        old_id = str(raw.get("id") or "")
+        if not old_id:
+            continue
+        try:
+            origin = QuestionOrigin(str(raw.get("origin") or "video"))
+            qtype = QuestionType(str(raw.get("type") or "mcq"))
+        except ValueError:
+            continue
+        prompt = str(raw.get("prompt") or "").strip()
+        answer = str(raw.get("answer") or "").strip()
+        explanation = str(raw.get("explanation") or "").strip()
+        if not prompt or not answer:
+            continue
+        options = tuple(str(item) for item in raw.get("options") or [] if str(item).strip())
+        if qtype is QuestionType.MCQ and (len(options) < 2 or answer not in options):
+            continue
+        new_question_id = new_id("q")
+        try:
+            question = Question(
+                id=new_question_id,
+                course_id=course_id,
+                topic_id=new_topic_id,
+                origin=origin,
+                type=qtype,
+                prompt=prompt,
+                options=options,
+                answer=answer,
+                explanation=explanation or "No explanation was stored.",
+                difficulty=max(1, min(3, int(raw.get("difficulty") or 2))),
+                source_ref=None,
+            )
+        except ValueError:
+            continue
+        version = str(raw.get("prompt_version") or PROMPT_VERSION)
+        pending.setdefault(version, []).append(question)
+        question_map[old_id] = new_question_id
+        stats = _as_dict(raw.get("stats"))
+        seen = int(stats.get("seen") or 0)
+        correct = int(stats.get("correct") or 0)
+        wrong = int(stats.get("wrong") or 0)
+        if seen or correct or wrong:
+            last_correct = 1 if wrong == 0 and correct > 0 else 0
+            stats_rows.append((new_question_id, seen, correct, wrong, utcnow(), last_correct))
+    for version, items in pending.items():
+        questions_repo.add_many(items, version)
+    if stats_rows:
+        with db.transaction() as conn:
+            conn.executemany(
+                "INSERT OR REPLACE INTO question_stats"
+                " (question_id, times_seen, correct, wrong, last_seen_at, last_correct)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                stats_rows,
+            )
+    return question_map
+
+
+def _import_sessions(
+    db: Database,
+    course_id: str,
+    raw_sessions: Any,
+    question_map: dict[str, str],
+    topic_map: dict[str, str],
+) -> None:
+    """Restore practice sessions (papers, drafts, answers) with mapped ids."""
+    if raw_sessions is None:
+        return
+    if not isinstance(raw_sessions, list):
+        raise ValueError("course file sessions must be a list")
+    sessions = SessionRepository(db)
+    for raw in raw_sessions:
+        if not isinstance(raw, dict):
+            continue
+        old_question_ids = [str(qid) for qid in raw.get("question_ids") or []]
+        remapped_qids = [question_map[qid] for qid in old_question_ids if qid in question_map]
+        if not remapped_qids:
+            continue
+        old_scope = _as_dict(raw.get("scope"))
+        scope: dict[str, Any] = {"course_id": course_id}
+        if isinstance(old_scope.get("topic_ids"), list):
+            mapped_topics = [
+                topic_map[str(tid)] for tid in old_scope["topic_ids"] if str(tid) in topic_map
+            ]
+            if mapped_topics:
+                scope["topic_ids"] = mapped_topics
+        if old_scope.get("mode"):
+            scope["mode"] = old_scope["mode"]
+        raw_orders = _as_dict(raw.get("option_orders"))
+        orders: dict[str, list[int]] = {}
+        for old_qid, order in raw_orders.items():
+            if old_qid in question_map and isinstance(order, list):
+                orders[question_map[str(old_qid)]] = [int(i) for i in order]
+        session = sessions.create(
+            json.dumps(scope),
+            int(raw.get("seed") or 0),
+            remapped_qids,
+            orders,
+        )
+        raw_answers = _as_dict(raw.get("answers"))
+        mapped_answers = {
+            question_map[str(old_qid)]: str(value)
+            for old_qid, value in raw_answers.items()
+            if str(old_qid) in question_map
+        }
+        raw_draft = _as_dict(raw.get("draft_answers"))
+        mapped_draft = {
+            question_map[str(old_qid)]: str(value)
+            for old_qid, value in raw_draft.items()
+            if str(old_qid) in question_map
+        }
+        submitted = bool(raw.get("submitted")) or bool(mapped_answers)
+        if submitted:
+            sessions.save_answers(session.id, mapped_answers)
+        elif mapped_draft:
+            sessions.save_draft(session.id, mapped_draft)
+
+
+def _import_bookmarks(
+    db: Database,
+    course_id: str,
+    raw_bookmarks: Any,
+    topic_map: dict[str, str],
+) -> None:
+    """Restore bookmarks with mapped topic ids (missing in legacy v1 dumps)."""
+    if raw_bookmarks is None:
+        return
+    if not isinstance(raw_bookmarks, list):
+        raise ValueError("course file bookmarks must be a list")
+    repo = BookmarkRepository(db)
+    for raw in raw_bookmarks:
+        if isinstance(raw, str):
+            old_topic_id = raw
+        elif isinstance(raw, dict):
+            old_topic_id = str(raw.get("topic_id") or "")
+        else:
+            raise ValueError("course file contains an invalid bookmark entry")
+        new_topic_id = topic_map.get(old_topic_id)
+        if new_topic_id:
+            repo.add(course_id, new_topic_id)
