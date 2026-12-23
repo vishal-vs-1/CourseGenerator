@@ -145,8 +145,11 @@ paste direct OpenAI, Anthropic, Google, OpenRouter, or other provider keys.
 
 Local transcription (Parakeet ASR), OCR, PDF/text extraction, notes reading,
 bookmarks, and offline exports do not call AI; generation and explanation
-features stay disabled until a key and model are configured. Every AI call goes
-live — there is no cached or offline fallback.
+features stay disabled until a key and model are configured. If a previously
+saved default model is later removed from OpenCode Zen's catalog, the app shows
+**No model selected** and will not reuse or offer that stale model — pick a
+current model in Settings. Every AI call goes live — there is no cached or
+offline fallback.
 
 ## Getting started
 
@@ -207,7 +210,7 @@ Pop-Location
 The default backend suite runs offline (no network, ffmpeg, GPU, or yt-dlp);
 live cases are marked `integration` and skipped by default. Frontend tests run
 in jsdom with no backend or network. Current default suites: backend
-`461 passed, 2 deselected`; frontend `31 files, 274 tests`; `ruff` and `mypy`
+`461 passed, 2 deselected`; frontend `32 files, 278 tests`; `ruff` and `mypy`
 clean. Rebuild the SPA with `npm run build` after any change under `webui/`.
 The built SPA is generated locally into `src/course_generator/web/static/spa/`
 and is not committed.

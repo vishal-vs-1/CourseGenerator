@@ -26,6 +26,20 @@ function listedModelIds(status: SettingsStatus): string[] {
   return (status.model_catalog ?? []).map((item) => item.id);
 }
 
+/**
+ * Keep a saved global model only when the live catalog still offers it.
+ *
+ * Stale defaults (for example a removed `-free` model) must never be
+ * pre-selected or offered in the fallback prompt: users would be asked to
+ * rebuild with a model that cannot run, looking like an auto-chosen default.
+ * When no model list has loaded yet, preserve the configured value.
+ */
+export function usableSavedModel(effective: string, options: readonly string[]): string {
+  const trimmed = effective.trim();
+  if (!trimmed) return "";
+  return options.length === 0 || options.includes(trimmed) ? trimmed : "";
+}
+
 export interface UseCourseBuildArgs {
   courseId: string;
   /** Latest polled course detail; drives lifecycle effects. */
@@ -80,16 +94,17 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
       .then((s) => {
         const effective = s.stored_model ?? s.env_model ?? "";
         const options = listedModelIds(s);
+        const saved = usableSavedModel(effective, options);
         setBuildModels(options);
         setBuildCatalog(s.model_catalog ?? []);
-        setSavedModel(effective);
+        setSavedModel(saved);
         const thinking = s.thinking_mode ?? "off";
         setSavedThinking(thinking);
         // Never substitute a replacement model: if the saved default left the
         // catalog, the build model starts empty ("No model selected") and must
-        // be chosen explicitly before building.
-        const savedListed = options.length === 0 || options.includes(effective);
-        setBuildModel(effective && savedListed ? effective : "");
+        // be chosen explicitly before building. Stale defaults are also never
+        // offered by the fallback prompt because savedModel is already filtered.
+        setBuildModel(saved);
         setBuildThinking(thinking);
       })
       .catch(() => undefined)
@@ -103,7 +118,7 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
       const options = listedModelIds(s);
       setBuildModels(options);
       setBuildCatalog(s.model_catalog ?? []);
-      setSavedModel(effective);
+      setSavedModel(usableSavedModel(effective, options));
       setSavedThinking(s.thinking_mode ?? "off");
       // Keep a still-listed selection; clear one that expired instead of
       // substituting another model or falling back to the saved default.
@@ -180,7 +195,7 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
       const options = listedModelIds(updated);
       setBuildModels(options);
       setBuildCatalog(updated.model_catalog ?? []);
-      setSavedModel(updated.stored_model ?? updated.env_model ?? buildModel);
+      setSavedModel(usableSavedModel(updated.stored_model ?? updated.env_model ?? buildModel, options));
       setSavedThinking(updated.thinking_mode ?? buildThinking);
       const label = `Saved ${buildModel}${
         buildThinking && buildThinking !== "off" ? ` (thinking ${buildThinking})` : ""
@@ -218,10 +233,12 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
   }
 
   function offerDefaultFallback(failedModel: string | null, mode: "build" | "regenerate") {
-    const defaultModel = savedModel.trim();
+    // Only offer a saved global default that is still in the live catalog;
+    // stale defaults are filtered out when settings load/refresh.
+    const defaultModel = usableSavedModel(savedModel, buildModels);
     if (!defaultModel) {
       const message =
-        "No model selected and no default global model is set. Pick a listed model above or save one in Global Settings.";
+        "No usable model is selected. Pick a listed model above or save a default in Global Settings.";
       setError(message);
       setBuildError(message);
       return;

@@ -280,7 +280,7 @@ Missing built index returns 503 JSON. Static assets mount at `/static`;
 | `POST /api/questions/{qid}/report` | Record a learner report (`{reason?}` truncated to 500 chars) in `question_reports`, flag the question (`flagged=1`), return `{ok:true, flagged:true}`; 404 unknown question |
 | `POST /api/courses/{id}/topics/{tid}/regenerate?preview=` | Generate a proposed note + questions for one topic; `preview=true` returns `{preview, topic, current_note, proposed_note, current_questions, proposed_questions}` without writing; `preview=false` (default) applies immediately and returns `{note, questions}` (submitted sessions keep frozen snapshots; only empty unsubmitted sessions referencing replaced questions are removed) |
 | `POST /api/courses/{id}/topics/{tid}/regenerate/accept` | Persist a previewed `{note, questions}` proposal without calling the model again (same submitted-history preservation) |
-| `GET /api/settings` | Key/model status (key never returned), stored model list, enriched `model_catalog` (`id,label,reasoning,efforts,vision,free,context`), thinking mode; a saved default absent from the catalog is reported as-is, never auto-replaced |
+| `GET /api/settings` | Key/model status (key never returned), stored model list, enriched `model_catalog` (`id,label,reasoning,efforts,vision,free,context`), thinking mode; a saved default absent from the catalog is reported as-is (`stored_model` retained) but `configured` is false when the non-empty catalog does not list it, never auto-replaced |
 | `POST /api/settings` | Save key/model/thinking: blank `api_key`/`thinking` keep stored; `model` omitted keeps, empty string clears, non-empty replaces; never auto-selects first discovered model; rebuild LLM adapter and clear cached explanations only when key or model changes |
 | `POST /api/settings/models/refresh` | Re-fetch gateway `/v1/models`, reconcile `gateway_models` only (never rewrites saved default; failed fetch 502 leaves table intact); returns `{added, removed, ...settings}` |
 | `GET /api/asr/model/status` | ASR provider/dir/installed/downloading/error + `bytes_downloaded`, `total_bytes`, `percent`, `eta_seconds` |
@@ -714,8 +714,10 @@ otherwise). Local Parakeet needs no API key.
   on build end; Smart Quick Setup when empty course with no explicit
   `?tab=learn`; selected topic fallback/prev/next), `useCourseBuild` (refreshes
   settings/catalog on mount/after failure, saved model/thinking, never
-  auto-substitutes an absent saved model; Build/Regenerate send explicit
-  model+thinking+mode; model-missing prompt offers saved default; auto-build
+  auto-substitutes an absent saved model and filters stale unlisted saved
+  defaults out of both the picker and the fallback prompt (`usableSavedModel`);
+  Build/Regenerate send explicit model+thinking+mode; model-missing prompt
+  offers the saved default only when it is still listed; auto-build
   flag waits for source processing to settle then builds; catalog refresh +
   stale selection clear on failed snapshot), `useCourseMaterials` (add-tab
   state YouTube/PDF/video, uploads, source search/state filter done/active/dead,
@@ -2906,7 +2908,7 @@ added later without touching business logic.
 | Key source | `/settings` stored key (`data/llm_settings.json`) → `OPENCODE_API_KEY` → `OPENCODE_GO_API_KEY` → legacy `OC_API_KEY` |
 | Model source | `/settings` stored model → `COURSE_LLM_MODEL`/default; task overrides `COURSE_MODEL_<TASK>` for segmentation/merge/notes/quiz/validation/explain/embed (plus `task_models["ask"]` if set programmatically); IDs validated against stored `gateway_models` catalog |
 | Session header | `x-opencode-session: ses_course_generator` only when base host is `opencode.ai` or `*.opencode.ai`; omitted otherwise |
-| Model discovery | `GET /v1/models` fetched at startup, on settings save, and on `POST /api/settings/models/refresh`; reconciled into `gateway_models` (insert new, delete removed; never wiped on failure). Catalog sync never rewrites `data/llm_settings.json`; an absent saved model is shown as "No model selected" and build requests must send an explicit listed model. Views/validation read SQLite; GatewayLLM falls back to lazy discovery once if no stored catalog; `GET /api/settings` also exposes enriched chat `model_catalog` metadata |
+| Model discovery | `GET /v1/models` fetched at startup, on settings save, and on `POST /api/settings/models/refresh`; reconciled into `gateway_models` (insert new, delete removed; never wiped on failure). Catalog sync never rewrites `data/llm_settings.json`; an absent saved model is shown as "No model selected" with `configured: false`, the SPA filters it out of pre-selection/fallback prompting, and build requests must send an explicit listed model. Views/validation read SQLite; GatewayLLM falls back to lazy discovery once if no stored catalog; `GET /api/settings` also exposes enriched chat `model_catalog` metadata |
 | Usage | Per-task token totals accumulated from chat/embedding response `usage` (`usage_by_task`); `BuildManager` copies this on build finish into `build_runs.usage_json` (aggregated by `/api/telemetry/usage`); no `/v1/usage` call exists |
 | User agent | `course-generator/0.1` |
 
@@ -3245,7 +3247,7 @@ tests/
 
 Frontend tests (`webui/`, Vitest + jsdom + React Testing Library, `npm test`
 -> `vitest run`; config `vitest.config.ts`, setup `src/test/setup.ts`):
-31 files, 274 tests passed covering:
+32 files, 278 tests passed covering:
 
 ```
 webui/src/
@@ -3264,6 +3266,7 @@ webui/src/
                                  # courseTabs, errorDiagnosis, groupTopics,
                                  # NoteSearch, noteSearchLogic, PersonalNotesPanel,
                                  # readingPosition, TopicReader, TopicSidebar,
+                                 # useCourseBuild (stale saved-default filtering),
                                  # useCourseData, useCourseReader, useNoteSelection
   components/quiz/               # quizLogic, draftSaveQueue
   components/features/           # HighlightsPanel, SelectionPopover, SourcePlayer
@@ -3292,7 +3295,7 @@ webui/src/
   trees and clears localStorage/sessionStorage after each test, and polyfills
   `matchMedia`, `IntersectionObserver`, `ResizeObserver`, `scrollIntoView`, and
   `scrollTo`. Tests mock `api` or exercise pure helpers; no backend/network is
-  used. Current frontend suite: 31 files, 274 tests passed; `npm run build` is
+  used. Current frontend suite: 32 files, 278 tests passed; `npm run build` is
   clean (tsc + Vite; only Vite's >500 kB chunk-size advisory for the
   mermaid/entry chunks).
 - `tests/unit/test_hardening.py` includes Hypothesis property tests when
@@ -3327,7 +3330,8 @@ webui/src/
   surfaces the "Pick a current model in Course Settings" hint in course detail
   and `/api/builds/active`; catalog refresh leaves an obsolete saved model
   untouched in `llm_settings.json` and in API status (the SPA shows "No model
-  selected"). A regenerate test verifies `mode: "regenerate"` makes zero extraction
+  selected"), sets `configured: false`, and `useCourseBuild` filters it out so
+  the fallback prompt is never offered a stale default. A regenerate test verifies `mode: "regenerate"` makes zero extraction
   calls, keeps topic ids stable, rewrites notes/questions (new question ids),
   reports only `notes`/`quiz` steps at 100% with `mode: "regenerate"` in course detail
   and `/api/builds/active`.
@@ -3434,8 +3438,8 @@ webui/src/
   suite (461 passed, 2 deselected on 2026-12-24, offline, roughly 80 s) runs
   without network, ffmpeg, GPU, or yt-dlp; `ruff check src tests --statistics`
   and `ruff format --check src tests` are clean (175 files), `mypy src` passes
-  (112 source files), and the default frontend suite is 274 tests in 31 files
-  (31 files/274 passed).
+  (112 source files), and the default frontend suite is 278 tests in 32 files
+  (32 files/278 passed).
 - Every bug fix adds a regression test first. Coverage target is domain +
   application logic >= 90%; coverage config exists in `pyproject.toml`.
 
@@ -3455,7 +3459,7 @@ webui/src/
 | Self-paced flashcards / legacy review / coverage / exports | pure local computation + SQLite queries (including custom cards and mistake notebook reads); zero LLM calls; exports stream in-memory bytes/strings |
 | Dashboard / design system | course cards sit above the fold at 1280×720 (browser smoke at ~855×670 placed card bottom ~643 px); clean slate/indigo tokens with reduced ambient glows + fixed inline-SVG noise (`0.012`) are CSS-only/pointer-events off; cover hover uses `motion-safe` transforms; coarse pointers grow controls to 40px min-height |
 | Motion / animation | transform/opacity animations with shared `layoutId` indicators; portal overlays avoid clipping by route transforms; `prefers-reduced-motion` settles instantly and disables looping/shimmer/confetti; toasts skip rAF paint under reduced motion |
-| Frontend tests | Vitest + jsdom suite (31 files, 274 tests) runs offline in ~27 s; `npm run build` type-checks with `tsc --noEmit` then Vite build |
+| Frontend tests | Vitest + jsdom suite (32 files, 278 tests) runs offline in ~27 s; `npm run build` type-checks with `tsc --noEmit` then Vite build |
 | Live notes / draft saves | live notes refresh throttled to <=1 request/~2 s while notes are being generated; draft saves serialized single-flight with immediate choice/flag/nav saves and 200 ms short-answer debounce; timer ticks once per second only on timed sessions |
 | Grounded Ask | one retrieval query (+ fallback) + at most one LLM call over <=6 capped chunks; zero LLM calls when no segments match |
 | SQLite queries | indexed hot paths (jobs lease/state, segments by source, notes/questions by topic/course, FTS5 search_index, build_runs course/started_at, flashcard_stats course) |

@@ -342,9 +342,12 @@ def test_refresh_catalog_does_not_rewrite_stale_saved_model(
     with TestClient(_settings_app(tmp_path)) as live:
         assert live.get("/api/settings").json()["stored_model"] == "muse-ember-1.1-free"
         catalog[:] = [{"id": "muse-ember-1.1", "type": "chat"}, {"id": "other", "type": "chat"}]
+        assert live.get("/api/settings").json()["configured"] is True
         refreshed = live.post("/api/settings/models/refresh").json()
         assert refreshed["stored_model"] == "muse-ember-1.1-free"
         assert refreshed["models"] == ["muse-ember-1.1", "other"]
+        # The stale saved model stays stored but is no longer considered usable.
+        assert refreshed["configured"] is False
         assert load_stored_llm(tmp_path).model == "muse-ember-1.1-free"
 
 

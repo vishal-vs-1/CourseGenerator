@@ -100,7 +100,11 @@ def _load_settings_view(
     model_error = ""
     effective_model = stored.model or settings.llm.model
     effective_thinking = stored.thinking or settings.llm.thinking_mode
-    configured = bool(key) and bool(effective_model) and effective_model != "stub"
+    # A saved model that is no longer in the gateway catalog is not usable:
+    # report configured=False while still exposing stored_model as-is so the
+    # UI can show "No model selected" and require an explicit replacement.
+    model_listed = not models or effective_model in models
+    configured = bool(key) and bool(effective_model) and effective_model != "stub" and model_listed
     return (stored, bool(key), models, model_error, configured, effective_thinking)
 
 
