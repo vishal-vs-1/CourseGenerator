@@ -210,7 +210,7 @@ Pop-Location
 The default backend suite runs offline (no network, ffmpeg, GPU, or yt-dlp);
 live cases are marked `integration` and skipped by default. Frontend tests run
 in jsdom with no backend or network. Current default suites: backend
-`461 passed, 2 deselected`; frontend `32 files, 278 tests`; `ruff` and `mypy`
+`462 passed, 2 deselected`; frontend `32 files, 278 tests`; `ruff` and `mypy`
 clean. Rebuild the SPA with `npm run build` after any change under `webui/`.
 The built SPA is generated locally into `src/course_generator/web/static/spa/`
 and is not committed.

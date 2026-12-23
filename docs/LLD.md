@@ -300,7 +300,7 @@ otherwise). Local Parakeet needs no API key.
   invariants, error taxonomy (+`BuildCancelled`); no I/O or framework imports.
 - `storage/`: SQLite WAL + foreign keys on + busy_timeout 5000, numbered SQL
   migrations tracked in `schema_migrations` (`001_initial` through
-  `023_learning_experience`), each migration applied atomically in `BEGIN IMMEDIATE`;
+  `024_search_lookup`), each migration applied atomically in `BEGIN IMMEDIATE`;
   repositories split under `storage/repos/` and re-exported by the
   `storage/repositories.py` compatibility facade (common, courses,
   gateway_models, sources, jobs, segments, topics, notes, questions, sessions,
@@ -325,7 +325,11 @@ otherwise). Local Parakeet needs no API key.
   `folder`, `cover_color`), `topic_completions` (manual completion),
   `topic_personal_notes` (100k limit enforced in repo), `question_reports`,
   `custom_flashcards`, and `quiz_sessions.results_json`/`current_index`/
-  `flags_json` (all additive). Migrations `022`/`023` are additive and no
+  `flags_json` (all additive). Migration `024` creates `search_index_lookup`
+  (`doc_rowid` PK, `(entity_type, entity_id)` indexed), backfills it from
+  `search_index`, and recreates all FTS triggers to delete/update by rowid
+  instead of scanning the full virtual table per row (fixing O(n²)
+  course/source deletion). Migrations `022`/`023`/`024` are additive and no
   destructive migration has been added: SM-2 columns on `question_stats`,
   `study_activity`, and `flashcard_stats` remain as retained legacy/internal
   state (see §7.14). Course
@@ -1519,6 +1523,15 @@ CREATE VIRTUAL TABLE search_index USING fts5 ( -- 015: global FTS5 index
 -- (prompt/options/answer/explanation), and segments (text/kind; only
 -- transcript/ocr/pdf_text/text), backfills existing rows, and SearchRepository.rebuild()
 -- can reconstruct the index.
+CREATE TABLE search_index_lookup (       -- 024: rowid map for O(log n) FTS sync
+  doc_rowid   INTEGER PRIMARY KEY,
+  entity_type TEXT NOT NULL,
+  entity_id   TEXT NOT NULL
+);
+CREATE INDEX idx_search_lookup_entity
+  ON search_index_lookup(entity_type, entity_id);
+-- Migration 024 backfills the lookup from search_index and recreates the 015
+-- triggers to delete/insert FTS rows by rowid through this map.
 
 CREATE TABLE study_activity (          -- 016: retained legacy daily review counters (not written on normal quiz submit)
   day     TEXT PRIMARY KEY,            -- UTC date ISO YYYY-MM-DD
@@ -1632,7 +1645,8 @@ CREATE INDEX idx_custom_flashcards_course ON custom_flashcards(course_id);
 -- 016 SM-2/study_activity, 017 highlights/chat, 018 bookmarks, 019 curation columns,
 -- 020 flashcard_stats, 021 source_playlists, 022 topic_views, 023 learning
 -- experience (course library metadata, topic_completions, topic_personal_notes,
--- question_reports, custom_flashcards, quiz_sessions results/current_index/flags).
+-- question_reports, custom_flashcards, quiz_sessions results/current_index/flags),
+-- 024 search_index_lookup rowid map + fast FTS triggers.
 ```
 
 `updated_at` columns and diagnostic tables (`jobs`, `question_stats`,
@@ -2802,11 +2816,16 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
   dicts `entity_type/entity_id/course_id/topic_id/title/snippet/rank`.
   `search_grouped` groups `course -> courses`, `topic|note -> topics`,
   `question -> questions`, else `transcripts`, plus flat `results`.
-  `rebuild()` deletes/reinserts all rows from current tables and returns count.
-  Search triggers (migration 015) keep rows in sync on insert/update/delete of
+  `rebuild()` atomically deletes/reinserts all rows and `search_index_lookup`
+  from current tables and returns count. Search triggers (recreated in migration
+  `024` on top of `015`) keep rows in sync on insert/update/delete of
   courses(title), topics(title/summary), notes(content), questions(...), and
-  searchable segments (transcript/ocr/pdf_text/text); deleting a topic removes its
-  notes' index rows (notes cascade FK; topic trigger cleans search_index).
+  searchable segments (transcript/ocr/pdf_text/text); every trigger maps
+  `(entity_type, entity_id)` to the FTS rowid through the indexed
+  `search_index_lookup` table, so deleting a source/course with many segments
+  no longer scans the whole FTS table per segment (O(n²)). Deleting a topic
+  removes its notes' index rows (notes cascade FK; topic trigger cleans
+  search_index and lookup).
   Route `GET /api/search` parses a comma-separated `types` list; unknown names
   leave no allowed entity types so the result is empty (no fallback to all), and
   `limit` defaults to 25 clamped 1..100.
@@ -3175,7 +3194,7 @@ explanations.
 | Bookmarks | SQLite `bookmarks` `(course_id, topic_id)`; legacy localStorage `cg-bookmarks:<courseId>` merged once then removed; included in JSON dump `/2` |
 | Topic views / completions / personal notes | SQLite `topic_views` (first `viewed_at` via `POST .../view`), `topic_completions` (manual complete via `PUT .../complete`, no mastery change), `topic_personal_notes` (one up-to-100k note per topic via `GET/PUT .../personal-note`); all cascade on topic/course delete and are not included in JSON backup/import |
 | Library metadata / reports / custom cards | `courses.favorite`/`pinned`/`archived_at`/`folder`/`cover_color` via `PATCH /api/courses/{id}`; `question_reports` + `questions.flagged=1` via `POST /api/questions/{qid}/report`; `custom_flashcards` via `POST .../flashcards/custom`; local SQLite only (not in dump/export) |
-| Global search | SQLite `search_index` FTS5 virtual table kept current by triggers; rebuilt via `SearchRepository.rebuild()`; no separate search cache |
+| Global search | SQLite `search_index` FTS5 virtual table kept current by triggers through the indexed `search_index_lookup` rowid map (migration `024`); rebuilt via `SearchRepository.rebuild()`; no separate search cache |
 | Build progress | in-memory `BuildManager._progress` keyed by course (mode build/regenerate, stage callbacks + `current_stage`, weighted percent, effective `model`, error, `cancel_requested`, status running/complete/failed/cancelled, `started_ts`/`finished_ts` -> `elapsed_seconds`/`eta_seconds`; snapshots returned by `/api/builds/active` for 25 s, pruned after 600 s; cancel events in `_cancel_events`); persisted `build_runs` rows carry status/steps/usage/counts and history survives restart; stale `running` rows marked failed on boot |
 | Live events | in-memory `EventBroker` per-subscriber queues only (default 100, drop-oldest); no replay/persistence; SSE heartbeat 15 s |
 | Full-course backup | Study-content JSON dump/import (`export/json` / `POST /api/courses/import`), format `/2` includes bookmarks plus session frozen `results`/`current_index`/`flags`, `/1` supported; restores course/sources/segments/topics/notes/questions/stats/sessions/playlist batches/bookmarks with re-keyed ids and remapped snapshot question ids; omits operational/local tables (build_runs, highlights/chat, review/flashcard state, topic_views, topic_completions, topic_personal_notes, question_reports, custom_flashcards, source_playlists, course library metadata) and manual curation markers |
@@ -3435,7 +3454,7 @@ webui/src/
   citation dropping + no-segment skip; export renderer escaping/valid OOXML/ZIP;
   and web-article SSRF/IP/redirect/error-mapping unit tests, plus document-kind
   citation validation (`TEXT_FILE`/`WEB_ARTICLE` require page). Default backend
-  suite (461 passed, 2 deselected on 2026-12-24, offline, roughly 80 s) runs
+  suite (462 passed, 2 deselected on 2026-12-24, offline, roughly 80 s) runs
   without network, ffmpeg, GPU, or yt-dlp; `ruff check src tests --statistics`
   and `ruff format --check src tests` are clean (175 files), `mypy src` passes
   (112 source files), and the default frontend suite is 278 tests in 32 files
@@ -3462,4 +3481,4 @@ webui/src/
 | Frontend tests | Vitest + jsdom suite (32 files, 278 tests) runs offline in ~27 s; `npm run build` type-checks with `tsc --noEmit` then Vite build |
 | Live notes / draft saves | live notes refresh throttled to <=1 request/~2 s while notes are being generated; draft saves serialized single-flight with immediate choice/flag/nav saves and 200 ms short-answer debounce; timer ticks once per second only on timed sessions |
 | Grounded Ask | one retrieval query (+ fallback) + at most one LLM call over <=6 capped chunks; zero LLM calls when no segments match |
-| SQLite queries | indexed hot paths (jobs lease/state, segments by source, notes/questions by topic/course, FTS5 search_index, build_runs course/started_at, flashcard_stats course) |
+| SQLite queries | indexed hot paths (jobs lease/state, segments by source, notes/questions by topic/course, FTS5 search_index + search_index_lookup rowid deletes, build_runs course/started_at, flashcard_stats course) |

@@ -111,34 +111,45 @@ class SearchRepository:
         return {"query": query, "groups": groups, "results": hits}
 
     def rebuild(self) -> int:
-        """Rebuild the index from current tables (repair/after bulk imports)."""
-        self._db.execute("DELETE FROM search_index")
-        self._db.execute(
-            "INSERT INTO search_index (entity_type, entity_id, course_id, topic_id, title, body)"
-            " SELECT 'course', id, id, NULL, title, '' FROM courses"
-        )
-        self._db.execute(
-            "INSERT INTO search_index (entity_type, entity_id, course_id, topic_id, title, body)"
-            " SELECT 'topic', id, course_id, id, title, COALESCE(summary, '') FROM topics"
-        )
-        self._db.execute(
-            "INSERT INTO search_index (entity_type, entity_id, course_id, topic_id, title, body)"
-            " SELECT 'note', n.id, t.course_id, n.topic_id, t.title,"
-            " COALESCE(n.summary, '') || ' ' || COALESCE(n.key_points_json, '') || ' ' ||"
-            " COALESCE(n.sections_json, '') || ' ' || COALESCE(n.examples_json, '')"
-            " FROM notes n JOIN topics t ON t.id = n.topic_id"
-        )
-        self._db.execute(
-            "INSERT INTO search_index (entity_type, entity_id, course_id, topic_id, title, body)"
-            " SELECT 'question', id, course_id, topic_id, prompt,"
-            " COALESCE(options_json, '') || ' ' || COALESCE(answer, '') || ' ' ||"
-            " COALESCE(explanation, '') FROM questions"
-        )
-        self._db.execute(
-            "INSERT INTO search_index (entity_type, entity_id, course_id, topic_id, title, body)"
-            " SELECT 'segment', g.id, s.course_id, NULL, '', g.text"
-            " FROM segments g JOIN sources s ON s.id = g.source_id"
-            " WHERE g.kind IN ('transcript', 'ocr', 'pdf_text', 'text')"
-        )
-        row = self._db.query_one("SELECT COUNT(*) AS n FROM search_index")
+        """Rebuild the index and rowid lookup from current tables atomically."""
+        with self._db.transaction() as conn:
+            conn.execute("DELETE FROM search_index")
+            conn.execute("DELETE FROM search_index_lookup")
+            conn.execute(
+                "INSERT INTO search_index"
+                " (entity_type, entity_id, course_id, topic_id, title, body)"
+                " SELECT 'course', id, id, NULL, title, '' FROM courses"
+            )
+            conn.execute(
+                "INSERT INTO search_index"
+                " (entity_type, entity_id, course_id, topic_id, title, body)"
+                " SELECT 'topic', id, course_id, id, title, COALESCE(summary, '') FROM topics"
+            )
+            conn.execute(
+                "INSERT INTO search_index"
+                " (entity_type, entity_id, course_id, topic_id, title, body)"
+                " SELECT 'note', n.id, t.course_id, n.topic_id, t.title,"
+                " COALESCE(n.summary, '') || ' ' || COALESCE(n.key_points_json, '') || ' ' ||"
+                " COALESCE(n.sections_json, '') || ' ' || COALESCE(n.examples_json, '')"
+                " FROM notes n JOIN topics t ON t.id = n.topic_id"
+            )
+            conn.execute(
+                "INSERT INTO search_index"
+                " (entity_type, entity_id, course_id, topic_id, title, body)"
+                " SELECT 'question', id, course_id, topic_id, prompt,"
+                " COALESCE(options_json, '') || ' ' || COALESCE(answer, '') || ' ' ||"
+                " COALESCE(explanation, '') FROM questions"
+            )
+            conn.execute(
+                "INSERT INTO search_index"
+                " (entity_type, entity_id, course_id, topic_id, title, body)"
+                " SELECT 'segment', g.id, s.course_id, NULL, '', g.text"
+                " FROM segments g JOIN sources s ON s.id = g.source_id"
+                " WHERE g.kind IN ('transcript', 'ocr', 'pdf_text', 'text')"
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO search_index_lookup (doc_rowid, entity_type, entity_id)"
+                " SELECT rowid, entity_type, entity_id FROM search_index"
+            )
+            row = conn.execute("SELECT COUNT(*) AS n FROM search_index").fetchone()
         return int(row["n"]) if row else 0

@@ -137,3 +137,44 @@ def test_search_index_updates_on_topic_rename_and_delete(db: Database) -> None:
     CourseRepository(db).delete(course.id)
     assert repo.search("Beta") == []
     assert repo.rebuild() == 0
+
+
+def test_search_lookup_tracks_index_and_bulk_delete_is_fast(db: Database) -> None:
+    """FTS delete uses the rowid lookup so deleting many segments stays fast."""
+    import time
+
+    course = CourseRepository(db).create("Delete Performance")
+    source = SourceRepository(db).add(
+        course.id,
+        SourceKind.YOUTUBE_VIDEO,
+        "Video",
+        "https://www.youtube.com/watch?v=deleteperf",
+    )
+    SegmentRepository(db).add_many(
+        source.id,
+        [
+            Segment(
+                id=f"seg_delete_{i}",
+                source_id=source.id,
+                kind=SegmentKind.TRANSCRIPT,
+                text=f"obsolete performance token {i}",
+                locator=Locator(start_s=i, end_s=i + 1),
+            )
+            for i in range(400)
+        ],
+    )
+    repo = SearchRepository(db)
+    assert repo.search("obsolete performance")
+    size = db.query_one("SELECT COUNT(*) AS n FROM search_index")
+    lookup = db.query_one("SELECT COUNT(*) AS n FROM search_index_lookup")
+    assert size and lookup and lookup["n"] == size["n"]
+
+    started = time.perf_counter()
+    CourseRepository(db).delete(course.id)
+    elapsed = time.perf_counter() - started
+    assert repo.search("obsolete performance") == []
+    assert db.query_one("SELECT COUNT(*) AS n FROM search_index")["n"] == 0
+    assert db.query_one("SELECT COUNT(*) AS n FROM search_index_lookup")["n"] == 0
+    # The old trigger scanned the entire FTS table once per deleted segment
+    # (~30 ms each); the indexed lookup keeps 400 cascades well under this cap.
+    assert elapsed < 3.0
