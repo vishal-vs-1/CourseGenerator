@@ -363,27 +363,28 @@ class BuildManager:
                 "cancel_requested": bool(entry.get("cancel_requested", False)),
             }
 
-    def _require_gateway_model(self, model_override: str | None = None) -> None:
-        """Refuse a build that would have no valid model to call (no stub fallback)."""
+    def _require_gateway_model(self, model: str) -> None:
+        """Refuse a build without an explicit usable model (no silent default)."""
+        explicit_model = model.strip()
+        if not explicit_model or explicit_model == "stub":
+            raise ConfigError(
+                "select a model to build with; builds must send an explicit model "
+                "(they never fall back to the saved default automatically)"
+            )
         if self._llm is not None:  # tests inject a deterministic adapter
             return
         stored = load_stored_llm(self._settings.data_dir)
-        model = model_override or stored.model or self._settings.llm.model
-        if (
-            not (stored.api_key or self._settings.llm.api_key)
-            or not model
-            or model == "stub"  # legacy sentinel from old settings files
-        ):
+        if not (stored.api_key or self._settings.llm.api_key):
             raise ConfigError(
-                "no gateway key/model configured; open Settings and set the "
-                "OpenCode Go key and model before building"
+                "no gateway key configured; open Settings and set the "
+                "OpenCode Zen key and model before building"
             )
         catalog = self._gateway_models.model_ids()
-        if catalog and model not in catalog:
+        if catalog and explicit_model not in catalog:
             preview = ", ".join(catalog[:12])
             more = ", ..." if len(catalog) > 12 else ""
             raise ConfigError(
-                f"model {model!r} is not available on the gateway; choose a "
+                f"model {explicit_model!r} is not available on the gateway; choose a "
                 f"current model in Settings (available: {preview}{more})"
             )
 
@@ -499,17 +500,19 @@ class BuildManager:
     def start_build(
         self,
         course_id: str,
-        model: str | None = None,
+        model: str,
         thinking: str | None = None,
         batch_size: int | None = None,
         mode: str = "build",
     ) -> bool:
-        """Start a build thread unless one is already running for this course."""
-        self._require_gateway_model(model)
-        # Resolve the same precedence build_llm() uses so the dock/status can
-        # report the model this build actually runs with (override > saved > env).
-        stored_for_build = load_stored_llm(self._settings.data_dir)
-        effective_model = model or stored_for_build.model or self._settings.llm.model or None
+        """Start a build thread with an explicit model unless one is running.
+
+        The model is mandatory: automated callers and the HTTP route must
+        choose a live model explicitly instead of silently inheriting the
+        saved global default.
+        """
+        explicit_model = model.strip()
+        self._require_gateway_model(explicit_model)
         with self._lock:
             existing = self._threads.get(course_id)
             if existing is not None and existing.is_alive():
@@ -517,12 +520,12 @@ class BuildManager:
             course_title = course_id
             with suppress(LookupError):
                 course_title = self._courses.get(course_id).title
-            self._begin_build(course_id, course_title, effective_model, mode, thinking)
+            self._begin_build(course_id, course_title, explicit_model, mode, thinking)
             cancel_event = threading.Event()
             self._cancel_events[course_id] = cancel_event
             thread = threading.Thread(
                 target=self._run_build,
-                args=(course_id, model, thinking, batch_size, cancel_event, mode),
+                args=(course_id, explicit_model, thinking, batch_size, cancel_event, mode),
                 name=f"build-{course_id}",
                 daemon=True,
             )

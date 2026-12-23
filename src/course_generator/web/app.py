@@ -216,9 +216,6 @@ def create_app(
                         def _register_chunk(chunk: Any, _cid: str = batch.course_id) -> list[str]:
                             return register_playlist_items(container, _cid, chunk)
 
-                        chunk_completed = bool(batch.current_source_ids) and chunk_finished(
-                            container, batch.current_source_ids
-                        )
                         advanced = container.playlist_batches.advance(
                             batch,
                             register_chunk=_register_chunk,
@@ -239,15 +236,8 @@ def create_app(
                                 else batch.total,
                                 batch.total,
                             )
-                            if (
-                                chunk_completed
-                                and settings.auto_build_batches
-                                and container.builds.start_build(batch.course_id)
-                            ):
-                                logger.info(
-                                    "auto-build queued for course %s (batch complete)",
-                                    batch.course_id,
-                                )
+                            # Ingestion only: builds require an explicit model
+                            # choice from the learner, never a silent default.
                 except Exception:  # keep feeding next tick; failures retry
                     logger.exception("playlist batch feeder tick failed")
                 stop.wait(5)

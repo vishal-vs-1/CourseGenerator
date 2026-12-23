@@ -20,9 +20,6 @@ set "COURSE_ML_THREADS=2"
 rem Playlist videos register in batches of 10: a batch drains through ML in
 rem ~15 min, so the timedtext quota window resets before the next batch.
 set "COURSE_PLAYLIST_BATCH_SIZE=10"
-rem When a batch finishes ingestion, auto-build its topics/notes/quiz while
-rem the next batch ingests in parallel.
-set "COURSE_AUTO_BUILD_BATCHES=1"
 
 rem ASR on the GPU: fp32 Parakeet v2 export, measured ~7x faster than CPU with
 rem identical transcripts. Needs the CUDA sherpa-onnx wheel + ~4 GB VRAM.

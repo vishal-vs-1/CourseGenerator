@@ -416,8 +416,11 @@ Invariants:
   exit after 10 s and the supervisor respawns them when work arrives.
 - The SQLite `jobs` table is the queue; there are no in-memory bounded queues.
   Claims are leased and fenced by `claimed_at` with a heartbeat renewal.
-- Playlist batches register one chunk at a time from a feeder thread; auto-build
-  may start a build on a completed chunk while the next chunk is ingested.
+- Playlist batches register one chunk at a time from a feeder thread. Ingestion
+  never starts an AI build automatically: even when a batch completes, the
+  learner must choose a model in Generate (or press an explicit Build action)
+  before any LLM work begins. `BuildManager.start_build` requires a non-empty
+  explicit model and rejects blank requests.
 - Merge, notes, and quiz are LLM-bound. Notes and quiz stages for one build run
   in parallel (2 worker threads); batched quiz/notes fallback uses bounded
   concurrency (quiz per-topic fallback pool of 5; notes/quiz batch sizes 4/10).

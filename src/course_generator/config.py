@@ -164,9 +164,6 @@ class Settings:
     # chunk's jobs finish — spacing timedtext bursts past its ~15-min quota
     # window so every batch can secure captions (see playlist_batches).
     playlist_batch_size: int = 0
-    # When a playlist batch finishes ingestion, automatically build its
-    # topics/notes/quiz while the next batch ingests in parallel.
-    auto_build_batches: bool = False
     # ASR execution: "cpu" runs the int8 export (default), "cuda" runs the
     # fp32 export on the GPU. The fp16 export is unusable (sherpa's
     # transducer decoder expects fp32) and dynamic-int8 ops are not
@@ -251,7 +248,6 @@ class Settings:
             visual_timing=_env_choice("COURSE_VISUAL_TIMING", "after", ("during", "after")),
             subtitle_reset_seconds=max(0.0, _env_float("COURSE_SUBTITLE_RESET_SECONDS", 900.0)),
             playlist_batch_size=max(0, _env_int("COURSE_PLAYLIST_BATCH_SIZE", 0)),
-            auto_build_batches=_env_bool("COURSE_AUTO_BUILD_BATCHES", False),
             asr_provider=_env_choice("COURSE_ASR_PROVIDER", "cpu", ("cpu", "cuda")),
             asr_model_dir=os.environ.get("COURSE_ASR_MODEL_DIR") or None,
             asr_chunk_seconds=max(10.0, _env_float("COURSE_ASR_CHUNK_SECONDS", 30.0)),

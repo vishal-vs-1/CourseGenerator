@@ -794,8 +794,8 @@ def test_session_results_survive_a_revisit(client: TestClient) -> None:
     assert by_id[by_prompt["Question 2?"]["question"]["id"]]["correct"] is False
 
 
-def test_auto_build_triggers_when_batch_completes(tmp_path: Path) -> None:
-    """Feeder registers the next chunk and auto-builds the finished batch."""
+def test_playlist_batches_advance_without_silent_auto_build(tmp_path: Path) -> None:
+    """Feeder advances chunks but never starts an AI build without a chosen model."""
     import time
 
     class CompleteFakeYouTube(FakeYouTube):
@@ -835,7 +835,6 @@ def test_auto_build_triggers_when_batch_completes(tmp_path: Path) -> None:
         data_dir=tmp_path,
         db_path=tmp_path / "api.db",
         workers_enabled=True,
-        auto_build_batches=True,
     )
     app = create_app(
         settings,
@@ -855,16 +854,27 @@ def test_auto_build_triggers_when_batch_completes(tmp_path: Path) -> None:
         )
         assert selected.json()["added"] == 1
 
-        # Chunk 1 flows through the pipeline; when it lands in topics_done
-        # the feeder registers chunk 2 and auto-builds chunk 1's topics.
-        notes = 0
+        # Both chunks flow through ingestion; the feeder registers chunk 2
+        # but no AI build starts because no model was explicitly chosen.
         deadline = time.monotonic() + 60
+        done = 0
         while time.monotonic() < deadline:
-            rows = client.app.state.db.query("SELECT COUNT(*) AS n FROM notes")
-            notes = int(rows[0]["n"])
-            if notes >= 1:
+            rows = client.app.state.db.query(
+                "SELECT COUNT(DISTINCT source_id) AS n FROM jobs WHERE state = 'topics_done'"
+            )
+            done = int(rows[0]["n"])
+            if done >= 2:
                 break
-            time.sleep(0.5)
-        assert notes >= 1
-        sources = client.app.state.db.query("SELECT COUNT(*) AS n FROM sources")
-        assert sources[0]["n"] == 2  # chunk 2 registered by the feeder
+            time.sleep(0.3)
+        assert done == 2
+        db = client.app.state.db
+        assert db.query_one("SELECT COUNT(*) AS n FROM sources")["n"] == 2
+        assert db.query_one("SELECT COUNT(*) AS n FROM notes")["n"] == 0
+        assert db.query_one("SELECT COUNT(*) AS n FROM questions")["n"] == 0
+        assert db.query_one("SELECT COUNT(*) AS n FROM build_runs")["n"] == 0
+
+        # Service-level guard: a build cannot start without an explicit model.
+        from course_generator.domain.errors import ConfigError
+
+        with pytest.raises(ConfigError):
+            client.app.state.start_build(course_id, "")

@@ -20,9 +20,6 @@ $env:COURSE_ML_THREADS = "2"
 # Playlist videos register in batches of 10: a batch drains through ML in
 # ~15 min, so the timedtext quota window resets before the next batch.
 $env:COURSE_PLAYLIST_BATCH_SIZE = "10"
-# When a batch finishes ingestion, auto-build its topics/notes/quiz while
-# the next batch ingests in parallel.
-$env:COURSE_AUTO_BUILD_BATCHES = "1"
 
 # ASR on the GPU: fp32 Parakeet v2 export, measured ~7x faster than CPU with
 # identical transcripts. Needs the CUDA sherpa-onnx wheel + ~4 GB VRAM.

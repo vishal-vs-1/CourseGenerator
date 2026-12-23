@@ -514,7 +514,7 @@ otherwise). Local Parakeet needs no API key.
   and exception handlers (`LookupError`/HTTPException/`ValueError`/`ConfigError`),
   and registers all routers. Lifespan marks stale `build_runs` `running` rows
   failed, releases orphaned job claims/workers, runs the subtitle/download
-  supervisor, playlist feeder (publishes `playlist.batch`, optional auto-build),
+  supervisor, playlist feeder (publishes `playlist.batch` only; never builds),
   fixed ML pool, startup gateway catalog sync, and bounded graceful shutdown.
   `deps.py` constructs repos, processors (video/local video/PDF/audio/text/
   article) with one shared `ml_lock`, `TesseractOcr`, `Worker`s with
@@ -1737,8 +1737,11 @@ started by the web API (or invoked directly by tests/CLI tooling).
   filtering, and `format_sse(event, data)` renders `event:`/`data:` frames.
 - **Playlist feeder**: thread loops incomplete `playlist_batches`, advances one
   chunk when the current source ids are terminal (or initial), enqueues next
-  chunk, publishes `playlist.batch`, and optionally starts an auto-build
-  (`auto_build_batches`) on completed chunk.
+  chunk, and publishes `playlist.batch`. The feeder never starts an AI build;
+  playlist ingestion leaves notes/quiz untouched until the learner presses an
+  explicit Build action with a chosen model. `BuildManager.start_build(course_id,
+  model, ...)` requires a non-empty explicit `model` (`ConfigError` otherwise)
+  and no longer falls back to the saved global default.
 - **Build threads**: one thread per course managed by `web/builds.py::BuildManager`;
   `_execution_lock` serializes whole builds for SQLite write politeness; each run
   creates a dedicated `CourseBuilder` + LLM adapter; notes and quiz stages run
@@ -3151,7 +3154,6 @@ settings:
   visual_timing: after                              # COURSE_VISUAL_TIMING (during|after)
   subtitle_reset_seconds: 900                       # COURSE_SUBTITLE_RESET_SECONDS
   playlist_batch_size: 0                            # COURSE_PLAYLIST_BATCH_SIZE (0 = all at once)
-  auto_build_batches: false                         # COURSE_AUTO_BUILD_BATCHES
   asr_provider: cpu                                 # COURSE_ASR_PROVIDER (cpu|cuda)
   asr_model_dir: null                               # COURSE_ASR_MODEL_DIR
   asr_chunk_seconds: 30                             # COURSE_ASR_CHUNK_SECONDS (min 10)
