@@ -793,7 +793,7 @@ otherwise). Local Parakeet needs no API key.
   arm auto-build; Add without building; settings/materials link),
   `EmptyCourseState`, `ModelFallbackModal` (animated portal dialog via
   AnimatePresence/motion "Cannot find model", Yes use default/Cancel, Esc),
-  `MaterialCard` (always-visible Sources panel first with processed/failed
+  `MaterialCard` (open-by-default collapsible Sources panel first with processed/failed
   counts, search/state filters, progress bar, per-source stage badges and
   open/retry/delete actions; add-material forms below with YouTube/PDF/video
   tabs, page range fields, `PdfTocPicker` shown for selected PDF; `refreshAll`
@@ -1005,9 +1005,9 @@ otherwise). Local Parakeet needs no API key.
   browser CLOSED with bounded exponential reconnect (1 s→15 s), ignores
   malformed frames, guards handler errors, and ref-counts subscribers so the
   source closes when the last one unsubscribes.
-  **Visual design system** (`index.css`): cool slate neutrals + one ink-blue
+  **Visual design system** (`index.css`): warm paper/warm-black neutrals + one ink-blue
   accent (`--accent: #23527c` light, `#8db9dd` dark; slate canvas
-  `#f4f6f9` light / `#0f1319` dark; green is reserved for "correct") with paired semantic tint tokens
+  `#f7f4ee` light / `#12110f` dark; green is reserved for "correct") with paired semantic tint tokens
   (green/amber/rose/sky/cyan/violet/fuchsia + indigo/neutral) and dedicated
   `--success`/`--error`/`--danger`/`--danger-hover`/`--danger-contrast` tokens;
   `--surface-elevated`, `--panel-sheen`, subtle shadows;
@@ -3503,7 +3503,7 @@ webui/src/
 | Build progress / live notes | in-memory stage snapshots with O(steps) serialization, SSE push; elapsed/ETA arithmetic constant time; live note refreshes throttled to <=1 request per ~2 s while notes are written; no polling while the SSE stream is connected |
 | Global search | FTS5 `search_index` ranking/snippet query, limited 1–100 (UI 25); no full-table LIKE scans outside fallback retrieval |
 | Self-paced flashcards / legacy review / coverage / exports | pure local computation + SQLite queries (including custom cards and mistake notebook reads); zero LLM calls; exports stream in-memory bytes/strings |
-| Dashboard / design system | course cards sit above the fold at 1280×720 (browser smoke at ~855×670 placed card bottom ~643 px); cool slate/ink-blue tokens on a flat background; cover hover uses `motion-safe` transforms; coarse pointers grow controls to 40px min-height |
+| Dashboard / design system | course cards sit above the fold at 1280×720 (browser smoke at ~855×670 placed card bottom ~643 px); warm paper/warm-black tokens on a flat background; cover hover uses `motion-safe` transforms; coarse pointers grow controls to 40px min-height |
 | Motion / animation | transform/opacity animations with shared `layoutId` indicators; portal overlays avoid clipping by route transforms; `prefers-reduced-motion` settles instantly and disables looping/shimmer/confetti; toasts skip rAF paint under reduced motion |
 | Frontend tests | Vitest + jsdom suite runs offline; `npm run build` type-checks with `tsc --noEmit` then Vite build |
 | Live notes / draft saves | live notes refresh throttled to <=1 request/~2 s while notes are being generated; draft saves serialized single-flight with immediate choice/flag/nav saves and 200 ms short-answer debounce; timer ticks once per second only on timed sessions |

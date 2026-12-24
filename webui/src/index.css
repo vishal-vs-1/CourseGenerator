@@ -3,8 +3,8 @@
 /*
  * Course Generator design system.
  *
- * Personality: a quiet study desk. Cool slate neutrals carry the surface
- * hierarchy; one ink-blue accent marks interactive and active states, and
+ * Personality: a quiet study desk. Warm paper and warm-black neutrals carry
+ * the surface hierarchy; one ink-blue accent marks interactive and active states, and
  * semantic tints appear only where meaning needs them. The accent is not green
  * on purpose: green means "correct" in quizzes. Every value comes from
  * a fixed scale so pages never hand-pick a color, size, or shadow.
@@ -16,24 +16,24 @@
   color-scheme: light;
 
   /* Surfaces, from page canvas up through raised, elevated panels. */
-  --canvas: #f4f6f9;
+  --canvas: #f7f4ee;
   --surface: #ffffff;
-  --surface-2: #edf0f5;
+  --surface-2: #f0ebe2;
   --surface-elevated: #ffffff;
-  --hover: #e4e9f0;
-  --line: #dbe1e9;
-  --line-strong: #c2cbd8;
+  --hover: #e9e2d7;
+  --line: #e2dbcf;
+  --line-strong: #cec5b5;
 
   /* Text: primary, secondary, supporting, decorative. --faint stays >= AA
      (4.5:1) on canvas, surface, and surface-2 in this theme. */
-  --ink: #151a20;
-  --ink-2: #2a313a;
-  --ink-0: #414b57;
-  --muted: #556170;
-  --faint: #5f6c7a;
+  --ink: #1c1915;
+  --ink-2: #302b24;
+  --ink-0: #49423a;
+  --muted: #5f574c;
+  --faint: #6b6256;
 
-  --track: #dbe1e9;
-  --track-2: #c2cbd8;
+  --track: #e2dbcf;
+  --track-2: #cec5b5;
 
   /* One accent, used sparingly. accent-2 deepens on hover so white button
      labels keep AA contrast. theme.test.ts checks these pairs. */
@@ -103,27 +103,27 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --canvas: #0f1319;
-  --surface: #171c24;
-  --surface-2: #1f2630;
-  --surface-elevated: #1c222b;
-  --hover: #262e3a;
-  --line: #2b3441;
-  --line-strong: #3d4858;
+  --canvas: #12110f;
+  --surface: #1a1815;
+  --surface-2: #24211c;
+  --surface-elevated: #1f1c18;
+  --hover: #2c2822;
+  --line: #35302a;
+  --line-strong: #4a4339;
 
-  --ink: #eef2f6;
-  --ink-2: #d4dbe4;
-  --ink-0: #b3bdca;
-  --muted: #9aa6b5;
-  --faint: #93a0af;
+  --ink: #f0ebe3;
+  --ink-2: #dcd5ca;
+  --ink-0: #c4bcaf;
+  --muted: #b0a79a;
+  --faint: #a39a8d;
 
-  --track: #2b3441;
-  --track-2: #3d4858;
+  --track: #35302a;
+  --track-2: #4a4339;
 
   --accent: #8db9dd;
   --accent-2: #a9cbe7;
   --accent-ink: #b9d5ec;
-  --accent-contrast: #0f1319;
+  --accent-contrast: #12110f;
   --accent-soft: rgb(141 185 221 / 0.14);
   --accent-line: rgb(141 185 221 / 0.34);
   --ring: rgb(141 185 221 / 0.32);
@@ -1308,5 +1308,25 @@
   .cg-confetti-piece {
     display: none !important;
     animation: none !important;
+  }
+}
+
+
+/* Collapsible Sources panel: keep the summary marker hidden and rotate the chevron. */
+summary.sources-toggle {
+  list-style: none;
+}
+summary.sources-toggle::-webkit-details-marker {
+  display: none;
+}
+.sources-chevron {
+  transition: transform var(--motion-base) var(--ease-out);
+}
+details.sources-panel[open] > summary .sources-chevron {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sources-chevron {
+    transition: none;
   }
 }

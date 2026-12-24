@@ -59,7 +59,7 @@ stay in a local SQLite database and `data/` directory; only LLM calls go to
   text/Markdown) with drag-drop auto-detection, title suggestions, duplicate
   detection, PDF page ranges, optional video captions, local previews, and
   YouTube playlist handoff to the selection screen (which shows total and
-  selected duration). Cool slate and ink-blue light and dark themes pair shared
+  selected duration). Warm paper light and warm-black dark themes with ink-blue accents pair shared
   Framer Motion primitives with semantic/danger tokens, touch-sized controls,
   reduced-motion support, and a `?` keyboard shortcut reference. The course
   workspace uses **Learn / Materials / Generate / Practice / More** tabs, while

@@ -1,14 +1,15 @@
 /* Course Materials-tab "Material" card: add-material tabs for YouTube/playlists,
  * PDF books with an optional page range (plus the interactive TOC picker when
  * a PDF is selected), and local video files with optional VTT captions, plus
- * the always-visible source list (shown above add forms) with search/state filters, progress bar,
- * retry/delete actions, and source links for every source kind (including
- * audio, Markdown/text uploads, and web articles). Controlled and
+ * the collapsible (open by default) source list shown above add forms with
+ * search/state filters, progress bar, retry/delete actions, and source links
+ * for every source kind (including audio, Markdown/text uploads, and web
+ * articles). Controlled and
  * presentational: CoursePage owns form state, refs, filtering, and API calls
  * through the useCourseMaterials hook. */
 
 import type { FormEvent, RefObject } from "react";
-import { ExternalLink } from "lucide-react";
+import { ChevronDown, ExternalLink } from "lucide-react";
 
 import type { SourceItem } from "../../types";
 import { PdfTocPicker } from "../features/PdfTocPicker";
@@ -128,28 +129,34 @@ export function MaterialCard({
 }: MaterialCardProps) {
   return (
     <div className="space-y-5">
-      <section
+      <details
+        open
         id="course-sources"
-        className="panel p-5 sm:p-6"
+        className="sources-panel panel p-5 sm:p-6"
         aria-labelledby="course-sources-title"
       >
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h3 id="course-sources-title" className="text-ink text-base font-semibold">
+        <summary className="sources-toggle flex cursor-pointer list-none flex-wrap items-start justify-between gap-2">
+          <span className="min-w-0">
+            <span id="course-sources-title" className="text-ink block text-base font-semibold">
               Sources
-            </h3>
-            <p className="text-muted mt-1 text-xs">
+            </span>
+            <span className="text-muted mt-1 block text-xs">
               Every video, PDF, audio, text, or article with its processing stage. Search, retry,
               or remove below.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+            </span>
+          </span>
+          <span className="flex shrink-0 items-center gap-2">
             <span className="chip tint-neutral">
               {doneCount}/{totalSources} processed
             </span>
             {deadCount > 0 ? <span className="chip tint-rose">{deadCount} failed</span> : null}
-          </div>
-        </div>
+            <ChevronDown
+              className="sources-chevron text-muted h-4 w-4"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+          </span>
+        </summary>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <input
             className="input !w-52 !py-1.5 text-xs"
@@ -274,7 +281,7 @@ export function MaterialCard({
             })}
           </ul>
         )}
-      </section>
+      </details>
       <section className="panel overflow-hidden">
         <div className="p-5 pb-0 sm:px-6">
           <h3 className="text-ink mt-1 text-base font-semibold">
@@ -436,7 +443,7 @@ export function MaterialCard({
             )}
           </div>
         </div>
-        </section>
+      </section>
     </div>
   );
 }
