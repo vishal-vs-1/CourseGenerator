@@ -246,6 +246,13 @@ docs/           # HLD and LLD design documents
 - [`AGENTS.md`](AGENTS.md) — engineering rules for agents and humans working in
   this repository.
 
+## License
+
+[MIT](LICENSE) © 2026 vishal-vs-1.
+
+Third-party dependencies keep their own licenses; for example, the optional
+`pdf` extra uses PyMuPDF (AGPL-3.0 or commercial).
+
 ## Non-goals
 
 - Hosted multi-user service (this is a local personal tool).

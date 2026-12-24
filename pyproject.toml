@@ -7,6 +7,8 @@ name = "course-generator"
 version = "0.1.0"
 description = "Assemble courses from videos and PDF books into notes and quizzes."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.27,<1",
