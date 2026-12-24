@@ -100,9 +100,11 @@ export function QuestionNavigator({
           </span>
         </div>
 
-        <dl className="mt-3 grid grid-cols-3 gap-1.5 text-center">
-          <div className="border-line bg-surface2/60 rounded-md border px-1.5 py-1.5">
-            <dt className="text-faint text-xs font-medium">
+        {/* The sidebar is a fixed 240px column, so these three cells get ~65px
+            each; compact padding + 11px labels keep "Remaining" inside its box. */}
+        <dl className="mt-3 grid grid-cols-3 gap-1 text-center">
+          <div className="border-line bg-surface2/60 min-w-0 rounded-md border px-1 py-1.5">
+            <dt className="text-faint text-[11px] leading-tight font-medium">
               Answered
             </dt>
             <dd
@@ -112,8 +114,8 @@ export function QuestionNavigator({
               {answeredCount}
             </dd>
           </div>
-          <div className="border-line bg-surface2/60 rounded-md border px-1.5 py-1.5">
-            <dt className="text-faint text-xs font-medium">
+          <div className="border-line bg-surface2/60 min-w-0 rounded-md border px-1 py-1.5">
+            <dt className="text-faint text-[11px] leading-tight font-medium">
               Remaining
             </dt>
             <dd
@@ -123,8 +125,8 @@ export function QuestionNavigator({
               {remainingCount}
             </dd>
           </div>
-          <div className="border-line bg-surface2/60 rounded-md border px-1.5 py-1.5">
-            <dt className="text-faint text-xs font-medium">
+          <div className="border-line bg-surface2/60 min-w-0 rounded-md border px-1 py-1.5">
+            <dt className="text-faint text-[11px] leading-tight font-medium">
               Flagged
             </dt>
             <dd

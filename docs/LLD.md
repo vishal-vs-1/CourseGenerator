@@ -171,7 +171,7 @@ webui/                     # React + Vite + Tailwind + Framer Motion source (`np
                            # ExportMenu, HighlightsPanel (+ test), PdfTocPicker, PlaylistSyncPanel, SelectionPopover (+ test), SourcePlayer (+ test)
       reader/              # highlightColors.ts
       results/             # MasteryCelebration, ShortAnswerDiff, resultsLogic.ts
-      quiz/                # quizLogic.ts (+ test), QuestionNavigator.tsx, ReportQuestionButton.tsx, draftSaveQueue.ts (+ test)
+      quiz/                # quizLogic.ts (+ test), QuestionNavigator.tsx (+ test), ReportQuestionButton.tsx, draftSaveQueue.ts (+ test)
 tests/
   conftest.py              # Autouse env isolation + live-network guard for default tests
   support/stub_llm.py      # Deterministic StubLLM double (never imported by production)
@@ -951,7 +951,8 @@ otherwise). Local Parakeet needs no API key.
   mode="wait"` (±24px custom direction), animated selection ring/spring
   check/cross icons, reveal fade; keyboard shortcuts; `QuestionNavigator`
   renders numbered buttons for sessions of any length with answered/unanswered/
-  current/flagged states, legend counts, sticky desktop sidebar / collapsible
+  current/flagged states, compact 3-cell legend (11px labels + tight padding so
+  Answered/Remaining/Flagged fit the fixed 240px sidebar), sticky desktop sidebar / collapsible
   mobile panel, "Next unanswered", and "Review & Submit" (all buttons,
   including navigator cells, receive the coarse-pointer 40px min-height like
   other controls); `isAnswered` treats whitespace as
@@ -3432,7 +3433,7 @@ webui/src/
   highlight/Explain/Simplify/Ask/Card/Copy and inline forms; SourcePlayer dock
   persistence/modes; MermaidDiagram zoom/fullscreen/reset/download/fallback;
   NoteProse code collapse/table expand/sanitization; ShortcutHelp `?` rules/focus;
-  QuestionNavigator states/next-unanswered/review; draftSaveQueue serialization/
+  QuestionNavigator compact legend/states/next-unanswered/review; draftSaveQueue serialization/
   debounce/retry/flush/dispose; quizLogic answers/sanitizing/timer/practice prefs;
   SessionPage restore/save/flags/timer/summary/report/clear; ResultsPage summary/
   topic bars/revision/skipped filter/retry/report; QuizPage timed toggle/persist;
