@@ -801,7 +801,8 @@ otherwise). Local Parakeet needs no API key.
   (Audio / Markdown-text / Web-article tabs with validation/drag-drop),
   `PlaylistSyncPanel` (saved playlists check + per-playlist new items/
   thumbnails, errors, navigate to selection with new items), `VisualCard`,
-  `BuildCard` (ModelCombobox, thinking, Build/Regenerate/Use default/Cancel,
+  `BuildCard` (floating-popover ModelCombobox listing model names, thinking,
+  Build/Regenerate/Use default/Cancel,
   Save as default with inline notice/error, and a line saying what Regenerate
   keeps, using the `manualNotes` count), `GenerationCard` (freshness counters + `manual_notes` note + rebuild +
   backup link + live AI-generation BuildStepper/cancel + failed-build recovery +
@@ -876,9 +877,10 @@ otherwise). Local Parakeet needs no API key.
   URL-synced tabs `?tab=gateway|stt|data|usage` (gateway default omits param)
   rendered as a wrapping `SlidingPill` tab bar; Gateway & Models status cards (key configured/not, saved model or "No model
   selected", env key present/not), form with API key input (blank keeps),
-  searchable `ModelCombobox` populated from enriched `status.model_catalog`
-  (labels, reasoning/efforts/vision/free/context badges, keyboard nav) falling
-  back to raw ids, thinking select, "No model selected" clear behavior (no
+  searchable floating-popover `ModelCombobox` (portaled fixed menu at least
+  30rem wide, model names only, keyboard nav) populated from
+  `status.model_catalog` falling back to raw ids, thinking select, "No model
+  selected" clear behavior (no
   auto-substitution), Save via `api.saveSettings` + success toast, Refresh
   catalog button; Speech-to-Text tab shows ASR provider/dir/installed/
   downloading/error, byte progress/total, percent, ETA, ProgressBar, download

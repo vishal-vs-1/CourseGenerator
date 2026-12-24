@@ -1,12 +1,29 @@
-/* Searchable model picker used in Settings and Course Settings. Shows catalog
- * capability badges and supports keyboard navigation. Kept dependency-free so
- * callers can pass enriched catalog metadata or plain model ids. */
+/* Searchable model picker used in Settings and Course Settings. Lists model
+ * names only (thinking effort is chosen separately) and supports keyboard
+ * navigation.
+ *
+ * The dropdown is portaled to document.body as a fixed popover sized to the
+ * viewport (at least 30rem wide on desktop) so long model IDs stay readable
+ * even when the trigger sits in a narrow column or an overflow-hidden card,
+ * and never get clipped by ancestors. */
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { CSSProperties } from "react";
+import { createPortal } from "react-dom";
 
 export interface ModelOption {
   id: string;
   label?: string;
+  // Catalog metadata kept on the option type for callers; the menu itself
+  // intentionally renders only the model name.
   reasoning?: boolean;
   efforts?: string[];
   vision?: boolean;
@@ -25,16 +42,12 @@ interface ModelComboboxProps {
   className?: string;
 }
 
-/** Format a context window size compactly (e.g. 1_000_000 -> "1M"). */
-export function formatContextWindow(tokens: number | null | undefined): string | null {
-  if (!tokens || tokens <= 0) return null;
-  if (tokens >= 1_000_000) {
-    const millions = tokens / 1_000_000;
-    return `${Number.isInteger(millions) ? millions : millions.toFixed(1)}M`;
-  }
-  if (tokens >= 1000) return `${Math.round(tokens / 1000)}k`;
-  return String(tokens);
-}
+/** Desktop minimum width for the floating model menu (30rem). */
+const MENU_MIN_WIDTH = 30 * 16;
+/** Keep the menu clear of viewport edges. */
+const VIEWPORT_MARGIN = 8;
+/** Gap between the trigger and the floating menu. */
+const MENU_GAP = 6;
 
 /** Build a display label for a model entry from its catalog metadata. */
 export function modelOptionLabel(option: ModelOption): string {
@@ -42,6 +55,22 @@ export function modelOptionLabel(option: ModelOption): string {
   return option.id;
 }
 
+/**
+ * Searchable model combobox with a floating fixed-position popover menu.
+ *
+ * Args:
+ *   value: Selected model id (empty string when none).
+ *   options: Catalog entries with optional capability metadata.
+ *   onChange: Called with the chosen id (empty string clears selection).
+ *   placeholder: Label shown when nothing is selected.
+ *   ariaLabel: Accessible label for the trigger and listbox.
+ *   allowClear: Whether to offer a clear/placeholder option.
+ *   disabled: Disable the trigger.
+ *   className: Extra classes for the trigger wrapper.
+ *
+ * Returns:
+ *   A relative combobox trigger and a portaled popover menu when open.
+ */
 export function ModelCombobox({
   value,
   options,
@@ -55,7 +84,11 @@ export function ModelCombobox({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
+  const [listMaxHeight, setListMaxHeight] = useState(256);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
 
@@ -69,12 +102,63 @@ export function ModelCombobox({
     });
   }, [options, query]);
 
+  /** Position the fixed popover below (or above) the trigger within the viewport. */
+  const updateMenuPosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const viewportW = window.innerWidth || 1024;
+    const viewportH = window.innerHeight || 768;
+    const width = Math.min(
+      Math.max(rect.width, MENU_MIN_WIDTH),
+      Math.max(240, viewportW - VIEWPORT_MARGIN * 2),
+    );
+    const left = Math.min(
+      Math.max(VIEWPORT_MARGIN, rect.left),
+      Math.max(VIEWPORT_MARGIN, viewportW - VIEWPORT_MARGIN - width),
+    );
+    const spaceBelow = viewportH - rect.bottom - MENU_GAP - VIEWPORT_MARGIN;
+    const spaceAbove = rect.top - MENU_GAP - VIEWPORT_MARGIN;
+    const placeAbove = spaceBelow < 230 && spaceAbove > spaceBelow;
+    const available = Math.max(140, placeAbove ? spaceAbove : spaceBelow);
+    const maxListHeight = Math.max(96, available - 64);
+    const style: CSSProperties = {
+      position: "fixed",
+      left: Math.round(left),
+      width: Math.round(width),
+      maxHeight: Math.round(available),
+      zIndex: 80,
+    };
+    if (placeAbove) {
+      style.bottom = Math.round(viewportH - rect.top + MENU_GAP);
+    } else {
+      style.top = Math.round(rect.bottom + MENU_GAP);
+    }
+    setMenuStyle(style);
+    setListMaxHeight(Math.round(maxListHeight));
+  }, []);
+
+  // Reposition while open so scrolling or resizing keeps the popover attached.
+  useLayoutEffect(() => {
+    if (!open) return;
+    updateMenuPosition();
+    window.addEventListener("resize", updateMenuPosition);
+    window.addEventListener("scroll", updateMenuPosition, true);
+    return () => {
+      window.removeEventListener("resize", updateMenuPosition);
+      window.removeEventListener("scroll", updateMenuPosition, true);
+    };
+  }, [open, updateMenuPosition]);
+
   useEffect(() => {
     if (!open) return;
     function onDocClick(event: MouseEvent) {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false);
+      const target = event.target as Node;
+      // The popover is portaled outside rootRef, so treat both trees as inside.
+      if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) {
+        return;
       }
+      setOpen(false);
     }
     document.addEventListener("mousedown", onDocClick);
     return () => document.removeEventListener("mousedown", onDocClick);
@@ -84,7 +168,7 @@ export function ModelCombobox({
     if (open) {
       setQuery("");
       setActiveIndex(0);
-      // Focus search on the next frame after the menu renders.
+      // Focus search on the next frame after the portaled menu renders.
       window.setTimeout(() => inputRef.current?.focus(), 0);
     }
   }, [open]);
@@ -114,6 +198,7 @@ export function ModelCombobox({
   return (
     <div ref={rootRef} className={`relative ${className}`}>
       <button
+        ref={triggerRef}
         type="button"
         className="input flex w-full items-center justify-between gap-2 !py-2 text-left text-sm"
         aria-label={ariaLabel}
@@ -129,86 +214,70 @@ export function ModelCombobox({
           ▾
         </span>
       </button>
-      {open ? (
-        <div className="border-line bg-surface absolute z-50 mt-1.5 w-full min-w-[16rem] rounded-lg border p-2 shadow-xl">
-          <input
-            ref={inputRef}
-            className="input !py-1.5 text-xs"
-            placeholder="Search models…"
-            value={query}
-            aria-label="Search models"
-            aria-controls={listId}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setActiveIndex(0);
-            }}
-            onKeyDown={onSearchKeyDown}
-          />
-          <ul
-            id={listId}
-            role="listbox"
-            aria-label={ariaLabel}
-            className="mt-1.5 max-h-64 overflow-y-auto"
-          >
-            {allowClear ? (
-              <li role="option" aria-selected={!value}>
-                <button
-                  type="button"
-                  className={`hover:bg-hover flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-xs ${
-                    !value ? "text-accentink font-medium" : "text-muted"
-                  }`}
-                  onClick={() => choose("")}
-                >
-                  {placeholder}
-                </button>
-              </li>
-            ) : null}
-            {filtered.length === 0 ? (
-              <li className="text-muted px-2.5 py-2 text-xs">No models match.</li>
-            ) : null}
-            {filtered.map((option, index) => {
-              const context = formatContextWindow(option.context);
-              return (
-                <li
-                  key={option.id}
-                  role="option"
-                  aria-selected={option.id === value}
-                >
-                  <button
-                    type="button"
-                    className={`flex w-full flex-wrap items-center gap-1.5 rounded-md px-2.5 py-2 text-left text-xs transition ${
-                      index === activeIndex ? "bg-hover" : ""
-                    } ${option.id === value ? "text-accentink font-semibold" : "text-ink"}`}
-                    onMouseEnter={() => setActiveIndex(index)}
-                    onClick={() => choose(option.id)}
-                  >
-                    <span className="min-w-0 flex-1 truncate font-mono">{option.id}</span>
-                    {option.reasoning ? (
-                      <span className="chip tint-indigo !px-1.5 !py-0.5 !text-xs">
-                        reasoning
-                        {option.efforts && option.efforts.length > 0
-                          ? `: ${option.efforts.join("/")}`
-                          : ""}
+      {open && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              ref={popoverRef}
+              className="model-combobox-menu border-line bg-surface flex flex-col rounded-lg border p-2 shadow-xl"
+              style={menuStyle}
+            >
+              <input
+                ref={inputRef}
+                className="input !py-1.5 text-xs"
+                placeholder="Search models…"
+                value={query}
+                aria-label="Search models"
+                aria-controls={listId}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setActiveIndex(0);
+                }}
+                onKeyDown={onSearchKeyDown}
+              />
+              <ul
+                id={listId}
+                role="listbox"
+                aria-label={ariaLabel}
+                className="mt-1.5 min-h-0 overflow-y-auto"
+                style={{ maxHeight: listMaxHeight }}
+              >
+                {allowClear ? (
+                  <li role="option" aria-selected={!value}>
+                    <button
+                      type="button"
+                      className={`hover:bg-hover flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-xs ${
+                        !value ? "text-accentink font-medium" : "text-muted"
+                      }`}
+                      onClick={() => choose("")}
+                    >
+                      {placeholder}
+                    </button>
+                  </li>
+                ) : null}
+                {filtered.length === 0 ? (
+                  <li className="text-muted px-2.5 py-2 text-xs">No models match.</li>
+                ) : null}
+                {filtered.map((option, index) => (
+                  <li key={option.id} role="option" aria-selected={option.id === value}>
+                    <button
+                      type="button"
+                      className={`hover:bg-hover flex w-full items-center rounded-md px-2.5 py-2 text-left text-xs transition ${
+                        index === activeIndex ? "bg-hover" : ""
+                      } ${option.id === value ? "text-accentink font-semibold" : "text-ink"}`}
+                      onMouseEnter={() => setActiveIndex(index)}
+                      onClick={() => choose(option.id)}
+                    >
+                      <span className="min-w-0 flex-1 truncate font-mono" title={option.id}>
+                        {option.id}
                       </span>
-                    ) : null}
-                    {option.vision ? (
-                      <span className="chip tint-green !px-1.5 !py-0.5 !text-xs">vision</span>
-                    ) : null}
-                    {context ? (
-                      <span className="chip tint-neutral !px-1.5 !py-0.5 !text-xs">
-                        {context}
-                      </span>
-                    ) : null}
-                    {option.free ? (
-                      <span className="chip tint-amber !px-1.5 !py-0.5 !text-xs">free</span>
-                    ) : null}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ) : null}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

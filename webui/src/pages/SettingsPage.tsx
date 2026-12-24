@@ -404,9 +404,8 @@ export default function SettingsPage() {
                 />
               )}
               <p className="text-faint mt-1.5 text-xs">
-                Search by model id or name; badges show reasoning, vision, context window, and
-                free models. The list refreshes from the gateway when you open the app or this
-                page.
+                Search by model id or name. Thinking effort is chosen separately below. The list
+                refreshes from the gateway when you open the app or this page.
               </p>
               {status.model_error ? (
                 <p className="text-roseink mt-1.5 text-xs">
