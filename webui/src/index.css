@@ -3,7 +3,7 @@
 /*
  * Course Generator design system.
  *
- * Personality: a quiet study desk. Warm paper neutrals carry the surface
+ * Personality: a quiet study desk. Cool slate neutrals carry the surface
  * hierarchy; one ink-blue accent marks interactive and active states, and
  * semantic tints appear only where meaning needs them. The accent is not green
  * on purpose: green means "correct" in quizzes. Every value comes from
@@ -16,24 +16,24 @@
   color-scheme: light;
 
   /* Surfaces, from page canvas up through raised, elevated panels. */
-  --canvas: #faf7f2;
+  --canvas: #f4f6f9;
   --surface: #ffffff;
-  --surface-2: #f4efe7;
+  --surface-2: #edf0f5;
   --surface-elevated: #ffffff;
-  --hover: #eee8de;
-  --line: #e6dfd3;
-  --line-strong: #d3c9b9;
+  --hover: #e4e9f0;
+  --line: #dbe1e9;
+  --line-strong: #c2cbd8;
 
   /* Text: primary, secondary, supporting, decorative. --faint stays >= AA
      (4.5:1) on canvas, surface, and surface-2 in this theme. */
-  --ink: #1f1b16;
-  --ink-2: #302a23;
-  --ink-0: #4a4238;
-  --muted: #5f574c;
-  --faint: #6f665a;
+  --ink: #151a20;
+  --ink-2: #2a313a;
+  --ink-0: #414b57;
+  --muted: #556170;
+  --faint: #5f6c7a;
 
-  --track: #e6dfd3;
-  --track-2: #d3c9b9;
+  --track: #dbe1e9;
+  --track-2: #c2cbd8;
 
   /* One accent, used sparingly. accent-2 deepens on hover so white button
      labels keep AA contrast. theme.test.ts checks these pairs. */
@@ -103,27 +103,27 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --canvas: #171512;
-  --surface: #201d19;
-  --surface-2: #292520;
-  --surface-elevated: #26221d;
-  --hover: #302b25;
-  --line: #352f28;
-  --line-strong: #4b4338;
+  --canvas: #0f1319;
+  --surface: #171c24;
+  --surface-2: #1f2630;
+  --surface-elevated: #1c222b;
+  --hover: #262e3a;
+  --line: #2b3441;
+  --line-strong: #3d4858;
 
-  --ink: #efe9df;
-  --ink-2: #ddd5c9;
-  --ink-0: #c4bbad;
-  --muted: #b0a698;
-  --faint: #a0968a;
+  --ink: #eef2f6;
+  --ink-2: #d4dbe4;
+  --ink-0: #b3bdca;
+  --muted: #9aa6b5;
+  --faint: #93a0af;
 
-  --track: #352f28;
-  --track-2: #4b4338;
+  --track: #2b3441;
+  --track-2: #3d4858;
 
   --accent: #8db9dd;
   --accent-2: #a9cbe7;
   --accent-ink: #b9d5ec;
-  --accent-contrast: #171512;
+  --accent-contrast: #0f1319;
   --accent-soft: rgb(141 185 221 / 0.14);
   --accent-line: rgb(141 185 221 / 0.34);
   --ring: rgb(141 185 221 / 0.32);
