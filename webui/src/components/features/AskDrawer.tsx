@@ -106,7 +106,7 @@ function CitationChip({
   const excerpt = citation.excerpt?.trim() ?? "";
   const inner = (
     <>
-      <span className="text-accentink flex items-center gap-1 text-[11px] font-medium">
+      <span className="text-accentink flex items-center gap-1 text-xs font-medium">
         <Quote className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
         <span className="max-w-[14rem] truncate" title={label}>
           {label}
@@ -114,7 +114,7 @@ function CitationChip({
       </span>
       {excerpt ? (
         <span
-          className="text-muted mt-0.5 block max-w-[16rem] truncate text-[11px] leading-snug"
+          className="text-muted mt-0.5 block max-w-[16rem] truncate text-xs leading-snug"
           title={excerpt}
         >
           {excerpt}
@@ -347,7 +347,6 @@ export function AskDrawer({
           >
         <header className="border-line flex items-start gap-2 border-b px-4 py-3.5 sm:px-5">
           <div className="min-w-0 flex-1">
-            <p className="eyebrow">Grounded chat</p>
             <h2
               id="ask-drawer-title"
               className="text-ink mt-0.5 flex items-center gap-1.5 text-base font-semibold"
@@ -359,7 +358,7 @@ export function AskDrawer({
               />
               Ask this course
             </h2>
-            <p className="text-muted mt-0.5 text-[11px] leading-relaxed">
+            <p className="text-muted mt-0.5 text-xs leading-relaxed">
               Answers are grounded in this course's sources
               {topicId ? " for the selected topic" : ""}.
             </p>
@@ -422,7 +421,7 @@ export function AskDrawer({
                   {message.role === "assistant" && message.grounded === false ? (
                     <p
                       role="note"
-                      className="tint-amber flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] leading-relaxed"
+                      className="tint-amber flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs leading-relaxed"
                     >
                       <AlertTriangle
                         className="mt-0.5 h-3.5 w-3.5 shrink-0"
@@ -499,7 +498,7 @@ export function AskDrawer({
               <span className="hidden sm:inline">Ask</span>
             </button>
           </form>
-          <p className="text-faint text-[11px]">Enter to ask · Shift+Enter for a new line</p>
+          <p className="text-faint text-xs">Enter to ask · Shift+Enter for a new line</p>
         </div>
           </motion.aside>
         </div>

@@ -394,7 +394,7 @@ export function SelectionPopover({
             </button>
           );
         })}
-        <span className="text-muted ml-auto text-[11px] font-medium">
+        <span className="text-muted ml-auto text-xs font-medium">
           {activeHighlightColor.label}
         </span>
       </div>
@@ -507,7 +507,7 @@ export function SelectionPopover({
               {toolPanel === "explain" ? "Explanation" : "Simplified"}
             </p>
             {askState?.status === "ready" && askState.citations.length > 0 ? (
-              <span className="text-muted text-[11px] tabular-nums">
+              <span className="text-muted text-xs tabular-nums">
                 {askState.citations.length}{" "}
                 {askState.citations.length === 1 ? "citation" : "citations"}
               </span>
@@ -531,7 +531,7 @@ export function SelectionPopover({
                 {askState.answer}
               </p>
               {!askState.grounded ? (
-                <p className="text-amberink mt-1.5 text-[11px] leading-relaxed">
+                <p className="text-amberink mt-1.5 text-xs leading-relaxed">
                   Not grounded in this course's sources — treat this as general knowledge.
                 </p>
               ) : null}
@@ -540,7 +540,7 @@ export function SelectionPopover({
                   {askState.citations.map((citation, index) => {
                     const label = citationLabel(citation);
                     const chipClass =
-                      "chip tint-neutral !py-0 text-[10px] max-w-full truncate";
+                      "chip tint-neutral !py-0 text-xs max-w-full truncate";
                     return (
                       <li
                         key={`${citation.source_id}-${citation.segment_id}-${index}`}
@@ -590,7 +590,7 @@ export function SelectionPopover({
           <div>
             <label
               htmlFor={`${idPrefix}-card-front`}
-              className="text-muted block text-[11px] font-medium"
+              className="text-muted block text-xs font-medium"
             >
               Front
             </label>
@@ -610,7 +610,7 @@ export function SelectionPopover({
           <div>
             <label
               htmlFor={`${idPrefix}-card-back`}
-              className="text-muted block text-[11px] font-medium"
+              className="text-muted block text-xs font-medium"
             >
               Back
             </label>

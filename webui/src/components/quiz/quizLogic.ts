@@ -655,7 +655,7 @@ export function scopeChipClass(
 // Fallbacks only used when a legacy payload has no server-provided label.
 const SCOPE_FALLBACK_LABELS: Partial<Record<SessionScopeKind, string>> = {
   full_course: "Full course",
-  mixed_sample: "Mixed sample",
+  mixed_sample: "Practice",
   multi_topic: "Multi-topic",
   single_topic: "Topic quiz",
   missed: "Missed practice",
@@ -667,7 +667,7 @@ const SCOPE_FALLBACK_LABELS: Partial<Record<SessionScopeKind, string>> = {
  * Format the human scope pill text for one recent session.
  *
  * The server's `scope_label` is authoritative (e.g. "Topic: Streams",
- * "Mixed sample (10/40)"); a deterministic fallback covers legacy or partial
+ * "10-question practice"); a deterministic fallback covers legacy or partial
  * payloads.
  *
  * Args:

@@ -180,7 +180,7 @@ export function ContinueCard({ target }: ContinueCardProps) {
 
           {hasProgress ? (
             <div className="mt-2.5 max-w-md">
-              <div className="mb-1 flex items-center justify-between gap-3 text-[11px] tabular-nums">
+              <div className="mb-1 flex items-center justify-between gap-3 text-xs tabular-nums">
                 <span className="text-muted truncate">
                   {hasTopicCount
                     ? topicCount === 0

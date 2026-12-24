@@ -122,7 +122,7 @@ export function TopicExtendQuestions({
       <form onSubmit={(event) => void onSubmit(event)} className="mt-3 space-y-2.5">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <div className="min-w-0 flex-1">
-            <label htmlFor={focusId} className="text-muted block text-[11px] font-medium">
+            <label htmlFor={focusId} className="text-muted block text-xs font-medium">
               Topic or focus
             </label>
             <input
@@ -138,7 +138,7 @@ export function TopicExtendQuestions({
             />
           </div>
           <div>
-            <label htmlFor={countId} className="text-muted block text-[11px] font-medium">
+            <label htmlFor={countId} className="text-muted block text-xs font-medium">
               Count
             </label>
             <select
@@ -173,7 +173,7 @@ export function TopicExtendQuestions({
             {busy ? "Generating…" : "Generate questions"}
           </button>
         </div>
-        <p className="text-faint text-[11px] leading-relaxed">
+        <p className="text-faint text-xs leading-relaxed">
           Adds questions to this course's quiz bank, focused on the topic or your own prompt.
         </p>
         {error ? (

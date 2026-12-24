@@ -129,7 +129,6 @@ export function MaterialCard({
   return (
     <section className="panel overflow-hidden">
       <div className="p-5 pb-0 sm:px-6">
-        <p className="eyebrow">Material</p>
         <h3 className="text-ink mt-1 text-base font-semibold">
           Add videos, PDF pages, audio, text, or articles
         </h3>

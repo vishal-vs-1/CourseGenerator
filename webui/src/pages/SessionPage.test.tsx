@@ -315,6 +315,12 @@ describe("SessionPage", () => {
     fireEvent.click(await screen.findByRole("radio", { name: /Option B/ }));
     expect(await screen.findByText("Not quite")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /Option A/ })).toBeDisabled();
+    // The wrong pick nudges; the tick is drawn on the right answer only.
+    expect(screen.getByRole("radio", { name: /Option B/ })).toHaveClass("animate-nudge");
+    expect(document.querySelectorAll(".tick-draw")).toHaveLength(1);
+    expect(
+      screen.getByRole("radio", { name: /Option A/ }).querySelector(".tick-draw"),
+    ).not.toBeNull();
     expect(screen.getByRole("link", { name: "Open notes" })).toHaveAttribute(
       "href",
       "/courses/c1?topic=t1",

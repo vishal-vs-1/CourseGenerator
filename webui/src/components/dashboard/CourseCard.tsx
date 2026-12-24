@@ -29,7 +29,6 @@ import {
   recordLastVisited,
 } from "../../courseTheme";
 import type { CourseSummary } from "../../types";
-import { CountUp } from "../motion";
 import { ProgressBar } from "../ui";
 import { CourseMenu } from "./CourseMenu";
 import { coverGradientFor, coverPresetKey } from "./coverPresets";
@@ -199,13 +198,13 @@ export function CourseCard({
         {hasChips ? (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {folder ? (
-              <span className="chip tint-neutral !px-2 !py-0 text-[10px]">
+              <span className="chip tint-neutral !px-2 !py-0 text-xs">
                 <Folder className="h-3 w-3" strokeWidth={1.9} aria-hidden="true" />
                 {folder}
               </span>
             ) : null}
             {state.processing ? (
-              <span className="chip tint-sky !px-2 !py-0 text-[10px]">
+              <span className="chip tint-sky !px-2 !py-0 text-xs">
                 <LoaderCircle
                   className="h-3 w-3 animate-spin"
                   strokeWidth={2}
@@ -215,7 +214,7 @@ export function CourseCard({
               </span>
             ) : null}
             {state.failedCount > 0 ? (
-              <span className="chip tint-rose !px-2 !py-0 text-[10px]">
+              <span className="chip tint-rose !px-2 !py-0 text-xs">
                 <AlertTriangle className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
                 {state.failedCount} failed
               </span>
@@ -237,7 +236,7 @@ export function CourseCard({
             </span>
             <span className="text-ink2 shrink-0 font-medium tabular-nums">
               {course.mastery_pct !== null ? (
-                <CountUp value={course.mastery_pct} suffix="% mastered" />
+                `${course.mastery_pct}% mastered`
               ) : (
                 "—"
               )}
@@ -246,7 +245,7 @@ export function CourseCard({
           <ProgressBar pct={completedPct} />
         </div>
 
-        <div className="text-muted mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tabular-nums">
+        <div className="text-muted mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums">
           <span
             className={
               course.full_quiz_best_score !== null ? "text-ink2 font-medium" : undefined
@@ -274,7 +273,7 @@ export function CourseCard({
           ) : null}
         </div>
 
-        <div className="text-muted mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tabular-nums">
+        <div className="text-muted mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums">
           {remainingLabel ? (
             <>
               <span className="inline-flex items-center gap-1">

@@ -291,7 +291,7 @@ export function ExportMenu({ courseId, courseTitle }: ExportMenuProps) {
                 {courseTitle}
               </p>
             ) : null}
-            <p className="text-faint mt-0.5 text-[11px] leading-relaxed">
+            <p className="text-faint mt-0.5 text-xs leading-relaxed">
               Downloads save to your computer. Use the printable HTML to save as PDF.
             </p>
           </div>
@@ -307,7 +307,7 @@ export function ExportMenu({ courseId, courseTitle }: ExportMenuProps) {
                   />
                   <span className="min-w-0">
                     <span className="text-ink block text-xs font-medium">{item.label}</span>
-                    <span className="text-muted mt-0.5 block text-[11px] leading-snug">
+                    <span className="text-muted mt-0.5 block text-xs leading-snug">
                       {item.description}
                     </span>
                   </span>

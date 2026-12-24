@@ -103,7 +103,7 @@ function PlaylistNewItem({ item }: { item: PlaylistItem }) {
         <p className="text-ink line-clamp-2 text-xs leading-snug font-medium" title={title}>
           {title}
         </p>
-        <p className="text-muted mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums">
+        <p className="text-muted mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums">
           <span>#{item.index + 1}</span>
           {duration ? (
             <span className="inline-flex items-center gap-1">
@@ -263,7 +263,6 @@ export function PlaylistSyncPanel({ courseId, onToast }: PlaylistSyncPanelProps)
     <section className="panel overflow-hidden" aria-label="Playlist sync">
       <div className="flex flex-wrap items-start gap-3 px-4 py-4 sm:px-5">
         <div className="min-w-0 flex-1">
-          <p className="eyebrow">Playlist sync</p>
           <h3 className="text-ink mt-1 text-base font-semibold">Check saved playlists</h3>
           <p className="text-muted mt-1 text-xs leading-relaxed">
             Re-check saved YouTube playlists for videos added after you first selected them.
@@ -352,7 +351,7 @@ export function PlaylistSyncPanel({ courseId, onToast }: PlaylistSyncPanelProps)
                     <p className="text-muted mt-0.5 truncate text-xs" title={playlist.url}>
                       {playlist.url}
                     </p>
-                    <p className="text-faint mt-0.5 text-[11px]">
+                    <p className="text-faint mt-0.5 text-xs">
                       Last checked:{" "}
                       <time
                         dateTime={playlist.last_checked_at ?? undefined}

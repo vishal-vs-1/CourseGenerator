@@ -410,7 +410,7 @@ export function CourseMenu({
               >
                 <label
                   htmlFor={renameInputId}
-                  className="text-muted block text-[11px] font-semibold"
+                  className="text-muted block text-xs font-semibold"
                 >
                   Rename course
                 </label>
@@ -428,7 +428,7 @@ export function CourseMenu({
                   disabled={busy}
                 />
                 {renameError ? (
-                  <p role="alert" className="text-roseink mt-1 text-[11px]">
+                  <p role="alert" className="text-roseink mt-1 text-xs">
                     {renameError}
                   </p>
                 ) : null}
@@ -465,7 +465,7 @@ export function CourseMenu({
               >
                 <label
                   htmlFor={folderInputId}
-                  className="text-muted block text-[11px] font-semibold"
+                  className="text-muted block text-xs font-semibold"
                 >
                   Move to folder
                 </label>
@@ -489,11 +489,11 @@ export function CourseMenu({
                     <option key={name} value={name} />
                   ))}
                 </datalist>
-                <p className="text-muted mt-1 text-[11px] leading-snug">
+                <p className="text-muted mt-1 text-xs leading-snug">
                   Leave empty to remove the folder.
                 </p>
                 {folderError ? (
-                  <p role="alert" className="text-roseink mt-1 text-[11px]">
+                  <p role="alert" className="text-roseink mt-1 text-xs">
                     {folderError}
                   </p>
                 ) : null}
@@ -537,7 +537,7 @@ export function CourseMenu({
                 className="bg-rosebg/60 rounded-lg p-2"
               >
                 <p className="text-ink px-0.5 text-xs font-semibold">Delete this course?</p>
-                <p className="text-muted mt-0.5 px-0.5 text-[11px] leading-snug">
+                <p className="text-muted mt-0.5 px-0.5 text-xs leading-snug">
                   This removes its sources, notes, and quiz history.
                 </p>
                 <div className="mt-2 flex items-center gap-1.5">
@@ -684,7 +684,7 @@ export function CourseMenu({
 
                 {/* Cover color swatches stay compact and directly clickable. */}
                 <div className="px-1.5 pt-1 pb-1.5">
-                  <p className="text-muted px-1 text-[10px] font-semibold tracking-[0.08em] uppercase">
+                  <p className="text-muted px-1 text-xs font-semibold">
                     Cover color
                   </p>
                   <div
@@ -699,7 +699,7 @@ export function CourseMenu({
                       title="Auto"
                       disabled={busy}
                       onClick={() => void runUpdate({ cover_color: null })}
-                      className={`inline-flex h-5 items-center rounded-full border px-1.5 text-[10px] font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                      className={`inline-flex h-5 items-center rounded-full border px-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
                         !activePreset
                           ? "border-accent bg-accentsoft text-accentink"
                           : "border-line text-muted hover:bg-hover hover:text-ink"

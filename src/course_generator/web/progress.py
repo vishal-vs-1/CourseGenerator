@@ -147,7 +147,7 @@ def classify_session_scope(
         }
     return {
         "scope_kind": "mixed_sample",
-        "scope_label": f"Mixed sample ({total}/{question_count})",
+        "scope_label": f"{total}-question practice",
         "topic_ids": [],
         "mode": mode,
     }

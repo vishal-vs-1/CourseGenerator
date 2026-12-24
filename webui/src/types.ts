@@ -132,7 +132,7 @@ export interface GenerationInfo {
   sources_processed: number;
   sources_failed: number;
   sources_outdated: number;
-  /** Manually edited notes that incremental builds preserve; regenerate overwrites. */
+  /** Manually edited notes; every build keeps them. */
   manual_notes: number;
   needs_rebuild: boolean;
 }
@@ -377,6 +377,15 @@ export interface ModelCatalogItem {
   vision: boolean;
   free: boolean;
   context: number | null;
+}
+
+/** One optional tool from `GET /api/setup`. */
+export interface SetupItem {
+  key: string;
+  label: string;
+  needed_for: string;
+  installed: boolean;
+  fix: string;
 }
 
 export interface AsrModelStatus {

@@ -123,7 +123,7 @@ export function LibraryToolbar({
   refreshDisabled = false,
 }: LibraryToolbarProps) {
   const chipBase =
-    "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition";
+    "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition";
   return (
     <>
       <div
@@ -149,7 +149,7 @@ export function LibraryToolbar({
             >
               {option.label}
               {typeof count === "number" ? (
-                <span aria-hidden="true" className="text-[10px] tabular-nums opacity-70">
+                <span aria-hidden="true" className="text-xs tabular-nums opacity-70">
                   {count}
                 </span>
               ) : null}
@@ -164,7 +164,7 @@ export function LibraryToolbar({
           role="group"
           aria-label="Filter by folder"
         >
-          <span className="text-faint inline-flex items-center gap-1 text-[11px] font-medium">
+          <span className="text-faint inline-flex items-center gap-1 text-xs font-medium">
             <Folder className="h-3 w-3" strokeWidth={1.9} aria-hidden="true" />
             Folders
           </span>

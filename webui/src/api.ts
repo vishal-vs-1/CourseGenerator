@@ -32,6 +32,7 @@ import type {
   SourceItem,
   TopicReferencesPayload,
   UsageSummary,
+  SetupItem,
 } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -517,6 +518,7 @@ export const api = {
       model,
       ...(thinking !== undefined ? { thinking } : {}),
     }),
+  setupItems: () => request<{ items: SetupItem[] }>("/api/setup"),
   asrModelStatus: () => request<AsrModelStatus>("/api/asr/model/status"),
   downloadAsrModel: () => json<AsrModelStatus>("/api/asr/model/download", {}),
 };

@@ -111,7 +111,7 @@ export function ReportQuestionButton({
         {state === "error" ? "Report failed — retry" : "Report"}
       </button>
       {state === "error" && error ? (
-        <span role="alert" className="text-roseink text-[11px]">
+        <span role="alert" className="text-roseink text-xs">
           {error}
         </span>
       ) : null}

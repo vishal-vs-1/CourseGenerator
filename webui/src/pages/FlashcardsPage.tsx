@@ -439,7 +439,6 @@ export default function FlashcardsPage() {
       <BackToCourse courseId={courseId} />
 
       <header>
-        <p className="eyebrow">Flashcards</p>
         <h1 className="text-ink mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
           {courseTitle || "Course"}
         </h1>
@@ -607,7 +606,7 @@ export default function FlashcardsPage() {
                   className={`${meta.tint} rounded-lg border px-3 py-2 text-center`}
                 >
                   <p className="text-lg font-semibold tabular-nums">{tally[rating]}</p>
-                  <p className="text-[11px] font-medium">{meta.label}</p>
+                  <p className="text-xs font-medium">{meta.label}</p>
                 </div>
               );
             })}
@@ -703,7 +702,7 @@ export default function FlashcardsPage() {
                       style={{ backfaceVisibility: "hidden", WebkitBackfaceVisibility: "hidden" }}
                       aria-hidden={flipped}
                     >
-                      <div className="text-muted flex items-center justify-between gap-2 text-[11px] font-semibold tracking-[0.08em] uppercase">
+                      <div className="text-muted flex items-center justify-between gap-2 text-xs font-semibold">
                         <span>Question</span>
                         <span className="text-faint flex items-center gap-1.5 normal-case tracking-normal">
                           <Eye className="h-3.5 w-3.5" strokeWidth={1.7} aria-hidden="true" />
@@ -729,7 +728,7 @@ export default function FlashcardsPage() {
                       }}
                       aria-hidden={!flipped}
                     >
-                      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold tracking-[0.08em] uppercase">
+                      <div className="flex items-center justify-between gap-2 text-xs font-semibold">
                         <span className="text-accentink">Answer</span>
                         <span className="text-faint flex items-center gap-1.5 normal-case tracking-normal">
                           <EyeOff className="h-3.5 w-3.5" strokeWidth={1.7} aria-hidden="true" />
@@ -782,7 +781,7 @@ export default function FlashcardsPage() {
                               <span className="kbd">{meta.key}</span>
                               {meta.label}
                             </span>
-                            <span className="text-[11px] font-normal opacity-80">{meta.hint}</span>
+                            <span className="text-xs font-normal opacity-80">{meta.hint}</span>
                           </button>
                         );
                       })}

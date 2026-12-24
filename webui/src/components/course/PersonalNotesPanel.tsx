@@ -179,7 +179,6 @@ export function PersonalNotesPanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="eyebrow">Personal</p>
           <h3
             id={`${inputId}-title`}
             className="text-ink mt-0.5 flex items-center gap-1.5 text-sm font-semibold"
@@ -194,18 +193,18 @@ export function PersonalNotesPanel({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {saving ? (
-            <span className="text-muted inline-flex items-center gap-1.5 text-[11px]" role="status">
+            <span className="text-muted inline-flex items-center gap-1.5 text-xs" role="status">
               <Spinner className="h-3 w-3" /> Saving…
             </span>
           ) : saveError ? (
-            <span className="text-roseink text-[11px] font-medium">Save failed</span>
+            <span className="text-roseink text-xs font-medium">Save failed</span>
           ) : savedNotice && !dirty ? (
-            <span className="text-greenink inline-flex items-center gap-1 text-[11px] font-medium" role="status">
+            <span className="text-greenink inline-flex items-center gap-1 text-xs font-medium" role="status">
               <Check className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
               Saved
             </span>
           ) : dirty && !loading && !loadError ? (
-            <span className="text-muted text-[11px]">Unsaved changes</span>
+            <span className="text-muted text-xs">Unsaved changes</span>
           ) : null}
           <button
             type="button"
@@ -272,7 +271,7 @@ export function PersonalNotesPanel({
               </button>
             </div>
           ) : null}
-          <p className="text-faint mt-2 text-[11px] leading-relaxed">
+          <p className="text-faint mt-2 text-xs leading-relaxed">
             Saved automatically for this topic. Your notes stay separate from the generated lesson.
           </p>
         </>

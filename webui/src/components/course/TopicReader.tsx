@@ -531,7 +531,7 @@ export function TopicReader({
                 {topicQuizCount !== undefined ? ` (${topicQuizCount})` : ""}
               </button>
               {topicQuizCount === 0 ? (
-                <span className="text-muted text-[10px]">
+                <span className="text-muted text-xs">
                   No questions for this topic yet.
                 </span>
               ) : null}

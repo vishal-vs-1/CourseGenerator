@@ -75,6 +75,24 @@ function CheckIcon({ className = "" }: { className?: string }) {
   );
 }
 
+/** Check mark for the right answer: the tick draws itself inside the circle. */
+function DrawnCheck() {
+  return (
+    <svg viewBox="0 0 20 20" className="text-greenink h-5 w-5" fill="none" aria-hidden="true">
+      <circle cx="10" cy="10" r="8" fill="currentColor" opacity="0.18" />
+      <path
+        className="tick-draw"
+        d="m6.3 10.4 2.5 2.5 5-5.4"
+        pathLength={1}
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 /** Cross glyph for incorrect picks. */
 function CrossIcon({ className = "" }: { className?: string }) {
   return (
@@ -688,7 +706,9 @@ export default function SessionPage() {
                         aria-checked={isChosen}
                         disabled={isRevealed}
                         onClick={() => chooseOption(question.id, option)}
-                        className={`relative flex min-h-11 w-full items-center gap-3 rounded-lg border px-4 py-3 text-left text-[15px] transition-[border-color,background-color,color,box-shadow,opacity] duration-200 disabled:cursor-default ${optionState}`}
+                        className={`relative flex min-h-11 w-full items-center gap-3 rounded-lg border px-4 py-3 text-left text-[15px] transition-[border-color,background-color,color,box-shadow,opacity] duration-200 disabled:cursor-default ${optionState} ${
+                          isWrongPick ? "animate-nudge" : ""
+                        }`}
                       >
                         {/* Spring-drawn ring confirms the pick without shifting layout. */}
                         {isChosen && !isRevealed ? (
@@ -710,7 +730,7 @@ export default function SessionPage() {
                           />
                         ) : null}
                         <span
-                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold transition-colors duration-200 ${badgeState} ${
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-bold transition-colors duration-200 ${badgeState} ${
                             isChosen && !isRevealed && !reduceMotion ? "animate-pop" : ""
                           }`}
                         >
@@ -724,7 +744,7 @@ export default function SessionPage() {
                             animate={{ scale: 1, opacity: 1 }}
                             transition={springPop}
                           >
-                            <CheckIcon className="text-greenink h-4 w-4" />
+                            <DrawnCheck />
                           </motion.span>
                         ) : isRevealed && isWrongPick ? (
                           <motion.span
@@ -878,7 +898,7 @@ export default function SessionPage() {
               )}
             </div>
             <p
-              className="text-faint mt-2 flex flex-wrap items-center justify-center gap-1.5 text-[11px]"
+              className="text-faint mt-2 flex flex-wrap items-center justify-center gap-1.5 text-xs"
               aria-hidden="true"
             >
               <span className="kbd">←</span>
@@ -928,7 +948,7 @@ export default function SessionPage() {
         </p>
         <dl className="mt-4 grid grid-cols-3 gap-2 text-center">
           <div className="border-line bg-surface2/60 rounded-lg border p-3">
-            <dt className="text-faint text-[11px] font-medium tracking-wide uppercase">
+            <dt className="text-faint text-xs font-medium">
               Answered
             </dt>
             <dd
@@ -939,7 +959,7 @@ export default function SessionPage() {
             </dd>
           </div>
           <div className="border-line bg-surface2/60 rounded-lg border p-3">
-            <dt className="text-faint text-[11px] font-medium tracking-wide uppercase">
+            <dt className="text-faint text-xs font-medium">
               Unanswered
             </dt>
             <dd
@@ -952,7 +972,7 @@ export default function SessionPage() {
             </dd>
           </div>
           <div className="border-line bg-surface2/60 rounded-lg border p-3">
-            <dt className="text-faint text-[11px] font-medium tracking-wide uppercase">
+            <dt className="text-faint text-xs font-medium">
               Flagged
             </dt>
             <dd

@@ -95,14 +95,14 @@ export function QuestionNavigator({
       >
         <div className="flex items-center justify-between gap-2">
           <p className="eyebrow">Question map</p>
-          <span className="text-faint text-[11px] tabular-nums">
+          <span className="text-faint text-xs tabular-nums">
             {currentIndex + 1} / {questions.length}
           </span>
         </div>
 
         <dl className="mt-3 grid grid-cols-3 gap-1.5 text-center">
           <div className="border-line bg-surface2/60 rounded-md border px-1.5 py-1.5">
-            <dt className="text-faint text-[10px] font-medium tracking-wide uppercase">
+            <dt className="text-faint text-xs font-medium">
               Answered
             </dt>
             <dd
@@ -113,7 +113,7 @@ export function QuestionNavigator({
             </dd>
           </div>
           <div className="border-line bg-surface2/60 rounded-md border px-1.5 py-1.5">
-            <dt className="text-faint text-[10px] font-medium tracking-wide uppercase">
+            <dt className="text-faint text-xs font-medium">
               Remaining
             </dt>
             <dd
@@ -124,7 +124,7 @@ export function QuestionNavigator({
             </dd>
           </div>
           <div className="border-line bg-surface2/60 rounded-md border px-1.5 py-1.5">
-            <dt className="text-faint text-[10px] font-medium tracking-wide uppercase">
+            <dt className="text-faint text-xs font-medium">
               Flagged
             </dt>
             <dd

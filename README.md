@@ -59,7 +59,7 @@ stay in a local SQLite database and `data/` directory; only LLM calls go to
   text/Markdown) with drag-drop auto-detection, title suggestions, duplicate
   detection, PDF page ranges, optional video captions, local previews, and
   YouTube playlist handoff to the selection screen (which shows total and
-  selected duration). Clean slate/indigo light and dark themes pair shared
+  selected duration). Warm paper and ink-blue light and dark themes pair shared
   Framer Motion primitives with semantic/danger tokens, touch-sized controls,
   reduced-motion support, and a `?` keyboard shortcut reference. The course
   workspace uses **Learn / Materials / Generate / Practice / More** tabs, while
@@ -80,8 +80,8 @@ stay in a local SQLite database and `data/` directory; only LLM calls go to
   **Generate** tab and status strip, which show failed source titles/errors with
   targeted retry, current stage, elapsed/ETA timing, and live notes refresh while
   a build runs. Background builds stream SSE progress (with fallback polling),
-  support cancel, persist history, track token usage, and warn before Regenerate
-  overwrites manually edited notes. JSON backup
+  support cancel, persist history, and track token usage. Regenerate keeps edited
+  notes and answered questions. JSON backup
   (`course-generator-dump/2`) restores course content, bookmarks, session result
   snapshots/navigator state, and learner data (highlights, personal notes,
   completions, custom flashcards, ratings, saved playlists, library settings),
@@ -111,6 +111,9 @@ stay in a local SQLite database and `data/` directory; only LLM calls go to
   - Tesseract for Visual OCR over video frames and scanned PDF pages
 - An **OpenCode Zen API key** (the only supported AI provider) and a model
   selected in Global Settings — see [AI API key](#ai-api-key-opencode-zen-only)
+
+Settings → **Gateway & Models** → **Optional tools** shows which of these are
+missing on your computer and the command that installs each one.
 
 Python extras in `pyproject.toml`:
 
@@ -211,9 +214,8 @@ Pop-Location
 
 The default backend suite runs offline (no network, ffmpeg, GPU, or yt-dlp);
 live cases are marked `integration` and skipped by default. Frontend tests run
-in jsdom with no backend or network. Current default suites: backend
-`502 passed, 2 deselected`; frontend `32 files, 295 tests`; `ruff` and `mypy`
-clean. Rebuild the SPA with `npm run build` after any change under `webui/`.
+in jsdom with no backend or network. All of these must pass before a change is
+done. Rebuild the SPA with `npm run build` after any change under `webui/`.
 The built SPA is generated locally into `src/course_generator/web/static/spa/`
 and is not committed.
 

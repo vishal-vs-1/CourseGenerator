@@ -717,7 +717,7 @@ function NoteTab({ courseId, topicId, note, onMutated }: NoteTabProps) {
             placeholder="One key point per line"
             disabled={saving}
           />
-          <p className="text-faint mt-1 text-[11px]">One key point per line.</p>
+          <p className="text-faint mt-1 text-xs">One key point per line.</p>
         </div>
       </div>
 
@@ -725,7 +725,7 @@ function NoteTab({ courseId, topicId, note, onMutated }: NoteTabProps) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h5 className="text-ink text-xs font-semibold">Sections</h5>
-            <p className="text-muted mt-0.5 text-[11px]">
+            <p className="text-muted mt-0.5 text-xs">
               Structured explanation blocks; Markdown is supported in bodies.
             </p>
           </div>
@@ -798,7 +798,7 @@ function NoteTab({ courseId, topicId, note, onMutated }: NoteTabProps) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h5 className="text-ink text-xs font-semibold">Worked examples</h5>
-            <p className="text-muted mt-0.5 text-[11px]">
+            <p className="text-muted mt-0.5 text-xs">
               Concrete examples that reinforce the note.
             </p>
           </div>
@@ -1010,7 +1010,7 @@ function QuestionCard({ question, index, onSave, onDelete }: QuestionCardProps) 
           </span>
         ) : null}
         {question.edited ? <span className="chip tint-neutral">Edited</span> : null}
-        {dirty ? <span className="text-faint ml-auto text-[11px]">Unsaved changes</span> : null}
+        {dirty ? <span className="text-faint ml-auto text-xs">Unsaved changes</span> : null}
       </div>
 
       {error ? (
@@ -1056,7 +1056,7 @@ function QuestionCard({ question, index, onSave, onDelete }: QuestionCardProps) 
           placeholder="One option per line"
           disabled={busy}
         />
-        <p className="text-faint mt-1 text-[11px] leading-relaxed">
+        <p className="text-faint mt-1 text-xs leading-relaxed">
           {question.type === "mcq"
             ? "Enter at least two options, one per line. The answer must exactly match one of them."
             : "Leave blank for short-answer questions."}
@@ -1081,7 +1081,7 @@ function QuestionCard({ question, index, onSave, onDelete }: QuestionCardProps) 
           disabled={busy}
         />
         {question.type === "mcq" ? (
-          <p className="text-faint mt-1 text-[11px] leading-relaxed">
+          <p className="text-faint mt-1 text-xs leading-relaxed">
             MCQ answer must match one of the options exactly.
           </p>
         ) : null}
@@ -1110,7 +1110,7 @@ function QuestionCard({ question, index, onSave, onDelete }: QuestionCardProps) 
         <div>
           <label
             htmlFor={`question-difficulty-${question.id}`}
-            className="text-muted block text-[11px] font-medium"
+            className="text-muted block text-xs font-medium"
           >
             Difficulty
           </label>
@@ -1218,7 +1218,7 @@ function DiffColumn({
       <header className="flex flex-wrap items-center gap-2">
         <span className={`chip ${proposed ? "tint-indigo" : "tint-neutral"}`}>{title}</span>
         {proposed ? (
-          <span className="text-faint text-[11px]">Preview — not saved yet</span>
+          <span className="text-faint text-xs">Preview — not saved yet</span>
         ) : null}
       </header>
       <div className="mt-3 space-y-3">
@@ -1703,7 +1703,6 @@ export function CurationPanel({
           >
         <header className="border-line flex items-start gap-3 border-b px-4 py-4 sm:px-6">
           <div className="min-w-0 flex-1">
-            <p className="eyebrow">Curation</p>
             <h2 id="curation-panel-title" className="text-ink mt-0.5 text-lg font-semibold">
               Edit course content
             </h2>
@@ -1733,7 +1732,7 @@ export function CurationPanel({
           <div className="min-w-[12rem] flex-1 sm:max-w-xs">
             <label
               htmlFor="curation-topic-select"
-              className="text-muted block text-[11px] font-medium"
+              className="text-muted block text-xs font-medium"
             >
               Topic
             </label>
@@ -1932,7 +1931,7 @@ export function CurationPanel({
                     </div>
                   )}
 
-                  <p className="text-faint text-[11px] leading-relaxed">
+                  <p className="text-faint text-xs leading-relaxed">
                     Multiple-choice answers must exactly match one of the options. Deleting a
                     question also removes it from practice sessions that freeze it.
                   </p>

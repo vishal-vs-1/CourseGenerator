@@ -79,8 +79,8 @@ export function BuildStepper({ progress, compact = false }: BuildStepperProps) {
     <div className={compact ? "space-y-1.5" : "space-y-2.5"}>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
         <span className="text-ink2 flex min-w-0 items-center gap-1.5">
-          <span className="text-muted shrink-0 text-[10px] font-semibold tracking-wide uppercase">
-            AI generation
+          <span className="text-muted shrink-0 text-xs font-semibold">
+            Building
           </span>
           <span className="text-faint hidden shrink-0 sm:inline" aria-hidden="true">
             ·
@@ -95,14 +95,14 @@ export function BuildStepper({ progress, compact = false }: BuildStepperProps) {
       </div>
       {stageLabel && statusText !== stageLabel ? (
         <p
-          className={`text-muted truncate ${compact ? "text-[11px]" : "text-xs"}`}
+          className={`text-muted truncate ${compact ? "text-xs" : "text-xs"}`}
           title={statusText}
         >
           {statusText}
         </p>
       ) : null}
       <ProgressBar pct={progress.percent} />
-      <div className="text-muted flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums">
+      <div className="text-muted flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums">
         <span title="Elapsed time since the build started">Elapsed {elapsed ?? "--:--"}</span>
         {running ? (
           <>
@@ -122,8 +122,8 @@ export function BuildStepper({ progress, compact = false }: BuildStepperProps) {
         ) : null}
       </div>
       <ol
-        className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 ${compact ? "text-[10px]" : "text-[11px]"}`}
-        aria-label="AI generation stages"
+        className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 ${compact ? "text-xs" : "text-xs"}`}
+        aria-label="Build stages"
       >
         {progress.steps.map((step, index) => {
           const isFailed = failed && index === lastActiveIndex;
@@ -143,7 +143,7 @@ export function BuildStepper({ progress, compact = false }: BuildStepperProps) {
               aria-current={step.state === "running" && !isFailed ? "step" : undefined}
             >
               <span
-                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-current text-[9px] leading-none ${
+                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-current text-xs leading-none ${
                   step.state === "running" && !isFailed ? "bg-accentsoft" : ""
                 }`}
               >

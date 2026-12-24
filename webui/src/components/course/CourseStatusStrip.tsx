@@ -62,8 +62,8 @@ const RECOVERY_COPY: Record<RecoveryKind, { title: string; body: string; chip: s
     chip: "tint-sky",
   },
   generic: {
-    title: "Source processing failed",
-    body: "These sources stopped while processing and are skipped by AI generation. Check each source's error below, fix the cause, then retry only the failed sources.",
+    title: "Some material could not be read",
+    body: "These sources are left out of the course for now. Fix the error shown for each one, then retry them.",
     chip: "tint-rose",
   },
 };
@@ -106,7 +106,7 @@ function RecoveryCard({
         {group.sources.map((source) => (
           <li
             key={source.id}
-            className="border-line bg-surface2/60 rounded-md border px-2.5 py-1.5 text-[11px] leading-relaxed"
+            className="border-line bg-surface2/60 rounded-md border px-2.5 py-1.5 text-xs leading-relaxed"
           >
             <p className="text-ink2 truncate font-medium" title={source.title}>
               {source.title}
@@ -227,9 +227,9 @@ export function CourseStatusStrip({
         <div className="tint-indigo rounded-xl border px-4 py-3" role="status" aria-live="polite">
           <div className="flex flex-wrap items-center gap-2">
             <Spinner className="h-4 w-4 shrink-0" />
-            <span className="chip tint-indigo shrink-0 !py-0.5 text-[10px]">
+            <span className="chip tint-indigo shrink-0 !py-0.5 text-xs">
               <Sparkles className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-              AI generation
+              Building
             </span>
             <span className="min-w-0 text-sm font-semibold">
               {progress?.mode === "regenerate" ? "Regenerating course" : "Building course"}
@@ -265,7 +265,7 @@ export function CourseStatusStrip({
             {progress ? (
               <BuildStepper progress={progress} compact />
             ) : (
-              <p className="text-xs opacity-80">Starting AI generation…</p>
+              <p className="text-xs opacity-80">Starting the build…</p>
             )}
           </div>
         </div>
@@ -276,15 +276,15 @@ export function CourseStatusStrip({
           className="border-line bg-surface flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-4 py-2.5 text-sm"
           role="status"
         >
-          <span className="chip tint-sky shrink-0 !py-0.5 text-[10px]">Source processing</span>
+          <span className="chip tint-sky shrink-0 !py-0.5 text-xs">Your material</span>
           <span className="text-ink font-medium tabular-nums">
             {allReady
-              ? `All ${totalSources} source${totalSources === 1 ? "" : "s"} ready for AI generation`
-              : `${readyCount} of ${totalSources} source${totalSources === 1 ? "" : "s"} ready for AI generation`}
+              ? `All ${totalSources} source${totalSources === 1 ? "" : "s"} ready`
+              : `${readyCount} of ${totalSources} source${totalSources === 1 ? "" : "s"} ready`}
           </span>
           {processingCount > 0 ? (
             <span className="text-muted inline-flex items-center gap-1.5 text-xs">
-              <Spinner className="h-3 w-3" /> {processingCount} processing…
+              <Spinner className="h-3 w-3" /> reading {processingCount}…
             </span>
           ) : null}
           {deadSources.length > 0 ? (
@@ -302,7 +302,7 @@ export function CourseStatusStrip({
               className={`chip transition ${
                 autoBuild ? "tint-indigo" : "hover:text-ink"
               }`}
-              title="Start AI generation automatically once the processing sources finish"
+              title="Start the build as soon as your material is ready"
             >
               {autoBuild ? (
                 <Check className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -320,17 +320,16 @@ export function CourseStatusStrip({
             onClick={onBuildNow}
             title={
               buildDisabled
-                ? "Wait until at least one source finishes processing before generating."
-                : "Run AI generation with the selected model"
+                ? "Wait until at least one source is ready."
+                : "Build the course with the selected model"
             }
           >
             {buildBusy ? <Spinner className="h-3.5 w-3.5" /> : null}
             {actionLabel}
           </button>
           {processingCount > 0 && !allReady ? (
-            <p className="text-faint w-full text-[11px] leading-relaxed">
-              Source processing (download, transcript/OCR, extraction) finishes first; AI
-              generation then writes notes and quiz.
+            <p className="text-faint w-full text-xs leading-relaxed">
+              Your material is read first. After that, the notes and quiz are written.
             </p>
           ) : null}
         </div>

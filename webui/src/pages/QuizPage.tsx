@@ -378,7 +378,7 @@ export default function QuizPage() {
                     label: (
                       <>
                         <span>{item.label}</span>
-                        <span className="text-faint text-[11px] font-medium tabular-nums">
+                        <span className="text-faint text-xs font-medium tabular-nums">
                           {selectedCounts[item.key]}
                         </span>
                       </>
@@ -387,7 +387,7 @@ export default function QuizPage() {
                 />
               </div>
               <p className="text-muted mt-2 text-xs leading-relaxed">{activeMode.hint}</p>
-              <p className="text-faint mt-1 text-[11px] leading-relaxed">
+              <p className="text-faint mt-1 text-xs leading-relaxed">
                 Question counts and All eligible reflect the selected topics below
                 {selectedTopicCount < availableTopics.length
                   ? ` (${selectedTopicCount} of ${availableTopics.length} selected).`
@@ -501,14 +501,14 @@ export default function QuizPage() {
                 </div>
               </div>
               {progress && weakIds.length === 0 ? (
-                <p className="text-faint mt-1.5 text-[11px] leading-relaxed">
+                <p className="text-faint mt-1.5 text-xs leading-relaxed">
                   No weak topics yet — topics appear here once you have answered questions and
                   scored below 90%.
                 </p>
               ) : null}
               {topicNotice ? (
                 <p
-                  className="text-muted mt-1.5 text-[11px] leading-relaxed"
+                  className="text-muted mt-1.5 text-xs leading-relaxed"
                   role="status"
                   aria-live="polite"
                 >
@@ -553,7 +553,7 @@ export default function QuizPage() {
                             <span className="min-w-0 truncate">{topic.title}</span>
                             {tp && tp.topic_quiz_best_score !== null ? (
                               <span
-                                className="chip tint-indigo shrink-0 !px-1.5 !py-0 !text-[10px]"
+                                className="chip tint-indigo shrink-0 !px-1.5 !py-0 !text-xs"
                                 title="Best score on a quiz limited to this topic"
                               >
                                 Quiz {tp.topic_quiz_best_score}%
@@ -562,7 +562,7 @@ export default function QuizPage() {
                           </span>
                           {tp && tpPct !== null ? (
                             <span
-                              className={`mt-0.5 flex items-center gap-0.5 text-[11px] tabular-nums ${
+                              className={`mt-0.5 flex items-center gap-0.5 text-xs tabular-nums ${
                                 tpPct === 100
                                   ? "text-greenink font-medium"
                                   : tpWeak
@@ -673,7 +673,7 @@ export default function QuizPage() {
                     )}
                     {progress.mixed_sample_count > 0 ? (
                       <p className="text-muted border-line mt-2 border-t pt-2 text-xs leading-relaxed tabular-nums">
-                        Mixed samples: Avg {progress.mixed_sample_avg_score ?? "—"}% across{" "}
+                        Short practice: average {progress.mixed_sample_avg_score ?? "—"}% across{" "}
                         {progress.mixed_sample_count} quick{" "}
                         {progress.mixed_sample_count === 1 ? "quiz" : "quizzes"}
                       </p>
@@ -749,13 +749,13 @@ export default function QuizPage() {
                               {formatSessionScore(session)}
                             </span>
                             <span
-                              className={`chip ${scopeChipClass(session.scope_kind)} max-w-full min-w-0 !px-2 !py-0 !text-[10px]`}
+                              className={`chip ${scopeChipClass(session.scope_kind)} max-w-full min-w-0 !px-2 !py-0 !text-xs`}
                               title={scopePillLabel(session)}
                             >
                               <span className="truncate">{scopePillLabel(session)}</span>
                             </span>
                           </div>
-                          <p className="text-faint mt-0.5 text-[11px]">
+                          <p className="text-faint mt-0.5 text-xs">
                             {formatWhen(session.created_at)}
                           </p>
                         </div>

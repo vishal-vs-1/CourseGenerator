@@ -53,7 +53,6 @@ export function CourseMetadataCard({ detail }: CourseMetadataCardProps) {
     <section className="panel p-5 sm:p-6" aria-labelledby="course-details-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="eyebrow">Course details</p>
           <h3 id="course-details-title" className="text-ink mt-1 text-base font-semibold">
             {detail.course.title}
           </h3>
@@ -66,7 +65,7 @@ export function CourseMetadataCard({ detail }: CourseMetadataCardProps) {
       <dl className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         {items.map(([label, value]) => (
           <div key={label} className="border-line bg-surface2/50 rounded-lg border px-3.5 py-3">
-            <dt className="text-muted text-[11px]">{label}</dt>
+            <dt className="text-muted text-xs">{label}</dt>
             <dd className="text-ink mt-0.5 text-sm font-semibold break-words">{value}</dd>
           </div>
         ))}
@@ -76,7 +75,7 @@ export function CourseMetadataCard({ detail }: CourseMetadataCardProps) {
           <Settings className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
           Global Settings
         </Link>
-        <span className="text-muted text-[11px] leading-relaxed">
+        <span className="text-muted text-xs leading-relaxed">
           Models, Speech-to-Text, data locations, and usage live in Global Settings.
         </span>
       </div>

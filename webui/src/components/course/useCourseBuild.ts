@@ -340,7 +340,7 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
       onBuildClick("build");
     } else {
       notify(
-        "Source processing failed — use the recovery card above to fix it, then retry.",
+        "Some material could not be read. Fix the error shown above, then retry.",
         "error",
       );
     }

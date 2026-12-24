@@ -393,7 +393,7 @@ export function MasteryRing({
         <defs>
           <linearGradient id={`ring-${gradientId}`} x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor="var(--accent)" />
-            <stop offset="100%" stopColor="var(--accent2)" />
+            <stop offset="100%" stopColor="var(--accent-2)" />
           </linearGradient>
         </defs>
         <circle
@@ -423,7 +423,7 @@ export function MasteryRing({
           {label ?? (value === null ? "—" : `${Math.round(pct)}%`)}
         </span>
         {sublabel ? (
-          <span className="text-muted mt-0.5 text-[10px] leading-tight">{sublabel}</span>
+          <span className="text-muted mt-0.5 text-xs leading-tight">{sublabel}</span>
         ) : null}
       </div>
     </div>
@@ -458,7 +458,7 @@ export function SlidingPill<T extends string>({
   size?: "sm" | "md";
 }) {
   const id = useId();
-  const padding = size === "sm" ? "px-2.5 py-1 text-[11px]" : "px-3 py-1.5 text-xs";
+  const padding = size === "sm" ? "px-2.5 py-1 text-xs" : "px-3 py-1.5 text-xs";
   return (
     <LayoutGroup id={`pill-${id}`}>
       <div

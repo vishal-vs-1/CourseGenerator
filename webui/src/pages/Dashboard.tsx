@@ -624,7 +624,6 @@ export default function Dashboard() {
     <div className="space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="eyebrow">Library</p>
           <h1 className="text-ink mt-0.5 text-2xl font-semibold tracking-tight sm:text-3xl">
             My Library
           </h1>
@@ -671,8 +670,8 @@ export default function Dashboard() {
 
       {settingsConfigured === false ? (
         <div className="border-amberline bg-amberbg text-amberink flex flex-wrap items-center gap-2 rounded-lg border px-4 py-3 text-sm">
-          <strong className="font-semibold">No gateway model configured.</strong>
-          <span>Builds, notes, and quizzes stay disabled until you set a key and model.</span>
+          <strong className="font-semibold">Connect an AI model to build courses.</strong>
+          <span>You need an API key and a model.</span>
           <Link to="/settings" className="font-semibold underline underline-offset-2">
             Open Settings →
           </Link>

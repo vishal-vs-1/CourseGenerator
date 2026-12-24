@@ -99,7 +99,6 @@ export function CourseBackupCard({ courseId, courseTitle }: CourseBackupCardProp
 
   return (
     <section className="panel p-5 sm:p-6" aria-labelledby="course-backup-title">
-      <p className="eyebrow">Export &amp; backup</p>
       <h3 id="course-backup-title" className="text-ink mt-1 text-base font-semibold">
         Download {courseTitle}
       </h3>
@@ -119,7 +118,7 @@ export function CourseBackupCard({ courseId, courseTitle }: CourseBackupCardProp
               />
               <span className="min-w-0">
                 <span className="text-ink block text-xs font-medium">{item.label}</span>
-                <span className="text-muted mt-0.5 block text-[11px] leading-snug">
+                <span className="text-muted mt-0.5 block text-xs leading-snug">
                   {item.description}
                 </span>
               </span>

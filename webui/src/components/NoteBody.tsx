@@ -70,7 +70,7 @@ export function NoteBody({ note }: { note: Note }) {
           aria-label="In this topic"
           className="border-line bg-surface2/60 mt-7 rounded-xl border px-4 py-3"
         >
-          <p className="text-muted text-[0.6875em] font-semibold tracking-wide uppercase">
+          <p className="text-muted text-[0.6875em] font-semibold">
             In this topic
           </p>
           <ol className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5 text-[0.875em]">
@@ -133,7 +133,7 @@ export function NoteBody({ note }: { note: Note }) {
                 className="border-line overflow-hidden rounded-lg border bg-surface2/40"
               >
                 <div className="border-line flex items-center gap-2 border-b bg-surface px-4 py-2.5">
-                  <span className="bg-accentsoft text-accentink flex h-5 w-5 items-center justify-center rounded text-[10px] font-bold">
+                  <span className="bg-accentsoft text-accentink flex h-5 w-5 items-center justify-center rounded text-xs font-bold">
                     {index + 1}
                   </span>
                   <p className="text-ink text-[0.875em] font-semibold">
@@ -172,10 +172,7 @@ export function NoteBody({ note }: { note: Note }) {
 
       {note.diagram ? (
         <section className="mt-11">
-          <h3 className="eyebrow">Diagram</h3>
-          <div className="mt-3">
-            <MermaidDiagram code={note.diagram.mermaid} caption={note.diagram.caption} />
-          </div>
+          <MermaidDiagram code={note.diagram.mermaid} caption={note.diagram.caption} />
         </section>
       ) : null}
     </div>

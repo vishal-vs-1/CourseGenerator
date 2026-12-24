@@ -163,7 +163,7 @@ def test_classify_session_scope_rules() -> None:
     }
     assert classify_session_scope({"topic_ids": ["t1", "t2", "t3"]}, sample_ids, 40, topics) == {
         "scope_kind": "mixed_sample",
-        "scope_label": "Mixed sample (10/40)",
+        "scope_label": "10-question practice",
         "topic_ids": [],
         "mode": "all",
     }
@@ -176,9 +176,9 @@ def test_classify_session_scope_rules() -> None:
     }
     assert classify_session_scope({}, all_ids, 40, topics)["scope_kind"] == "full_course"
     assert classify_session_scope(None, sample_ids, 40, topics)["scope_label"] == (
-        "Mixed sample (10/40)"
+        "10-question practice"
     )
-    assert classify_session_scope({}, [], 0, topics)["scope_label"] == "Mixed sample (0/0)"
+    assert classify_session_scope({}, [], 0, topics)["scope_label"] == "0-question practice"
 
 
 def test_single_topic_quiz_updates_only_its_topic_and_mastery(client: TestClient) -> None:
@@ -324,7 +324,7 @@ def test_mixed_sample_and_full_course_quiz_stats_stay_separate(client: TestClien
     progress = client.get(f"/api/courses/{course_id}/progress").json()
     entry = session_by_id(progress, first_sample)
     assert entry["scope_kind"] == "mixed_sample"
-    assert entry["scope_label"] == "Mixed sample (10/40)"
+    assert entry["scope_label"] == "10-question practice"
     assert entry["topic_ids"] == []
     assert entry["mode"] == "all"
     assert entry["score"] == 80
@@ -345,7 +345,7 @@ def test_mixed_sample_and_full_course_quiz_stats_stay_separate(client: TestClien
     progress = client.get(f"/api/courses/{course_id}/progress").json()
     second_entry = session_by_id(progress, second_sample)
     assert second_entry["scope_kind"] == "mixed_sample"
-    assert second_entry["scope_label"] == "Mixed sample (10/40)"
+    assert second_entry["scope_label"] == "10-question practice"
     assert progress["mixed_sample_best_score"] == 80
     assert progress["mixed_sample_latest_score"] == 70
     assert progress["mixed_sample_avg_score"] == 75
@@ -367,7 +367,7 @@ def test_mixed_sample_and_full_course_quiz_stats_stay_separate(client: TestClien
     assert progress["full_quiz_latest_score"] == 72
     assert progress["full_quiz_count"] == 1
     assert progress["best_score"] == 72
-    # Mixed sample stats are untouched by the full-course attempt.
+    # Short practice stats are untouched by the full-course attempt.
     assert progress["mixed_sample_best_score"] == 80
     assert progress["mixed_sample_latest_score"] == 70
     assert progress["mixed_sample_avg_score"] == 75
@@ -439,7 +439,7 @@ def test_selecting_every_topic_matches_empty_topic_filter(client: TestClient) ->
     progress = client.get(f"/api/courses/{course_id}/progress").json()
     mixed_entry = session_by_id(progress, mixed.json()["session_id"])
     assert mixed_entry["scope_kind"] == "mixed_sample"
-    assert mixed_entry["scope_label"] == "Mixed sample (4/10)"
+    assert mixed_entry["scope_label"] == "4-question practice"
     assert mixed_entry["topic_ids"] == []
     assert progress["mixed_sample_best_score"] == 100
     assert progress["mixed_sample_count"] == 1
@@ -488,7 +488,7 @@ def test_multi_topic_scope_and_draft_session_progress_fields(client: TestClient)
     assert draft_entry["score"] is None
     assert draft_entry["has_draft"] is True
     assert draft_entry["scope_kind"] == "mixed_sample"
-    assert draft_entry["scope_label"] == "Mixed sample (3/12)"
+    assert draft_entry["scope_label"] == "3-question practice"
     assert draft_entry["topic_ids"] == []
     assert draft_entry["mode"] == "all"
 

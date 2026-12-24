@@ -197,7 +197,6 @@ export function HighlightsPanel({
     <section className="space-y-3" aria-labelledby="highlights-panel-title">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="eyebrow">Annotations</p>
           <h3
             id="highlights-panel-title"
             className="text-ink flex items-center gap-1.5 text-sm font-semibold"
@@ -290,7 +289,7 @@ export function HighlightsPanel({
                       <div className="space-y-2">
                         <label
                           htmlFor={`highlight-note-${highlight.id}`}
-                          className="text-muted block text-[11px] font-medium"
+                          className="text-muted block text-xs font-medium"
                         >
                           Personal note
                         </label>
@@ -374,7 +373,7 @@ export function HighlightsPanel({
 
                       <time
                         dateTime={highlight.created_at}
-                        className="text-faint text-[11px]"
+                        className="text-faint text-xs"
                       >
                         {formatCreatedAt(highlight.created_at)}
                       </time>

@@ -43,13 +43,12 @@ export function VisualCard({
     <section id="visual-ocr-card" className="panel scroll-mt-24 p-5 sm:px-6">
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1">
-          <p className="eyebrow">Visual OCR (optional)</p>
           <h3 className="text-ink mt-1 text-sm font-semibold">Slide OCR</h3>
           <p className="text-muted mt-1 text-xs leading-relaxed">
             Reads on-screen slide text from video frames and scanned PDF pages. This is an
             optional, slower enrichment; it never blocks transcripts or notes.
           </p>
-          <p className="text-faint mt-1 text-[11px] leading-relaxed">
+          <p className="text-faint mt-1 text-xs leading-relaxed">
             The per-course switch also OCRs scanned PDF pages with little or no extractable text
             (near-empty pages).
           </p>

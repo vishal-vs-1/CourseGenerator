@@ -222,7 +222,6 @@ export function AdditionalSourceForms({
   return (
     <section className="panel overflow-hidden" aria-label="Add audio, text, or web article">
       <div className="px-5 pt-5 sm:px-6">
-        <p className="eyebrow">More material</p>
         <h3 className="text-ink mt-1 text-base font-semibold">
           Add audio, text, or a web article
         </h3>
@@ -336,7 +335,7 @@ export function AdditionalSourceForms({
                   </span>
                   <button
                     type="button"
-                    className="btn-quiet !px-1.5 !py-0.5 text-[11px]"
+                    className="btn-quiet !px-1.5 !py-0.5 text-xs"
                     disabled={busy}
                     onClick={() => {
                       setAudioFile(null);
@@ -436,7 +435,7 @@ export function AdditionalSourceForms({
                   </span>
                   <button
                     type="button"
-                    className="btn-quiet !px-1.5 !py-0.5 text-[11px]"
+                    className="btn-quiet !px-1.5 !py-0.5 text-xs"
                     disabled={busy}
                     onClick={() => {
                       setTextFile(null);

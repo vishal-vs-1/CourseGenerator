@@ -407,7 +407,7 @@ export default function ResultsPage() {
             </span>
           </div>
           <div className="mt-3 space-y-3">
-            {performance.map((row) => (
+            {performance.map((row, rowIndex) => (
               <div
                 key={row.topicId ?? "__unassigned__"}
                 data-testid={`topic-performance-${row.topicId ?? "unassigned"}`}
@@ -437,13 +437,17 @@ export default function ResultsPage() {
                   aria-valuemax={100}
                 >
                   <div
-                    className={`h-full rounded-full transition-[width] duration-500 ease-out ${
+                    className={`animate-bar h-full rounded-full ${
                       row.pct === 100 ? "bg-greenink" : "bg-accent"
                     }`}
-                    style={{ width: `${row.pct}%` }}
+                    // Bars grow one after another, but a long list never waits.
+                    style={{
+                      width: `${row.pct}%`,
+                      animationDelay: `${Math.min(rowIndex, 6) * 70}ms`,
+                    }}
                   />
                 </div>
-                <p className="text-faint mt-1 text-[11px] tabular-nums">
+                <p className="text-faint mt-1 text-xs tabular-nums">
                   {row.correct}/{row.total} correct
                   {row.incorrect > 0 ? ` · ${row.incorrect} incorrect` : ""}
                   {row.skipped > 0 ? ` · ${row.skipped} skipped` : ""}
@@ -480,7 +484,7 @@ export default function ResultsPage() {
                     {row.topicId && courseId ? (
                       <Link
                         to={`/courses/${courseId}?topic=${row.topicId}`}
-                        className="btn-ghost !px-2.5 !py-1 text-[11px]"
+                        className="btn-ghost !px-2.5 !py-1 text-xs"
                       >
                         <BookOpen
                           className="h-3 w-3"
@@ -497,7 +501,7 @@ export default function ResultsPage() {
                             ? `/courses/${courseId}/quiz?topic=${row.topicId}`
                             : `/courses/${courseId}/quiz`
                         }
-                        className="btn-ghost !px-2.5 !py-1 text-[11px]"
+                        className="btn-ghost !px-2.5 !py-1 text-xs"
                       >
                         <RotateCcw
                           className="h-3 w-3"
@@ -564,7 +568,7 @@ export default function ResultsPage() {
                     )}
                   </span>
                   <span
-                    className={`text-xs font-semibold tracking-wide uppercase ${
+                    className={`text-xs font-semibold ${
                       correct
                         ? "text-greenink"
                         : skipped
@@ -714,7 +718,6 @@ export default function ResultsPage() {
           <>
             <header className="border-line bg-surface flex items-start gap-2 border-b px-5 py-4 sm:gap-3 sm:px-7">
               <div className="min-w-0 flex-1">
-                <p className="eyebrow">Review topic</p>
                 <h2
                   className="text-ink mt-0.5 truncate text-lg font-semibold"
                   title={reviewTopicTitle}

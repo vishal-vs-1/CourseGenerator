@@ -63,7 +63,7 @@ export function EmptyCourseState({
         {building
           ? "Your first curriculum is being generated from the sources…"
           : sourceCount > 0
-            ? "Your sources are in. Start AI generation once the status strip above shows they are ready, or open the Generate tab."
+            ? "Your material is added. Press Build now when it is ready."
             : "Add videos or a PDF in the Materials tab, then generate your notes and quiz in the Generate tab."}
       </p>
       <ol className="mx-auto mt-6 grid max-w-2xl gap-2 text-left text-sm sm:grid-cols-3">

@@ -158,7 +158,6 @@ export function QuickSetup({
             </svg>
           </span>
           <div className="min-w-0">
-            <p className="eyebrow">Quick setup</p>
             <h2 id="quick-setup-title" className="text-ink mt-1 text-xl font-semibold">
               Add your first material to {courseTitle}
             </h2>
@@ -273,7 +272,7 @@ export function QuickSetup({
                 </span>
                 <button
                   type="button"
-                  className="btn-quiet !px-1.5 !py-0.5 text-[11px]"
+                  className="btn-quiet !px-1.5 !py-0.5 text-xs"
                   disabled={workingAny}
                   onClick={() => {
                     setFile(null);
@@ -327,10 +326,8 @@ export function QuickSetup({
             </button>
           </div>
           <p className="text-muted text-xs leading-relaxed">
-            Build course adds this material and starts AI generation for notes and a quiz as
-            soon as source processing finishes. You can keep adding more sources later in the
-            Materials tab. Videos without captions use the local Speech-to-Text model (download
-            it once in Global Settings → Speech-to-Text if a source fails).
+            The notes and quiz are written as soon as your material has been read. You can add
+            more later in the Materials tab.
           </p>
         </form>
       </div>

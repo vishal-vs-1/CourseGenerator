@@ -90,7 +90,6 @@ export function ModelFallbackModal({
               reduce ? { duration: 0 } : { duration: DURATION_PANEL, ease: EASE_OUT_EXPO }
             }
           >
-            <p className="eyebrow">Model not found</p>
             <h3 id="fallback-model-title" className="text-ink mt-1 text-base font-semibold">
               Cannot find model
             </h3>

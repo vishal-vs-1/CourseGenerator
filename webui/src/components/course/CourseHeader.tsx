@@ -12,7 +12,7 @@ import { Link } from "react-router-dom";
 import { STATUS_META, monogram } from "../../courseTheme";
 import type { CourseDetail } from "../../types";
 import { ExportMenu } from "../features/ExportMenu";
-import { CountUp, SlidingUnderline } from "../motion";
+import { SlidingUnderline } from "../motion";
 import type { SegmentedOption } from "../motion";
 import { Spinner } from "../ui";
 import type { View } from "./useCourseData";
@@ -101,7 +101,7 @@ export function CourseHeader({
       </p>
 
       <div className="mt-3 flex flex-wrap items-start gap-4">
-        <div className="flex min-w-0 flex-1 items-start gap-3.5">
+        <div className="flex min-w-0 flex-1 basis-80 items-start gap-3.5">
           <span
             className="text-accent-contrast flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-sm font-bold tracking-wide shadow-sm"
             style={{
@@ -145,7 +145,7 @@ export function CourseHeader({
                 {masteryPct === null ? (
                   "— mastered"
                 ) : (
-                  <CountUp value={masteryPct} durationMs={500} suffix="% mastered" />
+                  `${masteryPct}% mastered`
                 )}
               </span>
               {fullQuizBest !== null ? (
@@ -212,7 +212,7 @@ export function CourseHeader({
         </div>
       </div>
 
-      <div className="border-line mt-5 overflow-x-auto border-b">
+      <div className="border-line no-scrollbar mt-5 overflow-x-auto overflow-y-hidden border-b">
         <SlidingUnderline<View>
           options={COURSE_VIEW_TABS}
           value={view}

@@ -16,7 +16,9 @@ call is time-bounded, and missing/failed binaries surface as ``VisualError``
 from __future__ import annotations
 
 import logging
+import shutil
 import subprocess
+import sys
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -201,22 +203,35 @@ class FfmpegKeyframeExtractor:
             raise VisualError(f"invalid duration from ffprobe: {result.stdout!r}") from exc
 
 
+# Standard Windows install location when the binary is not on PATH.
+_WINDOWS_TESSERACT = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
+
+
+def tesseract_path(platform: str | None = None) -> str | None:
+    """Find tesseract on PATH or, on Windows, in its standard folder.
+
+    Args:
+        platform: Optional ``sys.platform`` value used by diagnostics/tests
+            simulating another system; defaults to the running platform.
+
+    Returns:
+        Executable path, or None when tesseract is not installed.
+    """
+    found = shutil.which("tesseract")
+    if found:
+        return found
+    target = sys.platform if platform is None else platform
+    if target == "win32" and _WINDOWS_TESSERACT.exists():
+        return str(_WINDOWS_TESSERACT)
+    return None
+
+
 class TesseractOcr:
     """OCR through the tesseract binary (stdin image, stdout text)."""
 
-    # Standard Windows install location when the binary is not on PATH.
-    _WINDOWS_FALLBACK = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
-
     def _executable(self) -> str:
-        """Prefer PATH, then the standard Windows install location."""
-        import shutil
-
-        found = shutil.which("tesseract")
-        if found:
-            return found
-        if self._WINDOWS_FALLBACK.exists():
-            return str(self._WINDOWS_FALLBACK)
-        return "tesseract"  # let the subprocess fail with an actionable message
+        """Fall back to the bare name so the failure message says what to install."""
+        return tesseract_path() or "tesseract"
 
     def text(self, image: bytes) -> str:
         try:

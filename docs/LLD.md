@@ -14,6 +14,7 @@ src/course_generator/
   exporter.py              # dump_course() full JSON backup (dump/2 incl. session snapshots/navigator) + import_course() restore
   learner_backup.py        # highlights, notes, completions, cards, marks: learner part of the backup
   logging_setup.py         # Session log file under data/logs + console logging
+  setup_check.py           # optional tools (platform-aware check): installed or not, and how to install them
   settings_store.py        # UI-saved key/model/thinking in data/llm_settings.json
   domain/
     __init__.py
@@ -287,6 +288,7 @@ content-hashed files under `/static/spa/assets/` are sent with a one-year
 | `GET /api/settings` | Key/model status (key never returned), stored model list, enriched `model_catalog` (`id,label,reasoning,efforts,vision,free,context`), thinking mode; a saved default absent from the catalog is reported as-is (`stored_model` retained) but `configured` is false when the non-empty catalog does not list it, never auto-replaced |
 | `POST /api/settings` | Save key/model/thinking: blank `api_key`/`thinking` keep stored; `model` omitted keeps, empty string clears, non-empty replaces; never auto-selects first discovered model; rebuild LLM adapter and clear cached explanations only when key or model changes |
 | `POST /api/settings/models/refresh` | Re-fetch gateway `/v1/models`, reconcile `gateway_models` only (never rewrites saved default; failed fetch 502 leaves table intact); returns `{added, removed, ...settings}` |
+| `GET /api/setup` | Optional tools from `setup_check.py` as `items[{key,label,needed_for,installed,fix}]`; looks tools up only, never installs anything |
 | `GET /api/asr/model/status` | ASR provider/dir/installed/downloading/error + `bytes_downloaded`, `total_bytes`, `percent`, `eta_seconds` |
 | `POST /api/asr/model/download` | Start explicit Parakeet model download in background (202; idempotent) with progress callback |
 
@@ -626,7 +628,9 @@ otherwise). Local Parakeet needs no API key.
   while counting the visual counter is `aria-hidden` with the final value in an
   `sr-only` span), `MasteryRing` (animated SVG ring with gradient stroke and
   `role="img"` label), and `layoutId` `SlidingPill`/`SlidingUnderline` controls;
-  every primitive honors reduced motion. `courseTheme.ts` exports `STATUS_META`,
+  every primitive honors reduced motion. `CountUp` is used only on the results
+  page. CSS feedback classes: `.animate-nudge` (wrong pick), `.tick-draw` (right
+  answer), `.animate-bar` (topic bars, 70 ms apart). `courseTheme.ts` exports `STATUS_META`,
   deterministic `coursePalette` (12 curated `{from, mid, to}` palettes; `mid` is
   a backward-compatible extra) and `coursePattern` (10 SVG data-URI overlays:
   diagonal lines, dots, concentric rings, diamonds, plus, waves, grid corner,
@@ -650,7 +654,7 @@ otherwise). Local Parakeet needs no API key.
   loads `/api/courses`, recent builds (`api.activeBuilds`), and the settings
   configured flag; zero `/api/reviews/due` calls, no due/streak/stats strip, and
   no cross-course quiz averages (never reads deprecated `best_score`). Compact
-  header (`Library` eyebrow, `Your courses`, `N courses · M sources · K topics`,
+  header (`Your courses`, `N courses · M sources · K topics`,
   `Import`, `+ New course` opening `CreateCourseModal` via
   `AnimatedModal`; empty library also shows a 4-step onboarding card). Listens
   for `cg:new-course` from CommandPalette. `ActiveBuildsStrip` renders only when
@@ -674,7 +678,7 @@ otherwise). Local Parakeet needs no API key.
   chip, favorite/pin indicators, conditional `Draft quiz` pill, folder chip,
   failed-signal rose left border + "N failed" badge; title + topic/source/
   question metadata; complete-topics progress bar + `mastery_pct% mastered`
-  CountUp (`—` when null); `Full quiz: X% best` or `No full quiz yet` plus
+  (`—` when null); `Full quiz: X% best` or `No full quiz yet` plus
   conditional `Missed: N` / `Unseen: N`, remaining reading time, and last
   studied; footer Open (primary), Practice (when `topic_count > 0`), and
   overflow `CourseMenu`. List view renders `CompactCourseRow` rows (dense
@@ -748,7 +752,7 @@ otherwise). Local Parakeet needs no API key.
   session with topic question count, `?topic=` persistence, sources jump,
   open-visual-settings scroll). Composes `CourseHeader` (breadcrumb, monogram,
   title, status/building/cancelling/dead chips, `completed/topic_count topics
-  complete · mastery_pct% mastered` CountUp with `— mastered` when null,
+  complete · mastery_pct% mastered` with `— mastered` when null,
   `Full quiz best X%` only when `full_quiz_best_score !== null`, optional
   question count, never `best_score`; Flashcards/Curate/ExportMenu/Practice/
   Refresh, Learn/Materials/Generate/Practice/More tabs via `SlidingUnderline`
@@ -796,9 +800,8 @@ otherwise). Local Parakeet needs no API key.
   `PlaylistSyncPanel` (saved playlists check + per-playlist new items/
   thumbnails, errors, navigate to selection with new items), `VisualCard`,
   `BuildCard` (ModelCombobox, thinking, Build/Regenerate/Use default/Cancel,
-  Save as default with inline notice/error, `manualNotes` count triggers an
-  explicit amber confirmation before Regenerate overwrites manually edited
-  notes), `GenerationCard` (freshness counters + `manual_notes` note + rebuild +
+  Save as default with inline notice/error, and a line saying what Regenerate
+  keeps, using the `manualNotes` count), `GenerationCard` (freshness counters + `manual_notes` note + rebuild +
   backup link + live AI-generation BuildStepper/cancel + failed-build recovery +
   failed source titles/errors with Retry failed or per-source Retry),
   `BuildHistoryPanel` (collapsible recent runs with status/mode/model/thinking/
@@ -916,7 +919,7 @@ otherwise). Local Parakeet needs no API key.
   <courseId>` storing `{mode, size, topicIds, feedback, timed}`. Fetches
   `/api/courses/{id}/progress` best-effort for the Course stats sidebar:
   `MasteryRing` + subtitle, Full quiz best/latest or "Not attempted yet" hint,
-  Mixed samples avg/count, breakdown chips (Topics complete / Unseen / Missed /
+  Short practice avg/count, breakdown chips (Topics complete / Unseen / Missed /
   Weak topics), recent sessions with scope pills from server `scope_label` +
   `scopeChipClass` tint and `formatSessionScore`, Review/Resume actions. Start
   practice creates session, writes `cg-session-mode:<sessionId>`
@@ -979,13 +982,13 @@ otherwise). Local Parakeet needs no API key.
   on mount and as fallback poll every 3 s only while SSE status is not
   connected (skips while `document.hidden`, refreshes on visibility regain),
   schedules terminal refreshes at 1.5 s/26 s, shows running cards with an
-  "AI generation" chip, compact `BuildStepper` (current stage, percent bar,
+  "Building" chip, compact `BuildStepper` (current stage, percent bar,
   elapsed/estimated remaining mm:ss, step states/counters), model, View details
   link to `/courses/:id?tab=generate`, and cancel; finished cards
   complete/cancelled/failed with links to the Generate tab/Global Settings,
   dismissal set, Dismiss all finished. Running cards animate with
   `AnimatePresence`/`layout` and can collapse to a floating pill (`Building N%`
-  / `Regenerating N%` / `Cancelling…`, aria-label "AI generation progress") via
+  / `Regenerating N%` / `Cancelling…`, aria-label "Show build progress") via
   an `aria-expanded` control, expanding back to the card; collapse state clears
   when the run finishes and new runs open expanded. `BuildStepper` (`BuildStepper.tsx`
   + `course/buildProgressFormat.ts`) resolves the active step/stage label, ticks
@@ -1000,18 +1003,19 @@ otherwise). Local Parakeet needs no API key.
   browser CLOSED with bounded exponential reconnect (1 s→15 s), ignores
   malformed frames, guards handler errors, and ref-counts subscribers so the
   source closes when the last one unsubscribes.
-  **Visual design system** (`index.css`): clean slate neutrals + one indigo
-  accent (`--accent: #4f46e5` light, `#818cf8` dark; slate canvas
-  `#f8fafc` light / `#101114` dark) with paired semantic tint tokens
+  **Visual design system** (`index.css`): warm paper neutrals + one ink-blue
+  accent (`--accent: #23527c` light, `#8db9dd` dark; paper canvas
+  `#faf7f2` light / `#171512` dark; green is reserved for "correct") with paired semantic tint tokens
   (green/amber/rose/sky/cyan/violet/fuchsia + indigo/neutral) and dedicated
   `--success`/`--error`/`--danger`/`--danger-hover`/`--danger-contrast` tokens;
-  `--surface-elevated`, `--glow-3`, `--panel-sheen`, subtle slate shadows;
+  `--surface-elevated`, `--panel-sheen`, subtle shadows;
   panels use the elevated surface + inner sheen hairline + panel shadow;
-  faint radial corner glows and a fixed inline-SVG noise overlay on
-  `body::before` (`opacity: 0.012`, pointer-events off, `#root` at `z-index: 1`);
-  neutral skeleton shimmer using `surface-2`/hover tones; display headings
-  `-0.025em` (`h1` `-0.03em`), `.stat-figure`, tabular numerals on numeric roles,
-  11px tracked uppercase `.eyebrow`; light-theme `--faint: #67676f` passes AA.
+  flat page background (no glows or noise);
+  neutral skeleton shimmer using `surface-2`/hover tones; `h1`/`h2` in the
+  Newsreader serif, everything else in Inter, `.stat-figure`, tabular numerals on numeric roles,
+  12px minimum text size, sentence-case `.eyebrow` labels only where a group
+  has no heading; `theme.test.ts` checks that every text
+  token passes AA on every surface in both themes.
   Utilities include `.btn-primary`, `.btn-ghost`, `.btn-quiet`,
   `.btn-danger`, `.btn-danger-ghost`, `.touch-target`, `.focus-ring`,
   `.tooltip` (CSS `data-tooltip` on hover/focus-visible), `.chip`, `.input`,
@@ -2398,7 +2402,7 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
   | 1 effective topic | `single_topic` | `Topic: <title>` |
   | >1 effective topics | `multi_topic` | `<k> topics` |
   | no topic/question/mode scope, `question_count > 0`, `total == question_count` | `full_course` | `Full course` |
-  | otherwise (no effective topic/question/mode scope) | `mixed_sample` | `Mixed sample (N/M)` (`total/question_count`) |
+  | otherwise (no effective topic/question/mode scope) | `mixed_sample` | `N-question practice` (`total`) |
 
   Each classification also returns `topic_ids` (effective topic scope list) and
   `mode`. Session aggregation (`_session_analytics`) runs over every session in
@@ -3290,7 +3294,7 @@ tests/
 
 Frontend tests (`webui/`, Vitest + jsdom + React Testing Library, `npm test`
 -> `vitest run`; config `vitest.config.ts`, setup `src/test/setup.ts`):
-32 files, 295 tests passed covering:
+They cover:
 
 ```
 webui/src/
@@ -3338,7 +3342,7 @@ webui/src/
   trees and clears localStorage/sessionStorage after each test, and polyfills
   `matchMedia`, `IntersectionObserver`, `ResizeObserver`, `scrollIntoView`, and
   `scrollTo`. Tests mock `api` or exercise pure helpers; no backend/network is
-  used. Current frontend suite: 32 files, 295 tests passed; `npm run build` is
+  used. `npm run build` is
   clean (tsc + Vite; only Vite's >500 kB chunk-size advisory for the
   mermaid/entry chunks).
 - `tests/unit/test_hardening.py` includes Hypothesis property tests when
@@ -3477,12 +3481,9 @@ webui/src/
   sources + hallucinated
   citation dropping + no-segment skip; export renderer escaping/valid OOXML/ZIP;
   and web-article SSRF/IP/redirect/error-mapping unit tests, plus document-kind
-  citation validation (`TEXT_FILE`/`WEB_ARTICLE` require page). Default backend
-  suite (502 passed, 2 deselected on 2026-12-24, offline, roughly 105 s) runs
-  without network, ffmpeg, GPU, or yt-dlp; `ruff check src tests --statistics`
-  and `ruff format --check src tests` are clean (191 files), `mypy src` passes
-  (114 source files), and the default frontend suite is 295 tests in 32 files
-  (32 files/295 passed).
+  citation validation (`TEXT_FILE`/`WEB_ARTICLE` require page). The default
+  backend suite runs without network, ffmpeg, GPU, yt-dlp, or the optional
+  extras. Test counts are not written here because they change with every task.
 - Every bug fix adds a regression test first. Coverage target is domain +
   application logic >= 90%; coverage config exists in `pyproject.toml`.
 
@@ -3500,9 +3501,9 @@ webui/src/
 | Build progress / live notes | in-memory stage snapshots with O(steps) serialization, SSE push; elapsed/ETA arithmetic constant time; live note refreshes throttled to <=1 request per ~2 s while notes are written; no polling while the SSE stream is connected |
 | Global search | FTS5 `search_index` ranking/snippet query, limited 1–100 (UI 25); no full-table LIKE scans outside fallback retrieval |
 | Self-paced flashcards / legacy review / coverage / exports | pure local computation + SQLite queries (including custom cards and mistake notebook reads); zero LLM calls; exports stream in-memory bytes/strings |
-| Dashboard / design system | course cards sit above the fold at 1280×720 (browser smoke at ~855×670 placed card bottom ~643 px); clean slate/indigo tokens with reduced ambient glows + fixed inline-SVG noise (`0.012`) are CSS-only/pointer-events off; cover hover uses `motion-safe` transforms; coarse pointers grow controls to 40px min-height |
+| Dashboard / design system | course cards sit above the fold at 1280×720 (browser smoke at ~855×670 placed card bottom ~643 px); warm paper/ink-blue tokens on a flat background; cover hover uses `motion-safe` transforms; coarse pointers grow controls to 40px min-height |
 | Motion / animation | transform/opacity animations with shared `layoutId` indicators; portal overlays avoid clipping by route transforms; `prefers-reduced-motion` settles instantly and disables looping/shimmer/confetti; toasts skip rAF paint under reduced motion |
-| Frontend tests | Vitest + jsdom suite (32 files, 295 tests) runs offline in ~48 s; `npm run build` type-checks with `tsc --noEmit` then Vite build |
+| Frontend tests | Vitest + jsdom suite runs offline; `npm run build` type-checks with `tsc --noEmit` then Vite build |
 | Live notes / draft saves | live notes refresh throttled to <=1 request/~2 s while notes are being generated; draft saves serialized single-flight with immediate choice/flag/nav saves and 200 ms short-answer debounce; timer ticks once per second only on timed sessions |
 | Grounded Ask | one retrieval query (+ fallback) + at most one LLM call over <=6 capped chunks; zero LLM calls when no segments match |
 | SQLite queries | indexed hot paths (jobs lease/state, segments by source, notes/questions by topic/course, FTS5 search_index + search_index_lookup rowid deletes, build_runs course/started_at, flashcard_stats course) |

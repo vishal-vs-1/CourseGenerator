@@ -379,7 +379,7 @@ function MermaidZoomModal({
           dangerouslySetInnerHTML={{ __html: svg }}
         />
       </div>
-      <p className="text-muted px-4 pb-2 text-center text-[11px]">
+      <p className="text-muted px-4 pb-2 text-center text-xs">
         Ctrl/Cmd + scroll or pinch to zoom · +/- keys · double-click to toggle · Esc to close
       </p>
     </div>,
@@ -481,7 +481,7 @@ export function MermaidDiagram({ code, caption }: { code: string; caption?: stri
           <p role="status" className="text-roseink min-w-0 flex-1 text-xs font-medium">
             Diagram could not be rendered — showing its Mermaid source instead.
             <span
-              className="block truncate text-[11px] font-normal opacity-80"
+              className="block truncate text-xs font-normal opacity-80"
               title={state.message}
             >
               {firstLine(state.message)}
@@ -489,7 +489,7 @@ export function MermaidDiagram({ code, caption }: { code: string; caption?: stri
           </p>
           <button
             type="button"
-            className="btn-quiet !px-2 !py-0.5 text-[11px]"
+            className="btn-quiet !px-2 !py-0.5 text-xs"
             onClick={() => copySource(code)}
             title="Copy Mermaid source"
           >
@@ -520,7 +520,7 @@ export function MermaidDiagram({ code, caption }: { code: string; caption?: stri
         <div className="mermaid-toolbar flex flex-wrap items-center justify-end gap-0.5">
           <button
             type="button"
-            className="btn-quiet min-h-8 !px-2 !py-0.5 text-[11px]"
+            className="btn-quiet min-h-8 !px-2 !py-0.5 text-xs"
             onClick={() => setZoomOpen(true)}
             aria-label="Expand diagram"
             title="Open fullscreen zoom view"
@@ -529,7 +529,7 @@ export function MermaidDiagram({ code, caption }: { code: string; caption?: stri
           </button>
           <button
             type="button"
-            className="btn-quiet min-h-8 !px-2 !py-0.5 text-[11px]"
+            className="btn-quiet min-h-8 !px-2 !py-0.5 text-xs"
             onClick={() => downloadSvgFile(state.svg, svgFilename(caption))}
             title="Download diagram as SVG"
           >
@@ -537,7 +537,7 @@ export function MermaidDiagram({ code, caption }: { code: string; caption?: stri
           </button>
           <button
             type="button"
-            className="btn-quiet min-h-8 !px-2 !py-0.5 text-[11px]"
+            className="btn-quiet min-h-8 !px-2 !py-0.5 text-xs"
             onClick={() => copySvg(state.svg)}
             title="Copy diagram as SVG"
           >
@@ -549,7 +549,7 @@ export function MermaidDiagram({ code, caption }: { code: string; caption?: stri
           </button>
           <button
             type="button"
-            className="btn-quiet min-h-8 !px-2 !py-0.5 text-[11px]"
+            className="btn-quiet min-h-8 !px-2 !py-0.5 text-xs"
             onClick={() => copySource(code)}
             title="Copy Mermaid source"
           >
@@ -561,7 +561,7 @@ export function MermaidDiagram({ code, caption }: { code: string; caption?: stri
           </button>
           <button
             type="button"
-            className="btn-quiet min-h-8 !px-2 !py-0.5 text-[11px]"
+            className="btn-quiet min-h-8 !px-2 !py-0.5 text-xs"
             aria-pressed={showSource}
             onClick={() => setShowSource((value) => !value)}
             title="Toggle Mermaid source"

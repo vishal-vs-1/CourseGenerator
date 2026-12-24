@@ -137,7 +137,6 @@ export function CoursePracticeTab({ courseId }: CoursePracticeTabProps) {
       <section className="panel p-5 sm:p-6" aria-labelledby="practice-actions-title">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="eyebrow">Practice</p>
             <h3 id="practice-actions-title" className="text-ink mt-1 text-base font-semibold">
               Practice &amp; review
             </h3>
@@ -193,8 +192,8 @@ export function CoursePracticeTab({ courseId }: CoursePracticeTabProps) {
             Missed{mistakes ? ` (${mistakes.count})` : ""}
           </a>
         </div>
-        <p className="text-faint mt-2 text-[11px] leading-relaxed">
-          Weak topics are topics below 90% latest-attempt accuracy; use the Weak topics selector
+        <p className="text-faint mt-2 text-xs leading-relaxed">
+          Weak topics are topics where your last score was below 90%; use the Weak topics selector
           in the practice builder. Missed jumps to the notebook below.
         </p>
       </section>
@@ -202,7 +201,6 @@ export function CoursePracticeTab({ courseId }: CoursePracticeTabProps) {
       <section className="panel p-5 sm:p-6" aria-labelledby="practice-stats-title">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="eyebrow">Study stats</p>
             <h3 id="practice-stats-title" className="text-ink mt-1 text-base font-semibold">
               Progress at a glance
             </h3>
@@ -260,25 +258,25 @@ export function CoursePracticeTab({ courseId }: CoursePracticeTabProps) {
                   <p className="text-ink text-lg font-semibold tabular-nums">
                     {formatPct(progress.full_quiz_best_score)}
                   </p>
-                  <p className="text-muted mt-0.5 text-[11px]">Full quiz best</p>
+                  <p className="text-muted mt-0.5 text-xs">Full quiz best</p>
                 </div>
                 <div className="border-line bg-surface2/50 rounded-lg border px-3.5 py-3">
                   <p className="text-ink text-lg font-semibold tabular-nums">
                     {formatPct(progress.full_quiz_latest_score)}
                   </p>
-                  <p className="text-muted mt-0.5 text-[11px]">Full quiz latest</p>
+                  <p className="text-muted mt-0.5 text-xs">Full quiz latest</p>
                 </div>
                 <div className="border-line bg-surface2/50 rounded-lg border px-3.5 py-3">
                   <p className="text-ink text-lg font-semibold tabular-nums">
                     {progress.sessions_submitted}
                   </p>
-                  <p className="text-muted mt-0.5 text-[11px]">Sessions submitted</p>
+                  <p className="text-muted mt-0.5 text-xs">Sessions submitted</p>
                 </div>
                 <div className="border-line bg-surface2/50 rounded-lg border px-3.5 py-3">
                   <p className="text-ink text-lg font-semibold tabular-nums">
                     {progress.questions_missed}
                   </p>
-                  <p className="text-muted mt-0.5 text-[11px]">Missed questions</p>
+                  <p className="text-muted mt-0.5 text-xs">Missed questions</p>
                 </div>
               </div>
             </div>
@@ -289,7 +287,6 @@ export function CoursePracticeTab({ courseId }: CoursePracticeTabProps) {
       <section className="panel p-5 sm:p-6" aria-labelledby="practice-attempts-title">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="eyebrow">Recent attempts</p>
             <h3 id="practice-attempts-title" className="text-ink mt-1 text-base font-semibold">
               Quiz history
             </h3>
@@ -335,7 +332,7 @@ export function CoursePracticeTab({ courseId }: CoursePracticeTabProps) {
                     {formatSessionScore(session)}
                   </span>
                   <time
-                    className="text-muted shrink-0 text-[11px] tabular-nums"
+                    className="text-muted shrink-0 text-xs tabular-nums"
                     dateTime={when}
                     title={when}
                   >
@@ -365,7 +362,6 @@ export function CoursePracticeTab({ courseId }: CoursePracticeTabProps) {
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="eyebrow">Mistake notebook</p>
             <h3 id="mistake-notebook-title" className="text-ink mt-1 text-base font-semibold">
               Missed questions
             </h3>
@@ -422,11 +418,11 @@ export function CoursePracticeTab({ courseId }: CoursePracticeTabProps) {
                 className="border-line bg-surface2/40 rounded-lg border px-3.5 py-3"
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-muted text-[11px] font-medium">
+                  <span className="text-muted text-xs font-medium">
                     {question.topic_title || "General"}
                   </span>
                   {question.times_seen > 1 ? (
-                    <span className="chip tint-amber !py-0 text-[10px] tabular-nums">
+                    <span className="chip tint-amber !py-0 text-xs tabular-nums">
                       Missed {question.times_seen}×
                     </span>
                   ) : null}

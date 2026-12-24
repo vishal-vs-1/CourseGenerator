@@ -486,7 +486,7 @@ export function PdfTocPicker({
                         >
                           {title}
                         </label>
-                        <span className="chip tint-neutral shrink-0 !py-0 text-[10px] tabular-nums">
+                        <span className="chip tint-neutral shrink-0 !py-0 text-xs tabular-nums">
                           p. {range.start}
                         </span>
                         <button

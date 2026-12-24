@@ -118,7 +118,7 @@ function TopicMeta({
   manuallyCompleted: boolean;
 }) {
   return (
-    <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-snug">
+    <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs leading-snug">
       {mastery.total === 0 ? (
         <span className="text-muted" title="No quiz questions for this topic yet">
           {manuallyCompleted ? "Complete" : "No questions"}
@@ -212,7 +212,7 @@ function TopicRow({
         }`}
       >
         <span
-          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
             mastery.status === "complete"
               ? "bg-greenbg text-greenink"
               : mastery.status === "started"
@@ -364,7 +364,7 @@ function TopicNav({
       <button
         type="button"
         onClick={onToggleBookmarksOnly}
-        className={`mt-2 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+        className={`mt-2 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
           bookmarksOnly
             ? "border-amberline bg-amberbg text-amberink"
             : "border-line text-muted hover:text-ink"
@@ -420,7 +420,7 @@ function TopicNav({
                   >
                     {group.label}
                   </span>
-                  <span className="text-muted flex shrink-0 items-center gap-1.5 text-[10px] tabular-nums">
+                  <span className="text-muted flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
                     {completedInGroup}/{group.topics.length}
                     <ChevronDown
                       className={`h-3.5 w-3.5 transition-transform duration-200 ${
@@ -472,7 +472,7 @@ export function TopicSidebar({
     <aside className="hidden lg:sticky lg:top-20 lg:block" aria-label="Curriculum">
       <div className="flex items-center justify-between gap-2">
         <p className="eyebrow">Curriculum</p>
-        <span className="text-muted text-[11px] font-medium tabular-nums">
+        <span className="text-muted text-xs font-medium tabular-nums">
           {completedTopics}/{totalTopics} complete
         </span>
       </div>
@@ -482,7 +482,7 @@ export function TopicSidebar({
       <div className="mt-3">
         <TopicNav {...navProps} />
       </div>
-      <p className="text-faint mt-3 text-[10px] leading-relaxed">
+      <p className="text-faint mt-3 text-xs leading-relaxed">
         <span className="kbd">J</span> <span className="kbd">K</span> or{" "}
         <span className="kbd">[</span> <span className="kbd">]</span> topics ·{" "}
         <span className="kbd">F</span> focus mode

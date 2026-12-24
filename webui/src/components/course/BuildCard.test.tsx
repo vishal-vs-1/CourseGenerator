@@ -1,4 +1,4 @@
-/* Behavior tests for BuildCard's manual-notes regeneration guard. */
+/* Behavior tests for BuildCard's build and regenerate buttons. */
 
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -44,49 +44,25 @@ function renderCard(props: BuildCardProps) {
   );
 }
 
-describe("BuildCard manual notes guard", () => {
-  it("requires explicit confirmation before regenerating when manual notes exist", () => {
+describe("BuildCard regenerate", () => {
+  it("starts at once and says that edited notes and answers are kept", () => {
     const onBuildClick = vi.fn();
     renderCard(makeProps({ manualNotes: 2, onBuildClick }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
-    expect(onBuildClick).not.toHaveBeenCalled();
-    expect(
-      screen.getByText("Regenerate will overwrite 2 manually edited notes."),
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Yes, regenerate and overwrite" }));
-    expect(onBuildClick).toHaveBeenCalledTimes(1);
-    expect(onBuildClick).toHaveBeenCalledWith("regenerate");
-  });
-
-  it("lets the learner cancel the overwrite warning without regenerating", () => {
-    const onBuildClick = vi.fn();
-    renderCard(makeProps({ manualNotes: 1, onBuildClick }));
-
-    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
-    expect(
-      screen.getByText("Regenerate will overwrite 1 manually edited note."),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByText(/Regenerate will overwrite/)).not.toBeInTheDocument();
-    expect(onBuildClick).not.toHaveBeenCalled();
-  });
-
-  it("keeps normal Build and unedited Regenerate flows immediate", () => {
-    const onBuildClick = vi.fn();
-    const { rerender } = renderCard(makeProps({ manualNotes: 2, onBuildClick }));
-
-    fireEvent.click(screen.getByRole("button", { name: "Build" }));
-    expect(onBuildClick).toHaveBeenCalledWith("build");
-
-    onBuildClick.mockClear();
-    rerender(
-      <MemoryRouter>
-        <BuildCard {...makeProps({ manualNotes: 0, onBuildClick })} />
-      </MemoryRouter>,
+    expect(screen.getByText(/It keeps questions you answered/)).toHaveTextContent(
+      "and your 2 edited notes.",
     );
     fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
     expect(onBuildClick).toHaveBeenCalledWith("regenerate");
+    expect(screen.queryByText(/overwrite/i)).not.toBeInTheDocument();
+  });
+
+  it("starts a normal build and hides Regenerate without topics", () => {
+    const onBuildClick = vi.fn();
+    renderCard(makeProps({ topicCount: 0, onBuildClick }));
+
+    expect(screen.queryByRole("button", { name: "Regenerate" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Build" }));
+    expect(onBuildClick).toHaveBeenCalledWith("build");
   });
 });

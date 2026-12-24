@@ -64,11 +64,9 @@ export function GenerationCard({
     <section className="panel p-5 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="eyebrow">Generation status &amp; Backup</p>
-          <h3 className="text-ink mt-1 text-base font-semibold">AI generation status</h3>
+          <h3 className="text-ink mt-1 text-base font-semibold">Build status</h3>
           <p className="text-muted mt-1 text-xs leading-relaxed">
-            Source processing runs first in Materials; AI generation then writes notes and the
-            quiz. Freshness and live build progress live here. Export a JSON backup anytime.
+            Your material is read first, then the notes and quiz are written.
           </p>
         </div>
         <a href={exportUrl} download className="btn-ghost !px-3.5 !py-2 text-xs">
@@ -80,12 +78,11 @@ export function GenerationCard({
         <div
           className="border-roseline bg-rosebg text-roseink mt-4 rounded-lg border px-4 py-3 text-sm"
           role="region"
-          aria-label="Failed source processing"
+          aria-label="Material that could not be read"
         >
           <div className="flex flex-wrap items-center gap-2">
             <p className="font-semibold">
-              Source processing: {deadSources.length} failed source
-              {deadSources.length === 1 ? "" : "s"}
+              {deadSources.length} source{deadSources.length === 1 ? "" : "s"} could not be read
             </p>
             {onRetryDead ? (
               <button
@@ -98,9 +95,8 @@ export function GenerationCard({
             ) : null}
           </div>
           <p className="mt-1 text-xs leading-relaxed">
-            Failed sources are skipped by AI generation. Fix the cause (for example the ASR
-            model, scanned PDF OCR, or a YouTube rate limit), then retry only the failed
-            sources.
+            They are left out of the course for now. Fix the error shown for each one, then
+            retry them.
           </p>
           <ul className="mt-2 space-y-1.5" aria-label="Failed sources">
             {deadSources.map((source) => (
@@ -113,11 +109,11 @@ export function GenerationCard({
                     {source.title}
                   </p>
                   {source.error ? (
-                    <p className="text-roseink mt-0.5 font-mono text-[11px] break-words whitespace-pre-wrap">
+                    <p className="text-roseink mt-0.5 font-mono text-xs break-words whitespace-pre-wrap">
                       {source.error}
                     </p>
                   ) : (
-                    <p className="text-muted mt-0.5 text-[11px]">
+                    <p className="text-muted mt-0.5 text-xs">
                       No error detail recorded.
                     </p>
                   )}
@@ -125,7 +121,7 @@ export function GenerationCard({
                 {onRetrySource ? (
                   <button
                     type="button"
-                    className="btn-ghost shrink-0 !px-2.5 !py-1 text-[11px]"
+                    className="btn-ghost shrink-0 !px-2.5 !py-1 text-xs"
                     onClick={() => void onRetrySource(source.id)}
                     title={`Retry failed source: ${source.title}`}
                   >
@@ -156,7 +152,7 @@ export function GenerationCard({
         ].map(([label, value]) => (
           <div key={label} className="border-line bg-surface2/50 rounded-lg border px-3.5 py-3">
             <p className="text-ink text-xl font-semibold tabular-nums">{value}</p>
-            <p className="text-muted mt-0.5 text-[11px]">{label}</p>
+            <p className="text-muted mt-0.5 text-xs">{label}</p>
           </div>
         ))}
       </div>
@@ -165,9 +161,9 @@ export function GenerationCard({
           <div className="tint-indigo rounded-lg border px-4 py-3 text-sm">
             <div className="flex flex-wrap items-center gap-2">
               <Spinner className="h-4 w-4 shrink-0" />
-              <span className="chip tint-indigo shrink-0 !py-0.5 text-[10px]">
+              <span className="chip tint-indigo shrink-0 !py-0.5 text-xs">
                 <Sparkles className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                AI generation
+                Building
               </span>
               <span className="min-w-0 flex-1 font-semibold">
                 {buildProgress?.mode === "regenerate"
@@ -175,7 +171,7 @@ export function GenerationCard({
                   : "Building course notes and quiz"}
               </span>
               {buildProgress?.model ? (
-                <span className="text-muted text-[11px]">
+                <span className="text-muted text-xs">
                   Model: <span className="text-ink font-medium">{buildProgress.model}</span>
                 </span>
               ) : null}
@@ -184,7 +180,7 @@ export function GenerationCard({
               {buildProgress ? (
                 <BuildStepper progress={buildProgress} />
               ) : (
-                <p className="text-xs opacity-80">Starting AI generation…</p>
+                <p className="text-xs opacity-80">Starting the build…</p>
               )}
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -201,19 +197,19 @@ export function GenerationCard({
                   ? "Cancelling…"
                   : "Cancel build"}
               </button>
-              <span className="text-muted text-[11px]">
+              <span className="text-muted text-xs">
                 You can switch tabs while it runs; cancel stops at the next safe checkpoint.
               </span>
             </div>
           </div>
         ) : buildProgress?.status === "failed" ? (
           <div className="border-roseline bg-rosebg text-roseink rounded-lg border px-4 py-3 text-sm">
-            <p className="font-semibold">Last AI generation failed.</p>
+            <p className="font-semibold">The last build failed.</p>
             <p className="mt-1 text-xs leading-relaxed">
               {buildProgress.message || "The build did not finish."}
             </p>
             {buildProgress.error && buildProgress.error !== buildProgress.message ? (
-              <p className="mt-1 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap">
+              <p className="mt-1 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">
                 {buildProgress.error}
               </p>
             ) : null}
@@ -240,8 +236,7 @@ export function GenerationCard({
           <div className="border-amberline bg-amberbg text-amberink rounded-lg border px-4 py-3 text-sm">
             <p className="font-semibold">No curriculum has been built yet.</p>
             <p className="mt-1 text-xs leading-relaxed">
-              {generation.sources_processed}/{generation.sources_total} sources processed. Start
-              AI generation when your sources are ready.
+              {generation.sources_processed} of {generation.sources_total} sources are ready.
             </p>
             <button
               type="button"
@@ -293,12 +288,12 @@ export function GenerationCard({
             <span className="font-semibold">{generation.prompt_version}</span>.
           </div>
         )}
-        <p className="text-faint mt-2.5 text-[11px]">
+        <p className="text-faint mt-2.5 text-xs">
           Prompt version: {generation.prompt_version}
           {generation.manual_notes > 0
             ? ` · ${generation.manual_notes} manually edited note${
                 generation.manual_notes === 1 ? "" : "s"
-              } (preserved by Build, overwritten by Regenerate)`
+              } (kept by every build)`
             : ""}
           {generation.sources_failed > 0
             ? ` · ${generation.sources_failed} failed source${generation.sources_failed === 1 ? "" : "s"}`

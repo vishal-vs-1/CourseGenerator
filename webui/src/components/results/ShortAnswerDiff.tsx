@@ -167,7 +167,7 @@ export function ShortAnswerDiff({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="eyebrow">Answer diff</span>
-        <span className="text-faint text-[11px]">Word by word</span>
+        <span className="text-faint text-xs">Word by word</span>
       </div>
 
       <div className="mt-2.5 space-y-2 text-sm">
@@ -232,7 +232,7 @@ export function ShortAnswerDiff({
         </p>
       )}
 
-      <p className="text-faint mt-2 text-[11px] leading-relaxed">
+      <p className="text-faint mt-2 text-xs leading-relaxed">
         Full expected answer:{" "}
         <span className="text-ink0 font-medium">{expected}</span>
       </p>

@@ -184,7 +184,7 @@ export function ModelCombobox({
                   >
                     <span className="min-w-0 flex-1 truncate font-mono">{option.id}</span>
                     {option.reasoning ? (
-                      <span className="chip tint-indigo !px-1.5 !py-0.5 !text-[10px]">
+                      <span className="chip tint-indigo !px-1.5 !py-0.5 !text-xs">
                         reasoning
                         {option.efforts && option.efforts.length > 0
                           ? `: ${option.efforts.join("/")}`
@@ -192,15 +192,15 @@ export function ModelCombobox({
                       </span>
                     ) : null}
                     {option.vision ? (
-                      <span className="chip tint-green !px-1.5 !py-0.5 !text-[10px]">vision</span>
+                      <span className="chip tint-green !px-1.5 !py-0.5 !text-xs">vision</span>
                     ) : null}
                     {context ? (
-                      <span className="chip tint-neutral !px-1.5 !py-0.5 !text-[10px]">
+                      <span className="chip tint-neutral !px-1.5 !py-0.5 !text-xs">
                         {context}
                       </span>
                     ) : null}
                     {option.free ? (
-                      <span className="chip tint-amber !px-1.5 !py-0.5 !text-[10px]">free</span>
+                      <span className="chip tint-amber !px-1.5 !py-0.5 !text-xs">free</span>
                     ) : null}
                   </button>
                 </li>

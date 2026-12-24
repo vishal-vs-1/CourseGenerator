@@ -1,7 +1,15 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { LayoutGroup, MotionConfig, motion } from "framer-motion";
 import { BookOpen, HelpCircle, Moon, Search, Sun } from "lucide-react";
-import { Link, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
+import {
+  Link,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useMatch,
+  useParams,
+} from "react-router-dom";
 
 import { api } from "./api";
 import { BuildDock } from "./components/BuildDock";
@@ -153,7 +161,7 @@ function ThemeToggle() {
 
 function BrandMark() {
   return (
-    <span className="from-accent to-accent2 flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br text-[color:var(--accent-contrast)] shadow-[0_4px_10px_-4px_var(--accent)]">
+    <span className="bg-accent flex h-8 w-8 items-center justify-center rounded-lg text-[color:var(--accent-contrast)]">
       <BookOpen className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
     </span>
   );
@@ -264,6 +272,9 @@ export default function App() {
     void api.refreshModels().catch(() => undefined);
   }, []);
 
+  // The course workspace is wider than other pages; the header follows it.
+  const onCoursePage = useMatch("/courses/:courseId") !== null;
+
   // Global "?" toggles the shortcut reference. The helper ignores typing
   // targets, modifier chords, key repeats, and other open dialogs/menus so
   // single-key page shortcuts never stack on top of an active overlay.
@@ -290,7 +301,11 @@ export default function App() {
             Skip to content
           </a>
           <header className="glass sticky top-0 z-40 border-b border-line">
-            <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-2 px-4 sm:gap-4 sm:px-6">
+            <div
+              className={`mx-auto flex h-14 w-full items-center gap-2 px-4 sm:gap-4 sm:px-6 ${
+                onCoursePage ? "header-wide" : "max-w-6xl"
+              }`}
+            >
               <Link
                 to="/"
                 aria-label="Course Generator home"

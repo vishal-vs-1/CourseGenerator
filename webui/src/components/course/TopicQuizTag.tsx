@@ -28,7 +28,7 @@ export function TopicQuizTag({ score, className = "" }: TopicQuizTagProps) {
   const rounded = Math.round(score);
   return (
     <span
-      className={`border-line bg-surface2 text-ink2 inline-flex shrink-0 items-center rounded-full border px-1.5 py-px text-[10px] leading-snug font-medium tabular-nums ${className}`}
+      className={`border-line bg-surface2 text-ink2 inline-flex shrink-0 items-center rounded-full border px-1.5 py-px text-xs leading-snug font-medium tabular-nums ${className}`}
       title="Best single-topic quiz"
     >
       Quiz {rounded}%

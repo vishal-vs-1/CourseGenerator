@@ -221,8 +221,8 @@ describe("scopePillLabel", () => {
       scopePillLabel({ scope_kind: "single_topic", scope_label: "Topic: Streams" }),
     ).toBe("Topic: Streams");
     expect(
-      scopePillLabel({ scope_kind: "mixed_sample", scope_label: "  Mixed sample (10/40)  " }),
-    ).toBe("Mixed sample (10/40)");
+      scopePillLabel({ scope_kind: "mixed_sample", scope_label: "  10-question practice  " }),
+    ).toBe("10-question practice");
     expect(scopePillLabel({ scope_kind: "multi_topic", scope_label: "3 topics" })).toBe(
       "3 topics",
     );
@@ -233,7 +233,7 @@ describe("scopePillLabel", () => {
       "Full course",
     );
     expect(scopePillLabel({ scope_kind: "mixed_sample", scope_label: "" })).toBe(
-      "Mixed sample",
+      "Practice",
     );
     expect(scopePillLabel({ scope_kind: "single_topic", scope_label: "   " })).toBe(
       "Topic quiz",

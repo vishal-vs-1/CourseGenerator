@@ -25,6 +25,7 @@ import { api } from "../api";
 import { ModelCombobox } from "../components/ModelCombobox";
 import type { ModelOption } from "../components/ModelCombobox";
 import { SlidingPill } from "../components/motion";
+import { SetupCard } from "../components/SetupCard";
 import type { SegmentedOption } from "../components/motion";
 import { useToast } from "../components/ToastProvider";
 import { ErrorBanner, ProgressBar, Spinner } from "../components/ui";
@@ -287,7 +288,7 @@ export default function SettingsPage() {
       <header>
         <h1 className="text-ink text-3xl font-semibold tracking-tight">Settings</h1>
         <p className="text-muted mt-1.5 text-sm">
-          Gateway key and model, speech-to-text, local defaults, and usage telemetry.
+          Your AI model, speech-to-text, defaults, and usage.
         </p>
       </header>
 
@@ -303,9 +304,8 @@ export default function SettingsPage() {
 
       {!status.configured && tab === "gateway" ? (
         <div className="border-amberline bg-amberbg text-amberink rounded-lg border px-4 py-3 text-sm">
-          <strong className="font-semibold">No gateway model configured.</strong> Builds and
-          explanations stay disabled until you save a key and model below; nothing is fabricated
-          offline.
+          <strong className="font-semibold">Connect an AI model to build courses.</strong>{" "}
+          Save your API key and pick a model below.
         </div>
       ) : null}
 
@@ -452,10 +452,11 @@ export default function SettingsPage() {
         </>
       ) : null}
 
+      {tab === "gateway" ? <SetupCard /> : null}
+
       {tab === "stt" ? (
         <section className="panel space-y-4 p-6">
           <div>
-            <p className="eyebrow">Speech-to-Text</p>
             <h2 className="text-ink mt-1 text-base font-semibold">
               Local Parakeet TDT 0.6B v2
             </h2>
@@ -525,7 +526,6 @@ export default function SettingsPage() {
       {tab === "data" ? (
         <div className="space-y-4">
           <section className="panel p-6">
-            <p className="eyebrow">Reader preferences</p>
             <h2 className="text-ink mt-1 text-base font-semibold">Reading comfort</h2>
             <p className="text-muted mt-1 text-xs leading-relaxed">
               Font size and serif/sans choices are stored locally in this browser
@@ -544,7 +544,6 @@ export default function SettingsPage() {
             </button>
           </section>
           <section className="panel p-6">
-            <p className="eyebrow">Storage &amp; data</p>
             <h2 className="text-ink mt-1 text-base font-semibold">Where your data lives</h2>
             <ul className="text-muted mt-3 space-y-1.5 text-xs leading-relaxed">
               <li>
@@ -579,7 +578,6 @@ export default function SettingsPage() {
           <section className="panel p-5 sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="eyebrow">Usage</p>
                 <h2 className="text-ink mt-1 text-base font-semibold">
                   Token usage &amp; build duration
                 </h2>
@@ -640,7 +638,7 @@ export default function SettingsPage() {
                     <p className="text-ink mt-1.5 text-xl font-semibold tabular-nums">
                       {formatTokens(totalTokens)}
                     </p>
-                    <p className="text-faint mt-0.5 text-[11px]">
+                    <p className="text-faint mt-0.5 text-xs">
                       Prompt and completion combined
                     </p>
                   </div>
@@ -656,7 +654,7 @@ export default function SettingsPage() {
                     <p className="text-ink mt-1.5 text-xl font-semibold tabular-nums">
                       {formatBuildDuration(usage.avg_build_seconds)}
                     </p>
-                    <p className="text-faint mt-0.5 text-[11px]">Across completed builds</p>
+                    <p className="text-faint mt-0.5 text-xs">Across completed builds</p>
                   </div>
                   <div className="border-line bg-surface2/50 rounded-lg border p-4">
                     <div className="text-muted flex items-center gap-1.5 text-xs font-medium">
@@ -670,7 +668,7 @@ export default function SettingsPage() {
                     <p className="text-ink mt-1.5 text-xl font-semibold tabular-nums">
                       {formatTokens(usage.runs_counted)}
                     </p>
-                    <p className="text-faint mt-0.5 text-[11px]">Saved build runs</p>
+                    <p className="text-faint mt-0.5 text-xs">Saved build runs</p>
                   </div>
                 </div>
 
@@ -751,10 +749,10 @@ export default function SettingsPage() {
                   <div key={`${row.model}::${row.task}`} className="px-5 py-3">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <span className="chip tint-indigo !px-2 !py-0.5 !text-[10px]">
+                        <span className="chip tint-indigo !px-2 !py-0.5 !text-xs">
                           {row.task}
                         </span>
-                        <span className="text-muted font-mono text-[11px] break-all">
+                        <span className="text-muted font-mono text-xs break-all">
                           {row.model}
                         </span>
                       </div>

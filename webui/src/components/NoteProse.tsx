@@ -394,16 +394,16 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
   return (
     <div className="code-block border-line my-4 overflow-hidden rounded-xl border">
       <div className="code-block-bar border-line flex items-center justify-between gap-2 border-b px-3.5 py-2">
-        <span className="text-[11px] font-semibold tracking-wider uppercase">
+        <span className="text-xs font-semibold">
           {lang.trim() || "code"}
         </span>
         <div className="flex items-center gap-1.5">
           {collapsible ? (
-            <span className="text-[10px] tabular-nums opacity-80">{totalLines} lines</span>
+            <span className="text-xs tabular-nums opacity-80">{totalLines} lines</span>
           ) : null}
           <button
             type="button"
-            className="code-copy min-h-8 rounded-md px-2 py-0.5 text-[11px] font-medium transition"
+            className="code-copy min-h-8 rounded-md px-2 py-0.5 text-xs font-medium transition"
             onClick={() => copy(code)}
           >
             {copyState === "copied" ? "Copied ✓" : copyState === "failed" ? "Copy failed" : "Copy"}
@@ -421,14 +421,14 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
         <div className="code-block-bar border-line flex items-center justify-center gap-2 border-t px-3 py-1.5">
           <button
             type="button"
-            className="code-copy min-h-9 rounded-md px-3 py-1 text-[11px] font-medium transition"
+            className="code-copy min-h-9 rounded-md px-3 py-1 text-xs font-medium transition"
             aria-expanded={!collapsed}
             onClick={() => setCollapsed((value) => !value)}
           >
             {collapsed ? "Show more" : "Show less"}
           </button>
           {collapsed ? (
-            <span className="text-[10px] opacity-75">
+            <span className="text-xs opacity-75">
               {hiddenLines} more {hiddenLines === 1 ? "line" : "lines"}
             </span>
           ) : null}

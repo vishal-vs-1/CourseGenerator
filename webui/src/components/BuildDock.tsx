@@ -376,7 +376,7 @@ export function BuildDock() {
         <div className="flex justify-end">
           <button
             type="button"
-            className="text-faint hover:bg-hover hover:text-ink rounded-md px-2 py-0.5 text-[11px] font-medium transition"
+            className="text-faint hover:bg-hover hover:text-ink rounded-md px-2 py-0.5 text-xs font-medium transition"
             onClick={dismissFinished}
           >
             Dismiss all finished
@@ -441,8 +441,8 @@ export function BuildDock() {
                 }
                 onClick={() => toggleCollapsed(build)}
                 aria-expanded={false}
-                aria-label={`Expand AI generation progress: ${pillLabel} for ${build.course_title}`}
-                title={`AI generation · ${pillLabel} · ${build.course_title}`}
+                aria-label={`Show build progress: ${pillLabel} for ${build.course_title}`}
+                title={`Building · ${pillLabel} · ${build.course_title}`}
                 className="border-accentline bg-surface text-ink hover:bg-hover inline-flex max-w-full cursor-pointer items-center gap-2 self-end rounded-full border px-3.5 py-2 text-xs font-medium shadow-lg transition-colors"
               >
                 <Spinner className="h-3.5 w-3.5 shrink-0" />
@@ -527,8 +527,8 @@ export function BuildDock() {
                           type="button"
                           className="text-muted hover:bg-hover hover:text-ink -my-1 flex h-6 w-6 items-center justify-center rounded-md transition"
                           aria-expanded={true}
-                          aria-label="Collapse AI generation progress"
-                          title="Collapse AI generation progress"
+                          aria-label="Hide build progress"
+                          title="Hide build progress"
                           onClick={() => toggleCollapsed(build)}
                         >
                           <ChevronDown
@@ -541,11 +541,11 @@ export function BuildDock() {
                     </div>
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span className="chip tint-indigo !px-2 !py-0 text-[10px]">
-                      AI generation
+                    <span className="chip tint-indigo !px-2 !py-0 text-xs">
+                      Building
                     </span>
                     {build.model ? (
-                      <span className="text-faint text-[11px]">
+                      <span className="text-faint text-xs">
                         Model: <span className="text-muted font-medium">{build.model}</span>
                       </span>
                     ) : null}
@@ -555,14 +555,14 @@ export function BuildDock() {
                     <div className="mt-1.5">
                       <BuildStepper progress={build} compact />
                       <div className="mt-2 flex items-center justify-between gap-2">
-                        <span className="text-muted text-[11px]">
+                        <span className="text-muted text-xs">
                           {cancelRequested
                             ? "Cancelling at the next checkpoint…"
-                            : "AI generation runs in the background; source processing is separate."}
+                            : "You can keep using the app while this runs."}
                         </span>
                         <button
                           type="button"
-                          className="text-roseink shrink-0 text-[11px] font-medium hover:underline disabled:opacity-50"
+                          className="text-roseink shrink-0 text-xs font-medium hover:underline disabled:opacity-50"
                           disabled={cancelRequested}
                           onClick={() => void onCancel(build)}
                         >
@@ -571,7 +571,7 @@ export function BuildDock() {
                       </div>
                       <Link
                         to={`/courses/${build.course_id}?tab=generate`}
-                        className="text-accentink mt-1 inline-block text-[11px] font-medium hover:underline"
+                        className="text-accentink mt-1 inline-block text-xs font-medium hover:underline"
                       >
                         View details
                       </Link>
@@ -586,7 +586,7 @@ export function BuildDock() {
                         {build.message}
                       </p>
                       {failed && build.error && build.error !== build.message ? (
-                        <p className="text-roseink mt-1 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap">
+                        <p className="text-roseink mt-1 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">
                           {build.error}
                         </p>
                       ) : null}

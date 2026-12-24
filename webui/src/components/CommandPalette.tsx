@@ -690,7 +690,7 @@ export function CommandPalette({ onToggleTheme }: CommandPaletteProps) {
               )}
             </div>
 
-            <div className="border-line bg-surface2/60 text-muted flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t px-3.5 py-2 text-[11px]">
+            <div className="border-line bg-surface2/60 text-muted flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t px-3.5 py-2 text-xs">
               <span className="inline-flex items-center gap-1.5">
                 <kbd className="kbd">↑↓</kbd>
                 Navigate

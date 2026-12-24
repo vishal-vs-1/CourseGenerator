@@ -14,7 +14,6 @@ import { LoaderCircle } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import type { BuildProgress } from "../../types";
-import { CountUp } from "../motion";
 
 /** Props for {@link ActiveBuildsStrip}. */
 export interface ActiveBuildsStripProps {
@@ -56,7 +55,7 @@ export function ActiveBuildsStrip({ builds }: ActiveBuildsStripProps) {
             >
               <span className="max-w-[14rem] truncate">{build.course_title}</span>
               <span className="tabular-nums opacity-85">
-                <CountUp value={pct} suffix="%" />
+                {pct}%
               </span>
               <span
                 className="bg-accentline/70 h-1 w-10 shrink-0 overflow-hidden rounded-full"

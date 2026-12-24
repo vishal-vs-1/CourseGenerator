@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from dataclasses import asdict
 from typing import Any
 
 from fastapi import APIRouter
@@ -22,6 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ...pipeline.asr import asr_model_installed
 from ...settings_store import load_stored_llm, save_stored_llm
+from ...setup_check import check_setup
 from ..deps import AppContainer
 
 logger = logging.getLogger(__name__)
@@ -263,6 +265,12 @@ def build_settings_router(container: AppContainer) -> APIRouter:
             )
         added, removed = synced
         return {"added": added, "removed": removed, **_settings_payload(container)}
+
+    @router.get("/api/setup")
+    def api_setup() -> dict[str, Any]:
+        """Optional tools, whether each is installed, and how to install it."""
+        model_ready = bool(_asr_model_status(container)["installed"])
+        return {"items": [asdict(item) for item in check_setup(model_ready)]}
 
     @router.get("/api/asr/model/status")
     def api_asr_model_status() -> dict[str, Any]:

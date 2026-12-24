@@ -95,7 +95,7 @@ export function CompactCourseRow({
       }
     >
       <span
-        className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg text-[11px] font-bold tracking-wide text-white shadow-sm"
+        className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg text-xs font-bold tracking-wide text-white shadow-sm"
         style={{ backgroundImage: coverGradientFor(course.title, course.cover_color) }}
         data-cover-preset={coverPresetKey(course.cover_color)}
         aria-hidden="true"
@@ -139,9 +139,9 @@ export function CompactCourseRow({
               <Star className="h-3 w-3 fill-current" strokeWidth={2} aria-hidden="true" />
             </span>
           ) : null}
-          <span className={`chip ${meta.chip} !px-2 !py-0 text-[10px]`}>{meta.label}</span>
+          <span className={`chip ${meta.chip} !px-2 !py-0 text-xs`}>{meta.label}</span>
           {state.processing ? (
-            <span className="chip tint-sky !px-2 !py-0 text-[10px]">
+            <span className="chip tint-sky !px-2 !py-0 text-xs">
               <LoaderCircle
                 className="h-3 w-3 animate-spin"
                 strokeWidth={2}
@@ -151,20 +151,20 @@ export function CompactCourseRow({
             </span>
           ) : null}
           {state.failedCount > 0 ? (
-            <span className="chip tint-rose !px-2 !py-0 text-[10px]">
+            <span className="chip tint-rose !px-2 !py-0 text-xs">
               <AlertTriangle className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
               {state.failedCount} failed
             </span>
           ) : null}
           {folder ? (
-            <span className="chip tint-neutral !px-2 !py-0 text-[10px]">
+            <span className="chip tint-neutral !px-2 !py-0 text-xs">
               <Folder className="h-3 w-3" strokeWidth={1.9} aria-hidden="true" />
               {folder}
             </span>
           ) : null}
         </div>
 
-        <div className="text-muted mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tabular-nums">
+        <div className="text-muted mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums">
           <span>
             {plural(course.topic_count, "topic")} · {plural(course.source_count, "source")}
           </span>

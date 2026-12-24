@@ -203,7 +203,6 @@ export function CoveragePanel({
     <section className="panel space-y-5 p-4 sm:p-5" aria-labelledby="coverage-panel-title">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="eyebrow">Coverage</p>
           <h3 id="coverage-panel-title" className="text-ink mt-0.5 text-base font-semibold">
             Cross-source coverage
           </h3>
@@ -302,7 +301,7 @@ export function CoveragePanel({
                   <p className="truncate text-xs font-medium" title={source.title}>
                     {source.title}
                   </p>
-                  <p className="mt-0.5 text-[11px]">
+                  <p className="mt-0.5 text-xs">
                     {sourceGaps.length > 0 ? plural(sourceGaps.length, "gap") : "Fully covered"}
                   </p>
                 </div>
@@ -319,7 +318,7 @@ export function CoveragePanel({
                 <tr>
                   <th
                     scope="col"
-                    className="text-muted border-line bg-surface2 sticky left-0 z-10 min-w-[12rem] border-b px-3 py-2 text-[11px] font-semibold tracking-wide uppercase"
+                    className="text-muted border-line bg-surface2 sticky left-0 z-10 min-w-[12rem] border-b px-3 py-2 text-xs font-semibold"
                   >
                     Subtopic
                   </th>
@@ -327,7 +326,7 @@ export function CoveragePanel({
                     <th
                       key={source.id}
                       scope="col"
-                      className="text-muted border-line border-b px-3 py-2 text-center text-[11px] font-semibold"
+                      className="text-muted border-line border-b px-3 py-2 text-center text-xs font-semibold"
                     >
                       <span
                         className="mx-auto block max-w-[9rem] truncate"
@@ -362,7 +361,7 @@ export function CoveragePanel({
                         >
                           <span className="flex items-start gap-1.5">
                             {singleSource ? (
-                              <span className="chip tint-amber shrink-0 !px-1.5 !py-0 text-[10px]">
+                              <span className="chip tint-amber shrink-0 !px-1.5 !py-0 text-xs">
                                 1 source
                               </span>
                             ) : null}
@@ -422,7 +421,7 @@ export function CoveragePanel({
                   >
                     <span className="chip tint-violet shrink-0">Only 1 source</span>
                     <span className="text-ink2 min-w-0 flex-1 break-words">{item.subtopic}</span>
-                    <span className="text-muted shrink-0 text-[11px]">
+                    <span className="text-muted shrink-0 text-xs">
                       {item.topic_title} · {item.source_title}
                     </span>
                   </li>
@@ -451,7 +450,7 @@ export function CoveragePanel({
                 <div>
                   <label
                     htmlFor="coverage-gapfill-count"
-                    className="text-muted block text-[11px] font-medium"
+                    className="text-muted block text-xs font-medium"
                   >
                     Questions per gap
                   </label>
@@ -511,7 +510,7 @@ export function CoveragePanel({
               <div className="mt-3">
                 <label
                   htmlFor="coverage-extend-focus"
-                  className="text-muted block text-[11px] font-medium"
+                  className="text-muted block text-xs font-medium"
                 >
                   Topic or focus
                 </label>
@@ -528,7 +527,7 @@ export function CoveragePanel({
                 <div>
                   <label
                     htmlFor="coverage-extend-count"
-                    className="text-muted block text-[11px] font-medium"
+                    className="text-muted block text-xs font-medium"
                   >
                     Count
                   </label>

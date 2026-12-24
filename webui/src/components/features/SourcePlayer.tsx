@@ -417,7 +417,7 @@ export function SourcePlayer({ courseId, sources, reference, onClose }: SourcePl
             No local file or public link is available for this source yet.
           </p>
         )}
-        <p className="text-faint mt-3 text-[11px] leading-relaxed">
+        <p className="text-faint mt-3 text-xs leading-relaxed">
           Web articles and text files open in a new tab instead of being embedded here.
         </p>
       </div>
@@ -604,17 +604,17 @@ export function SourcePlayer({ courseId, sources, reference, onClose }: SourcePl
           </h2>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             {source ? (
-              <span className="chip tint-neutral !py-0 text-[10px]">
+              <span className="chip tint-neutral !py-0 text-xs">
                 {kindLabel(source.kind)}
               </span>
             ) : null}
             {timestampLabel ? (
-              <span className="chip tint-indigo !py-0 text-[10px] tabular-nums">
+              <span className="chip tint-indigo !py-0 text-xs tabular-nums">
                 {timestampLabel}
               </span>
             ) : null}
             {page !== null ? (
-              <span className="chip tint-violet !py-0 text-[10px] tabular-nums">p. {page}</span>
+              <span className="chip tint-violet !py-0 text-xs tabular-nums">p. {page}</span>
             ) : null}
           </div>
         </div>

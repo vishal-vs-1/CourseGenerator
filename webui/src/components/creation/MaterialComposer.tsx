@@ -514,7 +514,7 @@ export function MaterialComposer({
                     : "Public web articles only — localhost, private network addresses, and non-HTTP links are blocked."}
                 </p>
               </div>
-              <p className="text-faint border-line flex items-center gap-1.5 rounded-lg border border-dashed px-2.5 py-2 text-[11px] leading-relaxed">
+              <p className="text-faint border-line flex items-center gap-1.5 rounded-lg border border-dashed px-2.5 py-2 text-xs leading-relaxed">
                 <Upload className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 Or drop a PDF, video, audio, or text file here to switch type automatically.
               </p>
@@ -652,7 +652,7 @@ export function MaterialComposer({
                     </span>
                     <button
                       type="button"
-                      className="btn-quiet !px-1.5 !py-0.5 text-[11px]"
+                      className="btn-quiet !px-1.5 !py-0.5 text-xs"
                       disabled={disabled}
                       aria-label={`Remove selected file ${file.name}`}
                       onClick={() => {
@@ -687,7 +687,7 @@ export function MaterialComposer({
                   </span>
                   <button
                     type="button"
-                    className="btn-quiet !px-1.5 !py-0.5 text-[11px]"
+                    className="btn-quiet !px-1.5 !py-0.5 text-xs"
                     disabled={disabled}
                     aria-label={`Remove captions file ${captions.name}`}
                     onClick={() => {
@@ -736,7 +736,7 @@ export function MaterialComposer({
                 Add another
               </button>
             ) : null}
-            <span className="text-muted ml-auto text-[11px]">
+            <span className="text-muted ml-auto text-xs">
               {isUrlType
                 ? "Add as many links as you need before creating the course."
                 : "Each add stages the file for this course."}

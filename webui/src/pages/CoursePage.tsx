@@ -344,8 +344,7 @@ export default function CoursePage() {
           <div>
             <h2 className="text-ink text-lg font-semibold">Course materials</h2>
             <p className="text-muted mt-1 text-sm">
-              Add and manage videos, PDFs, audio, text, and articles. Source processing
-              (download, transcript/OCR, extraction) runs automatically before AI generation.
+              Videos, PDFs, audio, text, and web articles this course is made from.
             </p>
           </div>
 

@@ -43,7 +43,7 @@ export function ReaderRail({
                     className="toc-link"
                     title={section.heading}
                   >
-                    <span className="text-faint mr-1.5 shrink-0 text-[10px] tabular-nums">
+                    <span className="text-faint mr-1.5 shrink-0 text-xs tabular-nums">
                       {String(index + 1).padStart(2, "0")}
                     </span>
                     <span className="line-clamp-2">{section.heading}</span>

@@ -82,7 +82,7 @@ const PROGRESS: CourseProgress = {
       score: 70,
       has_draft: false,
       scope_kind: "mixed_sample",
-      scope_label: "Mixed sample (10/40)",
+      scope_label: "10-question practice",
       topic_ids: [],
       mode: "exam",
     },

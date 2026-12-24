@@ -419,7 +419,6 @@ function CreateCourseDialog({
     <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
       <header className="border-line flex items-start gap-3 border-b px-5 py-4 sm:px-6">
         <div className="min-w-0 flex-1">
-          <p className="eyebrow">New course</p>
           <h2 className="text-ink mt-0.5 text-xl font-semibold tracking-tight">
             Create a course
           </h2>
@@ -448,7 +447,7 @@ function CreateCourseDialog({
               Course name
             </label>
             {!titleTouched && title ? (
-              <span className="text-faint text-[11px]">Suggested from your material — edit anytime</span>
+              <span className="text-faint text-xs">Suggested from your material — edit anytime</span>
             ) : null}
           </div>
           <input
@@ -549,7 +548,7 @@ function CreateCourseDialog({
                     >
                       <div className="flex items-center gap-2.5">
                         <span
-                          className={`chip ${TYPE_CHIP[item.type]} shrink-0 !px-2 !py-0.5 text-[10px]`}
+                          className={`chip ${TYPE_CHIP[item.type]} shrink-0 !px-2 !py-0.5 text-xs`}
                         >
                           <Icon className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
                           {MATERIAL_TYPE_LABELS[item.type]}
@@ -562,7 +561,7 @@ function CreateCourseDialog({
                             {label}
                           </span>
                           <span
-                            className="text-muted block truncate text-[11px]"
+                            className="text-muted block truncate text-xs"
                             title={details}
                           >
                             {details}
@@ -570,7 +569,7 @@ function CreateCourseDialog({
                         </span>
                         {status ? (
                           <span
-                            className={`inline-flex shrink-0 items-center gap-1 text-[11px] ${STATUS_CLASSES[status.status]}`}
+                            className={`inline-flex shrink-0 items-center gap-1 text-xs ${STATUS_CLASSES[status.status]}`}
                           >
                             {status.status === "adding" ? (
                               <Spinner className="h-3 w-3" />
@@ -597,7 +596,7 @@ function CreateCourseDialog({
                         {!submitting ? (
                           <button
                             type="button"
-                            className="btn-quiet shrink-0 !px-1.5 !py-1 text-[11px]"
+                            className="btn-quiet shrink-0 !px-1.5 !py-1 text-xs"
                             aria-label={`Remove ${label}`}
                             onClick={() => removeStaged(item.id)}
                           >
@@ -611,11 +610,11 @@ function CreateCourseDialog({
                         ) : null}
                       </div>
                       {validationError ? (
-                        <p role="alert" className="text-roseink mt-1.5 text-[11px] leading-relaxed">
+                        <p role="alert" className="text-roseink mt-1.5 text-xs leading-relaxed">
                           {validationError}
                         </p>
                       ) : failureMessage ? (
-                        <p role="alert" className="text-roseink mt-1.5 text-[11px] leading-relaxed">
+                        <p role="alert" className="text-roseink mt-1.5 text-xs leading-relaxed">
                           Could not add: {failureMessage}
                         </p>
                       ) : null}
@@ -643,7 +642,7 @@ function CreateCourseDialog({
             />
             <span className="min-w-0 flex-1">
               <span className="text-ink block text-sm font-medium">Advanced options</span>
-              <span className="text-muted block text-[11px]">{visualSummary}</span>
+              <span className="text-muted block text-xs">{visualSummary}</span>
             </span>
             <ChevronDown
               className={`text-muted h-4 w-4 shrink-0 transition-transform ${advancedOpen ? "rotate-180" : ""}`}
@@ -704,7 +703,7 @@ function CreateCourseDialog({
                   </select>
                 </label>
               </div>
-              <p className="text-faint text-[11px] leading-relaxed">
+              <p className="text-faint text-xs leading-relaxed">
                 Remembered for your next course; change these anytime in Course settings.
               </p>
             </div>

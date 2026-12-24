@@ -1089,7 +1089,7 @@ describe("Dashboard", () => {
     vi.mocked(api.getSettings).mockResolvedValue(makeSettings(false));
     await renderCourses([makeCourse()]);
 
-    expect(await screen.findByText("No gateway model configured.")).toBeInTheDocument();
+    expect(await screen.findByText("Connect an AI model to build courses.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Open Settings/i })).toHaveAttribute(
       "href",
       "/settings",

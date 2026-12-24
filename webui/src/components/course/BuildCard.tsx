@@ -1,11 +1,10 @@
 /* Course Generate-tab "Build course" card: per-build model combobox with
  * "Save as default", thinking-level select, Build / Regenerate / Use default /
- * Cancel actions, stale-model warning, build error message, and an explicit
- * amber confirmation before Regenerate overwrites manually edited notes.
+ * Cancel actions, stale-model warning, build error message, and a line that
+ * says what Build and Regenerate keep.
  * Controlled and presentational: CoursePage owns build state through
  * useCourseBuild. */
 
-import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import type { BuildProgress } from "../../types";
@@ -18,7 +17,7 @@ export interface BuildCardProps {
   building: boolean;
   /** Existing topic count; Regenerate only appears when > 0. */
   topicCount: number;
-  /** Number of manually edited notes; Regenerate overwrites them. */
+  /** Number of manually edited notes; every build keeps them. */
   manualNotes?: number;
   buildProgress: BuildProgress | null;
   buildModel: string;
@@ -75,45 +74,14 @@ export function BuildCard({
   onUseDefault,
   onCancelBuild,
 }: BuildCardProps) {
-  // Regenerate overwrites manual note edits; require an explicit confirmation
-  // when any exist, while a normal Build click always runs immediately.
-  const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   const manualNoteCount = Math.max(0, manualNotes);
-
-  useEffect(() => {
-    if (building || buildingBusy) setConfirmRegenerate(false);
-  }, [building, buildingBusy]);
-
-  useEffect(() => {
-    if (manualNoteCount === 0 && confirmRegenerate) setConfirmRegenerate(false);
-  }, [manualNoteCount, confirmRegenerate]);
-
-  function handleBuildClick() {
-    setConfirmRegenerate(false);
-    onBuildClick("build");
-  }
-
-  function handleRegenerateClick() {
-    if (manualNoteCount > 0) {
-      setConfirmRegenerate(true);
-      return;
-    }
-    onBuildClick("regenerate");
-  }
-
-  function confirmRegenerateNow() {
-    setConfirmRegenerate(false);
-    onBuildClick("regenerate");
-  }
 
   return (
     <section className="panel p-5 sm:p-6">
-      <p className="eyebrow">AI generation</p>
       <h3 className="text-ink mt-1 text-base font-semibold">Build course</h3>
       <p className="text-muted mt-1 text-xs leading-relaxed">
-        Generate topics, merge across sources, and write deep notes plus a varied quiz bank
-        with AI. Source processing runs first in Materials. Per-build model and thinking
-        overrides apply to this build only.
+        Writes notes and a quiz from your material. The model and thinking level you pick here
+        apply to this build only.
       </p>
       <div className="border-line mt-4 border-t pt-4">
         <div className="flex flex-wrap items-end gap-2">
@@ -121,7 +89,7 @@ export function BuildCard({
             className="w-full max-w-xs sm:w-72"
             title="Model for topic extraction, notes and quiz generation"
           >
-            <span className="text-muted mb-1 block text-[11px] font-medium">Build model</span>
+            <span className="text-muted mb-1 block text-xs font-medium">Build model</span>
             <ModelCombobox
               value={buildModel}
               options={modelOptions}
@@ -147,7 +115,7 @@ export function BuildCard({
           <div>
             <label
               htmlFor="build-thinking"
-              className="text-muted mb-1 block text-[11px] font-medium"
+              className="text-muted mb-1 block text-xs font-medium"
             >
               Thinking
             </label>
@@ -167,7 +135,7 @@ export function BuildCard({
             </select>
           </div>
         </div>
-        <p className="text-faint mt-1.5 text-[11px]">
+        <p className="text-faint mt-1.5 text-xs">
           Model and thinking apply to this build only. “Save as default” updates Global Settings
           for future builds. Estimated cost is not shown because the gateway model catalog does
           not report pricing yet.
@@ -188,7 +156,7 @@ export function BuildCard({
             type="button"
             className="btn-primary !py-2"
             disabled={buildingBusy || building}
-            onClick={handleBuildClick}
+            onClick={() => onBuildClick("build")}
             title="Extract any new sources and fill missing or stale notes + quiz"
           >
             {building || buildingBusy ? (
@@ -214,12 +182,8 @@ export function BuildCard({
               type="button"
               className="btn-ghost !py-2"
               disabled={buildingBusy || building}
-              onClick={handleRegenerateClick}
-              title={
-                manualNoteCount > 0
-                  ? `Regenerate overwrites all notes and quiz, including ${manualNoteCount} manually edited note${manualNoteCount === 1 ? "" : "s"}`
-                  : "Regenerate all notes and quiz for existing topics with the selected model without re-extracting sources"
-              }
+              onClick={() => onBuildClick("regenerate")}
+              title="Rewrite notes and unanswered questions for existing topics with the selected model"
             >
               Regenerate
             </button>
@@ -254,45 +218,17 @@ export function BuildCard({
             </Link>
           ) : null}
         </div>
-        {manualNoteCount > 0 && !confirmRegenerate ? (
-          <p className="text-muted mt-2 text-[11px] leading-relaxed">
-            {manualNoteCount} manually edited note{manualNoteCount === 1 ? "" : "s"}:
-            Build preserves them, Regenerate overwrites them.
+        {topicCount > 0 ? (
+          <p className="text-muted mt-2 text-xs leading-relaxed">
+            Regenerate rewrites notes and unanswered questions. It keeps questions you answered,
+            edited, or flagged
+            {manualNoteCount > 0
+              ? ` and your ${manualNoteCount} edited note${manualNoteCount === 1 ? "" : "s"}`
+              : " and notes you edited"}
+            .
           </p>
         ) : null}
       </div>
-      {confirmRegenerate && manualNoteCount > 0 ? (
-        <div
-          role="alert"
-          className="border-amberline bg-amberbg text-amberink mt-3 rounded-lg border px-3.5 py-3 text-xs leading-relaxed"
-        >
-          <p className="font-semibold">
-            Regenerate will overwrite {manualNoteCount} manually edited note
-            {manualNoteCount === 1 ? "" : "s"}.
-          </p>
-          <p className="mt-1">
-            Your manual edits to those notes will be replaced along with all generated notes and
-            quiz questions. Continue only if you want to discard those edits.
-          </p>
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className="btn-primary !px-3 !py-1.5 text-xs"
-              disabled={buildingBusy || building}
-              onClick={confirmRegenerateNow}
-            >
-              Yes, regenerate and overwrite
-            </button>
-            <button
-              type="button"
-              className="btn-quiet text-xs"
-              onClick={() => setConfirmRegenerate(false)}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      ) : null}
       {buildModels.length > 0 && buildModel && !buildModels.includes(buildModel) ? (
         <p className="border-amberline bg-amberbg text-amberink mt-3 rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed">
           Model <span className="font-semibold">{buildModel}</span> is not in the current gateway
