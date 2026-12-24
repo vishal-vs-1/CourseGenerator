@@ -708,7 +708,7 @@ export default function QuizPage() {
 
                   <p className="text-muted text-xs leading-relaxed">
                     Mastery updates on every answer. A topic is complete when every question
-                    has been answered with 90%+ correct on the latest attempt.
+                    was answered correctly on the latest attempt. Skipped questions do not count.
                   </p>
                   {progress.next_topic_id ? (
                     <Link

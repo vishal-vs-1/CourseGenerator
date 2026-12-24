@@ -1297,8 +1297,8 @@ def test_generic_course_title_is_omitted_from_subject_hint(db: Database) -> None
     assert "Java is a high-level programming language." in llm.prompts[0]
 
 
-def test_legacy_extraction_markers_trigger_full_course_rebuild(db: Database) -> None:
-    """Old unversioned extraction output is replaced, including notes/questions."""
+def test_older_prompt_version_keeps_topics_and_learner_data(db: Database) -> None:
+    """An app update rewrites old notes but never deletes topics or their data."""
     course = CourseRepository(db).create("Java")
     video_id = add_source(db, course.id, SourceKind.YOUTUBE_VIDEO, "Video")
     repo = TopicRepository(db)
@@ -1337,19 +1337,19 @@ def test_legacy_extraction_markers_trigger_full_course_rebuild(db: Database) -> 
     SessionRepository(db).create(
         json.dumps({"course_id": course.id}), 7, ["q_old"], {"q_old": [0, 1]}
     )
+    repo.save_personal_note(course.id, old_id, "my own words")
+    repo.set_completed(course.id, old_id, True)
 
-    report = make_builder(db, BuildLLM()).build_in_batches(course.id, batch_size=1)
+    make_builder(db, BuildLLM()).build_in_batches(course.id, batch_size=1)
+    make_builder(db, BuildLLM()).build(course.id)
 
-    topics = repo.course_topics(course.id)
-    assert [topic.title for topic in topics] == ["Ownership and borrowing"]
-    assert old_id not in {topic.id for topic in topics}
-    notes = NotesRepository(db).list_for_course(course.id)
-    assert notes and old_id not in notes
-    questions = QuestionRepository(db).list_for_course(course.id)
-    assert questions and all(question.id != "q_old" for question in questions)
-    assert report.topics == 1
-    assert SourceRepository(db).extracted_source_ids(course.id, PROMPT_VERSION) == {video_id}
-    assert db.query_one("SELECT COUNT(*) AS n FROM quiz_sessions")["n"] == 0
+    assert [topic.id for topic in repo.course_topics(course.id)] == [old_id]
+    assert repo.get_personal_note(course.id, old_id)[0] == "my own words"
+    assert repo.completed_topic_ids(course.id) == {old_id}
+    note = NotesRepository(db).get(old_id)
+    assert note is not None and note.prompt_version == PROMPT_VERSION
+    assert "q_old" in {q.id for q in QuestionRepository(db).list_for_course(course.id)}
+    assert db.query_one("SELECT COUNT(*) AS n FROM quiz_sessions")["n"] == 1
 
 
 def test_notes_from_an_older_prompt_version_regenerate(db: Database) -> None:

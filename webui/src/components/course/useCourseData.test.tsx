@@ -16,6 +16,7 @@ import type {
   QuizPayload,
   TopicSummary,
 } from "../../types";
+import { recordLastVisited } from "../../courseTheme";
 import { useCourseData } from "./useCourseData";
 
 vi.mock("../../api", () => ({
@@ -214,6 +215,25 @@ describe("useCourseData", () => {
     expect(result.current.notesError).toBeNull();
     expect(result.current.topicQuizCount).toBe(2);
     expect(result.current.view).toBe("learn");
+  });
+
+  it("reopens the last read topic unless the URL names one", async () => {
+    const topics = [makeTopic("t1"), makeTopic("t2"), makeTopic("t3")];
+    vi.mocked(api.getCourse).mockResolvedValue(makeDetail({ topics, topic_count: 3 }));
+    recordLastVisited(COURSE_ID, { topicId: "t3", topicTitle: "Topic t3" });
+    try {
+      const plain = renderHook(() => useCourseData(), {
+        wrapper: makeWrapper(`/courses/${COURSE_ID}`),
+      });
+      await waitFor(() => expect(plain.result.current.selectedTopic?.id).toBe("t3"));
+
+      const linked = renderHook(() => useCourseData(), {
+        wrapper: makeWrapper(`/courses/${COURSE_ID}?topic=t2`),
+      });
+      await waitFor(() => expect(linked.result.current.selectedTopic?.id).toBe("t2"));
+    } finally {
+      window.localStorage.clear();
+    }
   });
 
   it("keeps previous notes when a refresh fails and clears the error on retry", async () => {

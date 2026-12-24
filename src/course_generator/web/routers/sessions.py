@@ -68,6 +68,29 @@ def _serialize_results(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def _live_questions(container: AppContainer, session: Any) -> list[Any]:
+    """Questions of a session that still exist, in their frozen order.
+
+    A rebuild may replace unanswered questions while a quiz is open. Those are
+    skipped so the rest of the quiz stays usable.
+
+    Args:
+        container: App dependency container.
+        session: Stored practice session.
+
+    Returns:
+        The remaining questions, never empty.
+
+    Raises:
+        LookupError: Every question of the session was removed.
+    """
+    by_id = container.questions.get_many(session.question_ids)
+    found = [by_id[qid] for qid in session.question_ids if qid in by_id]
+    if not found:
+        raise LookupError("the questions of this quiz were removed; please start a new quiz")
+    return found
+
+
 def _grade_stored_session(
     container: AppContainer, session_id: str
 ) -> tuple[Any, list[dict[str, Any]]]:
@@ -83,13 +106,9 @@ def _grade_stored_session(
     if snapshot is not None:
         return session, snapshot
     stored = container.sessions.get_answers(session_id)
-    by_id = container.questions.get_many(session.question_ids)
     results: list[dict[str, Any]] = []
-    for question_id in session.question_ids:
-        question = by_id.get(question_id)
-        if question is None:
-            raise LookupError(f"question not found in session: {question_id}")
-        chosen = stored.get(question_id, "")
+    for question in _live_questions(container, session):
+        chosen = stored.get(question.id, "")
         results.append(
             {
                 "question": question,
@@ -116,13 +135,9 @@ def _grade_session(
     if container.sessions.is_submitted(session_id):
         return _grade_stored_session(container, session_id)
     session = container.sessions.get(session_id)
-    by_id = container.questions.get_many(session.question_ids)
     results: list[dict[str, Any]] = []
-    for question_id in session.question_ids:
-        question = by_id.get(question_id)
-        if question is None:
-            raise LookupError(f"question not found in session: {question_id}")
-        chosen = answers.get(question_id, "")
+    for question in _live_questions(container, session):
+        chosen = answers.get(question.id, "")
         results.append(
             {
                 "question": question,
@@ -142,6 +157,9 @@ def _grade_session(
     ]
     container.sessions.save_answers(session_id, answers, snapshot)
     for result in results:
+        if not str(result["chosen"]).strip():
+            # Skipped is not wrong: the question stays "unseen" for practice.
+            continue
         # Mastery only: no automatic SM-2 scheduling or streak activity here.
         container.questions.record_answer(result["question"].id, result["correct"])
     return session, results
@@ -201,13 +219,9 @@ def build_sessions_router(container: AppContainer) -> APIRouter:
     def api_get_session(session_id: str) -> dict[str, Any]:
         """Session questions with options in their stored shuffled order."""
         session = container.sessions.get(session_id)
-        by_id = container.questions.get_many(session.question_ids)
         items = []
-        for question_id in session.question_ids:
-            question = by_id.get(question_id)
-            if question is None:
-                raise LookupError(f"question not found in session: {question_id}")
-            order = session.option_orders.get(question_id, list(range(len(question.options))))
+        for question in _live_questions(container, session):
+            order = session.option_orders.get(question.id, list(range(len(question.options))))
             items.append(
                 {
                     "question": _question_json(question),

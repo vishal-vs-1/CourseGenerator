@@ -68,7 +68,7 @@ class BuildManager:
     Args:
         settings: App settings (data dir, default LLM config).
         courses: Course repository for title lookups.
-        sources: Source repository for clearing extraction markers on failure.
+        sources: Source repository; a failed build never clears its markers.
         gateway_models: Persisted gateway catalog for model validation.
         llm: Explicit LLM override injected by tests; None resolves via
             ``new_llm``.
@@ -232,12 +232,6 @@ class BuildManager:
                 )
         if self._events is not None:
             self._events.publish("build.progress", snapshot, course_id=course_id)
-
-    def _build_work_started(self, course_id: str) -> bool:
-        """True once any build stage reported progress (safe to clear markers)."""
-        with self._progress_lock:
-            entry = self._progress.get(course_id)
-            return bool(entry and entry.get("stages"))
 
     def _finish_build(
         self,
@@ -459,9 +453,6 @@ class BuildManager:
                 )
             except BuildCancelled:
                 logger.info("background %s cancelled for course %s", mode, course_id)
-                if mode != "regenerate" and self._build_work_started(course_id):
-                    with suppress(Exception):
-                        self._sources.clear_extraction_markers(course_id)
                 self._finish_build(
                     course_id,
                     "cancelled",
@@ -474,9 +465,6 @@ class BuildManager:
                 )
             except Exception as exc:  # logged with context; surfaced in the UI dock
                 logger.exception("background build failed for course %s", course_id)
-                if mode != "regenerate" and self._build_work_started(course_id):
-                    with suppress(Exception):
-                        self._sources.clear_extraction_markers(course_id)
                 failure_prefix = "Regenerate failed" if mode == "regenerate" else "Build failed"
                 message = f"{failure_prefix}: {exc}"
                 if isinstance(exc, ConfigError):

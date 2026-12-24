@@ -16,6 +16,7 @@ import re
 from collections.abc import Callable, Sequence
 
 from ..domain.enums import SegmentKind, SourceKind
+from ..domain.errors import BuildCancelled, ConfigError, PermanentError
 from ..domain.models import Segment, SourceCitation
 from ..llm.prompts import (
     PROMPT_VERSION,
@@ -38,6 +39,9 @@ from .merger import (
 )
 
 logger = logging.getLogger(__name__)
+# Lesson calls that may fail in a row, with nothing extracted yet, before the
+# build gives up instead of trying every remaining lesson.
+_MAX_DEAD_CALLS = 2
 _WORD = re.compile(r"[a-z0-9]+")
 # Course titles made only of generic words/numbers ("Semester 3", "My Course")
 # are not usable subject hints; omit SUBJECT and let content terms guide web
@@ -174,7 +178,7 @@ class LessonExtractor:
         """Bind extraction dependencies and progress/cancel hooks.
 
         Args:
-            topics: Topic repository used for stale-course resets.
+            topics: Topic repository used to see whether the course has topics.
             llm: Gateway LLM port for extraction calls.
             segments: Segment repository providing lesson text.
             sources: Source repository tracking extraction markers.
@@ -197,6 +201,19 @@ class LessonExtractor:
         self._reference_cache: dict[str, str] = (
             reference_cache if reference_cache is not None else {}
         )
+        # Sources extracted in memory whose topics are not merged yet.
+        self._unsaved_source_ids: list[str] = []
+
+    def mark_sources_saved(self) -> None:
+        """Mark extracted sources as done; call only after the merge is stored.
+
+        Marking earlier would make a crash between extraction and merge lose
+        those topics for good, because later builds skip marked sources.
+        """
+        if self._sources is not None:
+            for source_id in self._unsaved_source_ids:
+                self._sources.mark_topics_extracted(source_id, PROMPT_VERSION)
+        self._unsaved_source_ids = []
 
     def _full_content(self, source_id: str) -> tuple[str, bool]:
         """One lesson's whole text for the extraction prompt.
@@ -520,31 +537,24 @@ class LessonExtractor:
         numbers back to sources here. If the combined call fails validation,
         each lesson in the batch is retried with its own call. Extracted
         topics are ephemeral — returned to the merge step in memory, never
-        persisted. Sources already extracted with the current prompt version
-        are skipped; legacy/unversioned extraction markers trigger a one-time
-        full course reset and re-extraction. Optional cap overrides let the
-        builder pass its module constants (keeping them patchable).
+        persisted. Sources that were already extracted are skipped whatever
+        prompt version wrote them. Optional cap overrides let the builder pass
+        its module constants (keeping them patchable).
         """
         if self._segments is None:
             return []
+        self._unsaved_source_ids = []
         self._check_cancelled()
         batch_cap = _MAX_BATCH_CHARS if max_batch_chars is None else max_batch_chars
         content_cap = _MAX_CONTENT_CHARS if max_content_chars is None else max_content_chars
         research_cap = _MAX_RESEARCH_TERMS if max_research_terms is None else max_research_terms
         subject = self._subject(course_id)
         extracted_source_ids: set[str] = set()
-        reset_stale = False
-        stale_count = 0
-        if self._sources is not None:
-            current = self._sources.extracted_source_ids(course_id, PROMPT_VERSION)
-            marked = self._sources.extracted_source_ids(course_id)
-            stale = marked - current
-            if stale and only_source_ids is None:
-                reset_stale = True
-                stale_count = len(stale)
-                extracted_source_ids = set()
-            else:
-                extracted_source_ids = current
+        # A marker from any prompt version counts: re-extracting would replace
+        # the topics that notes, highlights and progress are attached to.
+        # A course without topics has nothing to protect, so it starts over.
+        if self._sources is not None and self._topics.course_topics(course_id):
+            extracted_source_ids = self._sources.extracted_source_ids(course_id)
         ordered = [sid for sid in self._segments.source_ids_with_text(course_id) if sid]
         if only_source_ids is not None:
             wanted = set(only_source_ids)
@@ -561,6 +571,9 @@ class LessonExtractor:
             return []
 
         extracted: list[ExtractedTopic] = []
+        # Lessons whose own call failed; decides at the end whether this run
+        # produced anything at all (see the PermanentError below).
+        failures: list[Exception] = []
 
         def extract_lesson(source_id: str, text: str) -> None:
             """Per-lesson fallback: extract one lesson or log and skip it."""
@@ -574,15 +587,22 @@ class LessonExtractor:
                         max_research_terms=research_cap,
                     )
                 )
-            except Exception:  # no fallback: this lesson contributes no topics
+            except (ConfigError, BuildCancelled):
+                # A bad key/model or a cancel affects every lesson: stop now.
+                raise
+            except Exception as exc:  # no fallback: this lesson contributes no topics
+                failures.append(exc)
+                if len(failures) >= _MAX_DEAD_CALLS and not extracted:
+                    # Nothing has worked yet: assume an outage instead of
+                    # waiting through a full timeout for every lesson.
+                    raise PermanentError(f"topic extraction keeps failing: {exc}") from exc
                 logger.error(
                     "topic extraction failed for %s; it contributes no topics",
                     source_id,
                     exc_info=True,
                 )
                 return
-            if self._sources is not None:
-                self._sources.mark_topics_extracted(source_id, PROMPT_VERSION)
+            self._unsaved_source_ids.append(source_id)
 
         # Group lessons into combined calls that fit the batch cap; an
         # oversized single lesson goes to the per-lesson path (which splits
@@ -643,15 +663,15 @@ class LessonExtractor:
                     max_research_terms=research_cap,
                 )
                 batch_topics = self._parse_extracted(result, chunk, default_source=None)
+            except (ConfigError, BuildCancelled):
+                raise
             except Exception:  # this chunk falls back to per-lesson calls
                 logger.warning("batched extraction failed; falling back per lesson", exc_info=True)
                 batch_topics = []
             self._check_cancelled()
             if batch_topics:
                 extracted.extend(batch_topics)
-                if self._sources is not None:
-                    for source_id, _text in chunk:
-                        self._sources.mark_topics_extracted(source_id, PROMPT_VERSION)
+                self._unsaved_source_ids.extend(source_id for source_id, _text in chunk)
             else:
                 for source_id, text in chunk:
                     extract_lesson(source_id, text)
@@ -672,23 +692,13 @@ class LessonExtractor:
                 total_units,
                 f"Extracting topics ({unit_done}/{total_units})",
             )
+        if failures and not extracted:
+            # Reporting "0 topics" as a finished build hides the real problem.
+            raise PermanentError(
+                f"no topics could be extracted from {len(lessons)} lesson(s): {failures[-1]}"
+            ) from failures[-1]
         if extracted:
             logger.info("extracted %d topic(s) from %d lesson(s)", len(extracted), len(lessons))
-        if reset_stale and extracted:
-            # Old topics, notes, and questions were built from stale
-            # extraction output; clear them only after fresh extraction
-            # succeeded so a failed rebuild never wipes the course.
-            logger.info(
-                "extraction prompt changed; replacing legacy topics for course %s "
-                "(%d legacy source(s))",
-                course_id,
-                stale_count,
-            )
-            self._topics.delete_for_course(course_id)
-            if self._sources is not None:
-                # Failed sources lose their legacy marker instead of staying
-                # stale forever (which would reset the course on every build).
-                self._sources.clear_extraction_markers(course_id, keep_version=PROMPT_VERSION)
         return [
             ExtractedTopic(
                 key=f"x{index}",

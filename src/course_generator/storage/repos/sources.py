@@ -136,39 +136,6 @@ class SourceRepository:
             (json.dumps(metadata), source_id),
         )
 
-    def clear_extraction_markers(self, course_id: str, *, keep_version: str | None = None) -> None:
-        """Remove topic-extraction markers from sources of a course.
-
-        Used when a rebuild replaces legacy extraction output: after clearing,
-        each batch/chunk extractions run fresh and merge into the new
-        curriculum instead of treating old sources as done. When
-        ``keep_version`` is given, markers already written by that prompt
-        version are kept (so a failed source becomes unmarked and retries on
-        the next build without resetting the whole course again). Other
-        metadata keys are preserved.
-        """
-        rows = self._db.query(
-            "SELECT id, metadata_json FROM sources WHERE course_id = ?", (course_id,)
-        )
-        for row in rows:
-            raw = row["metadata_json"]
-            if not raw:
-                continue
-            try:
-                parsed = json.loads(raw)
-            except ValueError:
-                continue
-            if not isinstance(parsed, dict) or "topics_extracted" not in parsed:
-                continue
-            if keep_version is not None and parsed.get("prompt_version") == keep_version:
-                continue
-            parsed.pop("topics_extracted", None)
-            parsed.pop("prompt_version", None)
-            self._db.execute(
-                "UPDATE sources SET metadata_json = ? WHERE id = ?",
-                (json.dumps(parsed) if parsed else None, row["id"]),
-            )
-
     def extracted_source_ids(self, course_id: str, version: str | None = None) -> set[str]:
         """Sources of this course whose topics were model-extracted.
 

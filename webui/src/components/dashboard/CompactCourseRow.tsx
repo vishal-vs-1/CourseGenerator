@@ -79,10 +79,8 @@ export function CompactCourseRow({
   const remainingLabel = formatRemainingReading(course.remaining_read_minutes);
   const lastStudiedLabel = formatLastStudied(course.last_studied_at);
 
-  // Opening/practicing from the row clears the saved topic pointer, matching
-  // the grid card while course pages record real topic visits.
-  const clearTopicPointer = () =>
-    recordLastVisited(course.id, { topicId: null, topicTitle: null });
+  // Only the visit time changes: the course page reopens the saved topic.
+  const recordVisit = () => recordLastVisited(course.id);
 
   return (
     <article
@@ -117,7 +115,7 @@ export function CompactCourseRow({
           <Link
             to={`/courses/${course.id}`}
             className="text-ink hover:text-accentink min-w-0 truncate text-sm font-semibold transition"
-            onClick={clearTopicPointer}
+            onClick={recordVisit}
           >
             {course.title}
           </Link>
@@ -201,7 +199,7 @@ export function CompactCourseRow({
         <Link
           to={`/courses/${course.id}`}
           className="btn-primary !h-8 !px-3 !py-0 text-xs"
-          onClick={clearTopicPointer}
+          onClick={recordVisit}
         >
           Open
         </Link>
@@ -209,7 +207,7 @@ export function CompactCourseRow({
           <Link
             to={`/courses/${course.id}/quiz`}
             className="btn-ghost !h-8 !px-2.5 !py-0 text-xs"
-            onClick={clearTopicPointer}
+            onClick={recordVisit}
           >
             Practice
           </Link>

@@ -101,7 +101,8 @@ def _seed(db: Database) -> str:
         ],
         "v1",
     )
-    session = SessionRepository(db).create("{}", 7, ["q1"], {"q1": [0, 1]})
+    scope = json.dumps({"course_id": course.id})
+    session = SessionRepository(db).create(scope, 7, ["q1"], {"q1": [0, 1]})
     SessionRepository(db).save_answers(session.id, {"q1": "Double frees"})
     return course.id
 

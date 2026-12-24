@@ -29,10 +29,11 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import Scope
 
 from ..config import LLMSettings, Settings
 from ..domain.enums import JobState
-from ..domain.errors import ConfigError
+from ..domain.errors import ConfigError, CourseGeneratorError, TransientError, ValidationError
 from ..llm.gateway import GatewayLLM
 from ..logging_setup import configure_logging
 from ..pipeline.asr import download_asr_model
@@ -65,6 +66,18 @@ from .routers.spa import is_api_request, spa_index_response
 logger = logging.getLogger(__name__)
 
 _WEB_DIR = Path(__file__).parent
+
+
+class _CachedStatic(StaticFiles):
+    """Static files that let the browser keep content-hashed build output."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        """Serve one file; files under ``spa/assets`` never change once built."""
+        response = await super().get_response(path, scope)
+        # Vite puts a content hash in these names, so a new build has new URLs.
+        if response.status_code == 200 and Path(path).parts[:2] == ("spa", "assets"):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
 
 
 def create_app(
@@ -325,7 +338,7 @@ def create_app(
     app.state.start_build = container.builds.start_build
     app.state.is_building = container.builds.is_building
     app.state.wait_for_build = container.builds.wait_for_build
-    app.mount("/static", StaticFiles(directory=str(_WEB_DIR / "static")), name="static")
+    app.mount("/static", _CachedStatic(directory=str(_WEB_DIR / "static")), name="static")
 
     def _forbidden() -> Response:
         """CSRF rejection without templates (SPA-only frontend)."""
@@ -402,6 +415,23 @@ def create_app(
         """Map a missing key/model to a 400 with a fix-it message."""
         if is_api_request(request):
             return JSONResponse({"detail": str(exc)}, status_code=400)
+        return RedirectResponse("/app", status_code=302)
+
+    @app.exception_handler(CourseGeneratorError)
+    async def expected_error(request: Request, exc: CourseGeneratorError) -> Response:
+        """Show expected failures with their real message instead of a bare 500.
+
+        503 means "try again later", 502 means the model sent unusable output,
+        and 400 covers problems the user has to fix first.
+        """
+        status = 400
+        if isinstance(exc, TransientError):
+            status = 503
+        elif isinstance(exc, ValidationError):
+            status = 502
+        logger.warning("%s %s failed: %s", request.method, request.url.path, exc)
+        if is_api_request(request):
+            return JSONResponse({"detail": str(exc)}, status_code=status)
         return RedirectResponse("/app", status_code=302)
 
     app.include_router(spa_routes.build_spa_router())

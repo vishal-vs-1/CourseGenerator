@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from ...domain.models import CourseTopic, Subtopic
 from ..db import Database
@@ -256,33 +256,48 @@ class TopicRepository:
                 ],
             )
 
+    def add_pending_work(self, topic_ids: Iterable[str]) -> None:
+        """Record that these topics need new notes and a new quiz.
+
+        Args:
+            topic_ids: Topics created or changed by a merge.
+        """
+        with self._db.transaction() as conn:
+            conn.executemany(
+                "INSERT OR IGNORE INTO topic_pending_work (topic_id, stage) VALUES (?, ?)",
+                [(topic_id, stage) for topic_id in topic_ids for stage in ("notes", "quiz")],
+            )
+
+    def pending_topic_ids(self, course_id: str, stage: str) -> set[str]:
+        """Topics of a course still waiting for one generation stage.
+
+        Args:
+            course_id: Course to inspect.
+            stage: ``notes`` or ``quiz``.
+
+        Returns:
+            Topic ids left over from this build or an interrupted one.
+        """
+        rows = self._db.query(
+            "SELECT p.topic_id FROM topic_pending_work p JOIN topics t ON t.id = p.topic_id"
+            " WHERE t.course_id = ? AND p.stage = ?",
+            (course_id, stage),
+        )
+        return {str(row["topic_id"]) for row in rows}
+
+    def clear_pending_work(self, topic_id: str, stage: str) -> None:
+        """Mark one generation stage of a topic as saved.
+
+        Args:
+            topic_id: Topic whose stage finished.
+            stage: ``notes`` or ``quiz``.
+        """
+        self._db.execute(
+            "DELETE FROM topic_pending_work WHERE topic_id = ? AND stage = ?", (topic_id, stage)
+        )
+
     def set_positions(self, ordered_ids: Sequence[str]) -> None:
         """Persist the outline order."""
         with self._db.transaction() as conn:
             for position, topic_id in enumerate(ordered_ids):
                 conn.execute("UPDATE topics SET position = ? WHERE id = ?", (position, topic_id))
-
-    def delete_for_course(self, course_id: str) -> int:
-        """Remove every merged topic of a course plus its notes and questions.
-
-        Used when a prompt-version change makes legacy extraction stale: the
-        whole course is re-extracted from its sources, so old topics, notes,
-        and quiz questions must not linger next to the new curriculum. Notes
-        and subtopics cascade from ``topics``; questions are removed explicitly
-        because their topic FK only nulls on delete. Submitted/legacy-answered
-        quiz sessions are kept so their immutable result snapshots survive;
-        only empty unsubmitted course-scoped sessions are dropped.
-        """
-        with self._db.transaction() as conn:
-            conn.execute("DELETE FROM questions WHERE course_id = ?", (course_id,))
-            # Submitted sessions (and legacy rows with non-empty answers) keep
-            # immutable result snapshots for history even when their questions
-            # are regenerated; only empty unsubmitted scoped sessions are dropped.
-            conn.execute(
-                "DELETE FROM quiz_sessions WHERE json_extract(scope_json, '$.course_id') = ?"
-                " AND submitted_at IS NULL"
-                " AND (answers_json IS NULL OR trim(answers_json) IN ('', '{}'))",
-                (course_id,),
-            )
-            cursor = conn.execute("DELETE FROM topics WHERE course_id = ?", (course_id,))
-            return int(cursor.rowcount or 0)

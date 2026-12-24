@@ -1,7 +1,7 @@
 /* Accessible multi-format export dropdown (P4-10 UI).
  *
  * Responsibilities:
- * - Render an "Export" menu with links built from `api.exportUrl`: lossless
+ * - Render an "Export" menu with links built from `api.exportUrl`: full
  *   JSON backup (includes bookmarks), printable HTML/PDF, Word, Anki TSV/CSV,
  *   Obsidian ZIP, and Markdown notes/quiz.
  * - Close on outside click, Escape, or focus leaving the menu; support arrow,
@@ -73,7 +73,7 @@ export function ExportMenu({ courseId, courseTitle }: ExportMenuProps) {
       {
         key: "json",
         label: "JSON backup",
-        description: "Lossless backup — notes, quiz, and bookmarks",
+        description: "Full backup: notes, quiz, highlights, cards, and progress",
         href: api.exportUrl(courseId, "json"),
         icon: FileJson,
       },

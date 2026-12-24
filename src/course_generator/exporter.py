@@ -30,6 +30,7 @@ from .domain.models import (
     SourceCitation,
     Subtopic,
 )
+from .learner_backup import dump_learner_data, import_learner_data
 from .llm.prompts import PROMPT_VERSION
 from .storage.db import Database
 from .storage.repos.bookmarks import BookmarkRepository
@@ -219,7 +220,12 @@ def dump_course(db: Database, course_id: str) -> dict[str, Any]:
         )
 
     session_rows = []
-    for row in db.query("SELECT * FROM quiz_sessions ORDER BY created_at"):
+    # Sessions carry the course id in their scope instead of a foreign key.
+    for row in db.query(
+        "SELECT * FROM quiz_sessions WHERE json_extract(scope_json, '$.course_id') = ?"
+        " ORDER BY created_at",
+        (course_id,),
+    ):
         stored_answers = _parse_json(row["answers_json"], {})
         draft_answers = _parse_json(row["draft_answers_json"], {})
         option_orders = _parse_json(row["option_orders_json"], {})
@@ -290,6 +296,7 @@ def dump_course(db: Database, course_id: str) -> dict[str, Any]:
         "sessions": session_rows,
         "playlist_batches": batches,
         "bookmarks": BookmarkRepository(db).list_rows(course_id),
+        "learner": dump_learner_data(db, course_id),
     }
 
 
@@ -331,6 +338,7 @@ def import_course(db: Database, snapshot: dict[str, Any]) -> str:
         question_map = _import_questions(db, course.id, snapshot, topic_map)
         _import_sessions(db, course.id, snapshot.get("sessions"), question_map, topic_map)
         _import_bookmarks(db, course.id, snapshot.get("bookmarks"), topic_map)
+        import_learner_data(db, course.id, snapshot.get("learner"), topic_map, question_map)
     except Exception:
         # A failed import must not leave a half-created course behind.
         courses.delete(course.id)
@@ -389,7 +397,9 @@ def _import_sources(db: Database, course_id: str, raw_sources: Any) -> dict[str,
                 text = str(item.get("text") or "")
                 if not text:
                     continue
-                if seg_kind is SegmentKind.PDF_TEXT:
+                # Text files and scanned pages are paged too, not only PDF text.
+                paged = item.get("start_s") is None and item.get("page_start") is not None
+                if seg_kind is SegmentKind.PDF_TEXT or paged:
                     page_start = int(item.get("page_start") or 1)
                     page_end = int(item.get("page_end") or page_start)
                     locator = Locator(page_start=page_start, page_end=page_end)

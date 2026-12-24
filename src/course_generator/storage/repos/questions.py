@@ -12,6 +12,12 @@ from ...domain.models import Question
 from ..db import Database
 from .common import _citation_from_json, _citation_to_json, utcnow
 
+# A rebuild may only replace questions the learner has not touched in any way.
+_REPLACEABLE = (
+    "edited_at IS NULL AND flagged = 0 AND id NOT IN"
+    " (SELECT question_id FROM question_stats WHERE times_seen > 0)"
+)
+
 
 class QuestionRepository:
     """Quiz bank with per-question statistics."""
@@ -54,18 +60,32 @@ class QuestionRepository:
             # so build reports never overstate what dedupe dropped.
             return cursor.rowcount if cursor.rowcount and cursor.rowcount > 0 else 0
 
+    def replaceable_ids(self, topic_id: str) -> set[str]:
+        """Questions of a topic a rebuild may replace without losing anything.
+
+        Args:
+            topic_id: Topic to inspect.
+
+        Returns:
+            Ids of generated questions that were never edited, flagged, or
+            answered.
+        """
+        rows = self._db.query(
+            f"SELECT id FROM questions WHERE topic_id = ? AND {_REPLACEABLE}", (topic_id,)
+        )
+        return {str(row["id"]) for row in rows}
+
     def delete_for_topic(self, topic_id: str, *, preserve_manual: bool = False) -> int:
         """Delete a topic's questions (stats cascade); returns rows removed.
 
         Used when a topic is re-merged: questions generated against the old
         subtopics would otherwise be stale but indistinguishable from fresh.
-        With ``preserve_manual=True``, learner-edited or flagged questions stay
-        in the bank so incremental rebuilds never discard manual curation.
+        With ``preserve_manual=True``, edited, flagged, or answered questions
+        stay in the bank so a rebuild never discards curation or progress.
         """
         if preserve_manual:
             cursor = self._db.execute(
-                "DELETE FROM questions WHERE topic_id = ? AND edited_at IS NULL AND flagged = 0",
-                (topic_id,),
+                f"DELETE FROM questions WHERE topic_id = ? AND {_REPLACEABLE}", (topic_id,)
             )
         else:
             cursor = self._db.execute("DELETE FROM questions WHERE topic_id = ?", (topic_id,))

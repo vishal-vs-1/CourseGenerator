@@ -53,6 +53,11 @@ export interface MaterialComposerProps {
   onTypeChange: (type: MaterialType) => void;
   /** Validate + append one candidate to the modal's staged queue. */
   onStage: (item: StagedMaterial) => StageResult;
+  /**
+   * Reports the material currently typed or chosen but not queued yet (null
+   * when the fields are empty), so submitting the form never drops it.
+   */
+  onPendingChange?: (item: StagedMaterial | null) => void;
   /** Disable all inputs while the modal is submitting. */
   disabled?: boolean;
 }
@@ -229,6 +234,7 @@ function LocalPreview({
  *   activeType: Selected material type.
  *   onTypeChange: Tile/auto-detect type change callback.
  *   onStage: Validation + staging callback returning an inline error on reject.
+ *   onPendingChange: Receives the filled-in but unqueued material, or null.
  *   disabled: True while the parent modal is submitting.
  *
  * Returns:
@@ -238,6 +244,7 @@ export function MaterialComposer({
   activeType,
   onTypeChange,
   onStage,
+  onPendingChange,
   disabled = false,
 }: MaterialComposerProps) {
   const baseId = useId();
@@ -380,6 +387,13 @@ export function MaterialComposer({
       pageEnd: activeType === "pdf" ? pageEnd : "",
     };
   }
+
+  useEffect(() => {
+    const hasInput = isUrlType ? url.trim() !== "" : file !== null;
+    onPendingChange?.(hasInput ? buildCandidate() : null);
+    // buildCandidate only reads the fields listed here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeType, url, file, captions, pageStart, pageEnd, onPendingChange]);
 
   /** Validate + stage the current fields; clears them on success. */
   function stageCurrent(focusInput = false): boolean {

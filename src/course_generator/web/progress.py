@@ -630,11 +630,11 @@ def generation_info(
         container.sources.extracted_source_ids(course_id)
         - container.sources.extracted_source_ids(course_id, PROMPT_VERSION)
     )
+    # Sources and questions from an older prompt do not count: a build keeps
+    # them, so asking for a rebuild because of them would never go away.
     needs_rebuild = bool(
-        stale_sources
-        or notes_current < notes_total
+        notes_current < notes_total
         or notes_total < topic_count
-        or questions_outdated > 0
         or (topic_count > 0 and questions_total == 0)
         or (sources_total > 0 and topic_count == 0)
     )

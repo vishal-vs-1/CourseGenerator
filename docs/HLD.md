@@ -208,7 +208,7 @@ book-like lessons and grounds them with page/section citations; media lessons us
 `TRANSCRIPT`/`OCR` in time order with timestamp citations. The visual pass is optional per
 course (`courses.visual_enabled`): with timing `during` it runs inline at the
 `extracted` state; with `after` the pipeline skips OCR at that point and
-`POST /api/courses/{id}/visual` queues an `ocr_pending` job that adds OCR
+`POST /api/courses/{id}/visual` queues an `ocr_pending` job per video that adds OCR
 segments later. It samples one JPEG frame every 30 s with ffmpeg and runs
 Tesseract on each, dropping empty and repeated slide text. There is no scene
 detection, salience scoring, or VLM call yet. The same per-course switch also
@@ -244,9 +244,11 @@ model-requested term lookups (`research_terms`, at most three, one follow-up
 call). Reference notes only guide naming and never add taught content. The app
 grounds every subtopic back to the source timestamp/page it came from by locating
 its wording in the transcript or page text, so provenance never depends on
-model-invented locators. Extraction markers carry the prompt version; a course
-built with an older prompt is re-extracted from scratch (old topics, notes, and
-questions cleared) on its next build.
+model-invented locators. A rejected key/model stops extraction at the first call,
+and a build whose lessons all fail to extract ends as failed, never as a complete
+build with zero topics. Extraction markers carry the prompt version for
+diagnostics only: a build after an app update keeps every topic and rewrites notes
+from the older prompt, so personal notes, highlights, and progress are never lost.
 
 ### 5.2 Course assembly
 
@@ -351,7 +353,8 @@ as a compatibility re-export facade.
   course/source with many segments was O(n²) and could take minutes while tiny
   courses still paid for every indexed segment in the database. Migrations
   remain additive and non-destructive: `022_topic_views.sql`,
-  `023_learning_experience.sql`, and `024_search_lookup.sql` add
+  `023_learning_experience.sql`, `024_search_lookup.sql`, and
+  `025_topic_pending_work.sql` (topics still waiting for notes or quiz) add
   columns/tables/triggers only, and legacy tables/columns stay in place.
   Deleting a course explicitly deletes its course-scoped `quiz_sessions` (they
   carry the course id in `scope_json` rather than a FK) alongside cascading
@@ -361,11 +364,11 @@ as a compatibility re-export facade.
   backup/import uses the study-content JSON dump (format
   `course-generator-dump/2`: course, sources+segments, topics, notes,
   questions/stats, sessions with frozen `results`, `current_index`, and `flags`,
-  playlist batches, and `bookmarks`; `/1` remains importable); operational tables
-  such as `build_runs`, highlights/chat, review/flashcard state, `topic_views`,
-  `topic_completions`, `topic_personal_notes`, `question_reports`,
-  `custom_flashcards`, `source_playlists`, and manual curation markers are not in
-  the dump. Additional exports render HTML, DOCX, Anki TSV/CSV, Obsidian ZIP,
+  playlist batches, `bookmarks`, and a `learner` section with highlights, personal
+  notes, completions, views, custom flashcards, flashcard ratings, edit/flag marks,
+  saved playlists, and library settings; `/1` and files without `learner` remain
+  importable). `build_runs`, Ask chats, `question_reports`, and uploaded files are
+  not in the dump, and playlist batches are not restored. Additional exports render HTML, DOCX, Anki TSV/CSV, Obsidian ZIP,
   and Markdown.
 - **Files** (`data/<source_id>/`): `captions.vtt`, `audio.m4a`, `video.mp4`
   (low-res, only for the visual pass/ASR reuse), `book.pdf` (uploaded copy).
@@ -479,8 +482,8 @@ Invariants:
   persist remaining seconds in `cg-session-timer:<sessionId>` and auto-submit at
   `00:00`. Export/import is a study-content JSON backup that restores
   sources/segments, topics, notes, questions/stats, sessions (including frozen
-  result snapshots, `current_index`, and `flags` remapped to new ids), playlist
-  batches, and bookmarks to a new course, with cleanup on malformed
+  result snapshots, `current_index`, and `flags` remapped to new ids), bookmarks,
+  and the learner's own data (`learner_backup.py`) to a new course, with cleanup on malformed
   input/partial failure.
 - Build freshness and prompt-version staleness are computed on course detail and
   shown in the course Generate tab (freshness, rebuild, manual-note count) and
@@ -510,8 +513,8 @@ Invariants:
   and completion/cancellation/failure with a View details link on every screen
   (running cards collapse to a floating progress pill and expand back). Builds
   support cooperative cancellation at stage/checkpoint boundaries
-  (`POST /build/cancel` -> status cancelled; existing content kept, extraction
-  markers cleared when work started). Background build failures are captured with
+  (`POST /build/cancel` -> status cancelled; existing content kept, and
+  the next build resumes from the topics that are still unfinished). Background build failures are captured with
   their error message instead of only logged. The HTTP build endpoint requires an
   explicit model (400 without one; no automatic fallback to the saved global
   default). The SPA starts a build immediately when the selected model is listed
@@ -523,8 +526,7 @@ Invariants:
   Before launching, the server refreshes the gateway catalog and validates the
   model, so one that expired between page load and click gets a clear 400 and
   nothing starts. If a model expires mid-build, the build fails cleanly with an
-  actionable error (existing content kept, extraction markers cleared for
-  retry) and the catalog refresh removes the expired model from the picker.
+  actionable error (existing content kept; the next build resumes) and the catalog refresh removes the expired model from the picker.
   The catalog also refreshes when the app opens and when Global Settings or the
   course Generate tab open; a successful sync only reconciles the stored catalog
   (`gateway_models`) and never rewrites the saved default. When the saved default
@@ -703,7 +705,7 @@ Invariants:
 | 14 | One batch, one send; no source-topic layer | The batch's lessons go out as numbered whole contents; the model returns batch topics with per-subtopic lesson numbers; app grounds provenance by text search | Per-lesson extraction calls, numbered-chunk extraction with model-returned ranges |
 | 15 | Curriculum-grade topics with 2-3 major subtopics per lesson; merged topics keep every distinct subtopic | Each lesson contributes its big ideas while non-clashing subtopics from other lessons merge in rather than being truncated by a global cap | One topic per lesson, claim-per-subtopic, global 3-subtopic cap, mechanical chunk windows |
 | 16 | Optional keyless web reference for naming; deep notes require sections + worked examples | Models miss newer/niche terminology and used to echo thin subtitle points; reference lookups only guide naming while notes must explain in depth with examples | Hardcoded model knowledge only, thin bullet-list notes, paid search API dependency |
-| 17 | Prompt-versioned extraction markers trigger full rebuild | Changing extraction/notes prompts must replace stale legacy output instead of leaving old topics beside new ones | Manual course deletion, keeping stale topics forever |
+| 17 | A new prompt version refreshes notes but never deletes topics | Learner data (personal notes, highlights, completions, quiz history) hangs off topics and must survive app updates | Full re-extraction that wiped the course |
 | 18 | Local Parakeet TDT 0.6B v2 via sherpa-onnx (single FP32 export) | No API quota, accurate English, explicit one-time download with byte-progress/ETA | faster-whisper variants, cloud ASR quota |
 | 19 | Tesseract OCR over fixed-interval frames and scanned PDF pages | Simple, dependency-light, bounded work under one ML lock; scanned books recover when per-course visual is enabled; no VLM budget yet | PySceneDetect + VLM frame captions, mandatory all-page OCR |
 | 20 | Learner status = Not started/Started/Complete; opening a topic marks that topic and course Started; topic complete at 100% latest-attempt mastery (every question answered correctly on the latest attempt) or manual `topic_completions` mark complete without changing accuracy/mastery; course complete when all topics complete | Simple, understandable completion rule while letting learners mark reading-only topics done; avoids exposing generation internals | Generated/Up-to-date badges, quiz-only completion, single-session score |
@@ -730,11 +732,11 @@ Invariants:
 | 41 | Source kinds `audio`, `text_file`, `web_article` with dedicated processors/upload routes; web articles validated via static URL checks plus resolver-backed SSRF guard and dependency-free HTML extraction; TEXT segments join PDFs as page-based document evidence in extraction/notes/grounding | One pipeline covers local audio, Markdown/text notes, and public articles end-to-end; SSRF prevents local/private network access | Separate ingestion apps, trusting arbitrary URLs, headless browser dependency |
 | 42 | PDF inspect endpoint (page count + TOC outline, no storage) + `PdfTocPicker` multi-chapter upload + dockable `SourcePlayer` (video/audio seek, PDF iframe `#page=`, YouTube no-cookie embed, article/text fallback) + Range/206 file serving | Learners pick exact chapters before uploading and verify citations in-app without leaving the reader; local media seeking needs Range support | TOC-only ingestion, external-only PDF viewing, no in-app player |
 | 43 | Saved `source_playlists` per course with `playlist_sync` checks reporting only unregistered videos per playlist (per-playlist error isolation) | Playlists can be monitored for newly added lessons without re-downloading or losing selection context | One-time playlist import only, re-enumerating whole course |
-| 44 | Pure renderers for HTML, minimal OOXML DOCX, Anki TSV/CSV, Obsidian ZIP and Markdown; dump format `/2` adds bookmarks while `/1` remains importable | Exports need no heavy dependencies and backups stay lossless; old backups continue to restore | Single Markdown-only export, opaque binary backup format |
+| 44 | Pure renderers for HTML, minimal OOXML DOCX, Anki TSV/CSV, Obsidian ZIP and Markdown; dump format `/2` adds bookmarks and learner data while `/1` remains importable | Exports need no heavy dependencies and backups keep the learner's data; old backups continue to restore | Single Markdown-only export, opaque binary backup format |
 | 45 | Scope-aware progress/stats: sessions classified by `classify_session_scope` into retry / missed / unseen / legacy due / single_topic / multi_topic / full_course / mixed_sample; `full_quiz_*` counts full-bank all-topic sessions only, `mixed_sample_*` stays separate, per-topic `topic_quiz_*` comes from single-topic sessions only, and deprecated `best_score` aliases `full_quiz_best_score`; selecting every topic normalizes to no topic filter | A 3-question topic quiz or 2-question retry can never masquerade as the course's best quiz; cards, headers, and progress stay mathematically honest without a DB migration | Cross-scope max score, schema migration for scope flags, mixing quick quizzes with full-course scores |
 | 46 | Self-paced flashcards + scoped entry: reader and course links pass `?topic=<id>`; default All cards with Needs review (`last_rating` 0/1) and Unseen (`last_rating` null, repetitions fallback) filters, personal Again/Hard/Good/Easy self-assessment, spring 3D flip and directional card transitions; API adds `last_rating`/`times_reviewed` while retaining legacy `due`/`due_count` flags ignored by the UI | Flashcards become a calm on-demand study tool scoped to the active topic instead of a synthetic due queue | Due-only default, LLM-generated cards, removing legacy payload fields |
 | 47 | Shared Framer Motion motion system (`<MotionConfig reducedMotion="user">`, `components/motion.tsx` primitives, `layoutId` nav/tab pills, portal overlays, collapsible BuildDock pill, pause-aware toast countdown) plus a clean slate/indigo light/dark token system with semantic and danger tokens, `.btn-danger`/`.btn-danger-ghost`/`.touch-target`/`.focus-ring`/`.tooltip` utilities, reduced ambient glow and fixed inline-SVG noise (`0.012`), neutral skeleton shimmer, 19–21px default reader sizing, coarse-pointer 40px touch targets, 12 deterministic cover palettes × 10 patterns overridden by 7 cover-color presets, header HelpButton + `?` ShortcutHelp, and header search trigger dispatching `cg:open-command` | Cohesive, calm desktop-grade feel without visual noise; transforms on route wrappers never clip fixed overlays; reduced-motion and touch users get clear affordances; shortcuts and the command palette are discoverable | Per-component ad-hoc animations, non-portaled modals, ignoring reduced motion, flat single-tone covers, warm low-contrast palette |
-| 48 | Frontend behavior tests with Vitest + React Testing Library + jsdom (`npm test`: 32 files, 278 tests covering dashboard/creation/course workspace/reader/features/quiz/session/results/pages/helpers) alongside offline `pytest` (462 passed, 2 deselected), `ruff check`/`format --check` (175 files clean), `mypy src` (112 files clean), and `npm run build` (tsc + Vite) | Guards self-paced/library/reader/quiz-history invariants without a backend or network and keeps the SPA type-checked and typed | Zero frontend tests, browser-only manual QA, server-backed tests in the default frontend suite |
+| 48 | Frontend behavior tests with Vitest + React Testing Library + jsdom (`npm test`: 32 files, 295 tests covering dashboard/creation/course workspace/reader/features/quiz/session/results/pages/helpers) alongside offline `pytest` (502 passed, 2 deselected), `ruff check`/`format --check` (191 files clean), `mypy src` (114 files clean), and `npm run build` (tsc + Vite) | Guards self-paced/library/reader/quiz-history invariants without a backend or network and keeps the SPA type-checked and typed | Zero frontend tests, browser-only manual QA, server-backed tests in the default frontend suite |
 | 49 | Learner progress + personal layer: migration `022_topic_views.sql` (`topic_views`) and `023_learning_experience.sql` add manual `topic_completions`, per-topic `topic_personal_notes`, `question_reports`, and `custom_flashcards`; `POST .../topics/{id}/view` records first open, `PUT .../topics/{id}/complete` toggles manual completion, `GET/PUT .../topics/{id}/personal-note` stores up to 100k chars; topic/course complete at 100% latest-attempt mastery or manual completion without changing accuracy/mastery; weak topics remain `< 90%` practice suggestions; `last_studied_at` and `remaining_read_minutes` derive from views/sessions and incomplete notes | Opening notes counts as starting without pretending questions were answered; learners can mark reading-only topics done and keep private notes without corrupting quiz mastery or stats; summaries show honest recency/reading estimates | Marking viewed on GET (side effects in read paths), counting opens as mastery, 90% completion threshold, overwriting generated notes with personal notes |
 | 50 | My Library organization: additive `courses.favorite`/`pinned`/`archived_at`/`folder`/`cover_color` plus `PATCH /api/courses/{id}` (title case-normalized, folder trimmed/cleared, cover color validated `^[a-z0-9_-]{1,24}$`, archive timestamp); Dashboard tabs All/In Progress/Completed/Favorites/Processing/Failed/Archived, folder chips, search/sort, Grid/List persisted in `cg-library-view`, 7 cover presets, CompactCourseRow, Continue learning banner, processing/failed signals, and explicit course-scoped quiz-session cleanup on course delete | Learners can organize a growing library without losing the above-fold overview or honest per-course stats; archived courses stay out of active tabs/continue while remaining restorable; deleting a course leaves no orphan sessions | Flat unorganized grid, destructive schema rewrites, client-only metadata, leaving orphan quiz history |
 | 51 | Unified CreateCourseModal + `creation/draft.ts` + `MaterialComposer`: stage multiple YouTube/PDF/video/website/audio/text materials with drag-drop auto-detect, title heuristics from file names/URLs, canonical URL duplicate detection, PDF page ranges, optional video captions, local object-URL PDF/video previews, advanced OCR prefs remembered in `cg-create-prefs`, per-item progress/error summary, sequential adds after create, and YouTube playlist handoff to `/select?url=` with route state; SelectPage shows total and selected durations | New courses can be assembled from mixed sources in one guided pass with immediate validation/previews and no accidental duplicate or lost playlist selection | One-source-at-a-time creation forms, raw file inputs with no previews, duplicate URL rows, immediate playback of local files through the server |
@@ -748,9 +750,6 @@ Invariants:
 - Extracting diagrams/images from PDFs with a VLM, or text/OCR-only for now?
 - Tuning the auto-link and LLM-judge thresholds on real courses?
 - Is a local VLM worth it for frame captions, or OCR text is sufficient?
-- Should backups also include My Library metadata (favorites/pins/folders/cover),
-  manual topic completions, personal notes, question reports, and custom
-  flashcards, or intentionally keep them local to one machine?
 - Should accepted curation/regeneration revisions keep an audit history?
 - Should custom/generated flashcards export as a dedicated Anki deck in addition
   to the question/note rows currently emitted by the Anki export?

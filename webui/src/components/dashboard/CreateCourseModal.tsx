@@ -153,6 +153,9 @@ function CreateCourseDialog({
   // Mirror of `staged` so multiple synchronous stage calls (batch drops) see
   // earlier additions before React re-renders.
   const stagedRef = useRef<StagedMaterial[]>([]);
+  // Material typed into the composer but not queued; submit includes it.
+  const pendingRef = useRef<StagedMaterial | null>(null);
+  const [composerKey, setComposerKey] = useState(0);
   const [activeType, setActiveType] = useState<MaterialType>(initialPrefs.lastSourceType);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [visualEnabled, setVisualEnabled] = useState(initialPrefs.visualEnabled);
@@ -200,6 +203,11 @@ function CreateCourseDialog({
       onSubmittingChange(false);
     };
   }, [onSubmittingChange]);
+
+  /** Remember the composer's unqueued material for submit. */
+  const handlePendingChange = useCallback((item: StagedMaterial | null) => {
+    pendingRef.current = item;
+  }, []);
 
   /** Validate a candidate against the queue and append it when valid. */
   function handleStage(item: StagedMaterial): StageResult {
@@ -261,8 +269,20 @@ function CreateCourseDialog({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submittingRef.current) return;
+    if (pendingRef.current) {
+      // A pasted link counts even when "Add to queue" was never pressed.
+      const result = handleStage(pendingRef.current);
+      if (!result.ok) {
+        setSubmitError(result.error);
+        return;
+      }
+      pendingRef.current = null;
+      setComposerKey((key) => key + 1); // remount the composer with empty fields
+    }
     const items = stagedRef.current;
-    const validation = validateDraft(title, items);
+    // The suggestion for a just-queued item reaches `title` only after a render.
+    const courseTitle = title.trim() || (titleTouched ? "" : suggestCourseTitle(items));
+    const validation = validateDraft(courseTitle, items);
     setTitleError(validation.titleError);
     setItemErrors(validation.itemErrors);
     if (!validation.ok) {
@@ -272,7 +292,7 @@ function CreateCourseDialog({
       if (validation.titleError) titleInputRef.current?.focus();
       return;
     }
-    const trimmedTitle = title.trim();
+    const trimmedTitle = courseTitle;
     const nextPrefs = {
       visualEnabled,
       visualTiming,
@@ -461,9 +481,11 @@ function CreateCourseDialog({
         <div>
           <h3 className="text-ink mb-2 text-sm font-semibold">Add material</h3>
           <MaterialComposer
+            key={composerKey}
             activeType={activeType}
             onTypeChange={setActiveType}
             onStage={handleStage}
+            onPendingChange={handlePendingChange}
             disabled={submitting}
           />
         </div>

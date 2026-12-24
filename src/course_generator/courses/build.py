@@ -32,15 +32,15 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Iterator, Sequence
-from concurrent.futures import FIRST_EXCEPTION, Future, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_EXCEPTION, Future, ThreadPoolExecutor, as_completed, wait
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from itertools import batched
 from typing import Any
 
 from ..domain.enums import QuestionOrigin, SegmentKind
-from ..domain.errors import BuildCancelled
-from ..domain.models import CourseTopic, Question, SourceCitation
+from ..domain.errors import BuildCancelled, ConfigError
+from ..domain.models import CourseTopic, Note, Question, SourceCitation
 from ..llm.prompts import PROMPT_VERSION
 from ..llm.schemas import ContentTopicsSchema
 from ..notes.generator import generate_note, generate_notes_batch
@@ -100,6 +100,9 @@ _NOTES_BATCH_TOPICS = 4
 # measured). Bounded so a fallback chunk cannot flood the gateway; writes
 # stay sequential on the main thread.
 _PARALLEL_CALLS = 5
+# Note batches written at the same time. Notes are the longest answers of a
+# build, so this is the largest saving; more would hit provider rate limits.
+_PARALLEL_NOTES = 3
 # Evidence window gathered for a topic's notes: wider than one subtitle line
 # so the model has enough context to explain and give examples.
 _EXCERPT_WINDOW_S = 240.0
@@ -379,16 +382,6 @@ class CourseBuilder:
             raise ValueError("batch_size must be >= 1")
         with self._run_scope(None, cancelled) as context:
             self._check_cancelled()
-            if self._stale_extraction(course_id) and self._sources is not None:
-                # Legacy extraction output cannot merge into fresh curriculum
-                # chunks: clear the old topics/notes/questions and all markers
-                # once, then let the normal batched loop re-extract chunk by chunk.
-                logger.info(
-                    "course %s has legacy extraction output; resetting before batched rebuild",
-                    course_id,
-                )
-                self._topics.delete_for_course(course_id)
-                self._sources.clear_extraction_markers(course_id)
             if self._sources is not None:
                 ordered = [source.id for source in self._sources.list(course_id)]
             elif self._segments is not None:
@@ -489,6 +482,10 @@ class CourseBuilder:
             topic_excerpts=self._match_excerpts(course_id, extracted),
             ground_refs=self._ground_ref if self._segments is not None else None,
         )
+        # Pending work first, then the source markers: an interruption between
+        # the two repeats an extraction, it never skips unfinished topics.
+        self._topics.add_pending_work(touched)
+        self._extractor.mark_sources_saved()
         self._emit("merge", 1, 1, "Topics merged")
         self._check_cancelled()
         self._emit("outline", 0, 1, "Ordering the course outline")
@@ -586,14 +583,6 @@ class CourseBuilder:
         """Compatibility delegate returning the meaningful course subject hint."""
         return self._extractor._subject(course_id)
 
-    def _stale_extraction(self, course_id: str) -> bool:
-        """True when any source was extracted with an older/unversioned prompt."""
-        if self._sources is None:
-            return False
-        marked = self._sources.extracted_source_ids(course_id)
-        current = self._sources.extracted_source_ids(course_id, PROMPT_VERSION)
-        return bool(marked - current)
-
     def _research_reference(self, subject: str, context: str) -> str:
         """Compatibility delegate resolving cached web reference notes."""
         return self._extractor._research_reference(subject, context)
@@ -659,11 +648,14 @@ class CourseBuilder:
         """Notes for touched topics (and any topic missing/outdated notes).
 
         Notes run in bounded batches (four topics per call because deep notes
-        are output-heavy); one truncated response only costs its chunk, which
-        falls back to per-topic calls. Manually edited notes (``edited_at``)
-        are skipped before any model call so the build spends no tokens on
-        output that ``NotesRepository.upsert`` would discard anyway.
+        are output-heavy), ``_PARALLEL_NOTES`` batches at a time. One truncated
+        response only costs its chunk, which falls back to per-topic calls.
+        Manually edited notes (``edited_at``) are skipped before any model call
+        so the build spends no tokens on output that ``NotesRepository.upsert``
+        would discard anyway.
         """
+        # Include topics an interrupted earlier build left unfinished.
+        touched = touched | self._topics.pending_topic_ids(course_id, "notes")
         existing_notes = self._notes.list_for_course(course_id)
         manual_ids = self._notes.manual_topic_ids(course_id)
         skipped_manual = 0
@@ -677,6 +669,7 @@ class CourseBuilder:
             # the model only to have the manual-edit guard throw the result away.
             if topic.id in manual_ids or (existing is not None and existing.edited_at is not None):
                 skipped_manual += 1
+                self._topics.clear_pending_work(topic.id, "notes")
                 continue
             # Untouched topics with current notes need no model call; notes
             # from an older prompt version regenerate so prompt improvements
@@ -708,39 +701,59 @@ class CourseBuilder:
         self._emit("notes", 0, todo_count, f"Writing notes (0/{todo_count})")
         count = 0
         done = 0
-        for chunk in batched(todo, _NOTES_BATCH_TOPICS):
-            self._check_cancelled()
-            items = [
-                (topic, self._topic_excerpts(topic), existing_notes.get(topic.id))
-                for topic in chunk
-            ]
+        # Database reads happen here so worker threads only talk to the model.
+        batches = [
+            [(topic, self._topic_excerpts(topic), existing_notes.get(topic.id)) for topic in chunk]
+            for chunk in batched(todo, _NOTES_BATCH_TOPICS)
+        ]
+
+        def _write_batch(
+            items: list[tuple[CourseTopic, dict[str, str], Note | None]],
+        ) -> dict[str, Note]:
+            """Notes for one batch; an unusable answer falls back per topic."""
             try:
-                built = generate_notes_batch(items, self._llm)
+                return generate_notes_batch(items, self._llm)
+            except ConfigError:
+                raise
             except Exception:  # whole chunk falls back to per-topic calls
                 logger.warning("batched notes failed; falling back per topic", exc_info=True)
-                built = {}
-            self._check_cancelled()
-            for topic in chunk:
-                self._check_cancelled()
-                note = built.get(topic.id)
-                if note is None:
-                    count += _one(topic)
-                else:
-                    self._notes.upsert(note)
-                    count += 1
-                done += 1
-            self._emit("notes", done, todo_count, f"Writing notes ({done}/{todo_count})")
+                return {}
+
+        with ThreadPoolExecutor(max_workers=_PARALLEL_NOTES) as pool:
+            futures = {pool.submit(_write_batch, items): items for items in batches}
+            try:
+                for future in as_completed(futures):
+                    self._check_cancelled()
+                    built = future.result()
+                    for topic, _excerpts, _existing in futures[future]:
+                        self._check_cancelled()
+                        note = built.get(topic.id)
+                        if note is None:
+                            count += _one(topic)
+                        else:
+                            self._notes.upsert(note)
+                            count += 1
+                        self._topics.clear_pending_work(topic.id, "notes")
+                        done += 1
+                    self._emit("notes", done, todo_count, f"Writing notes ({done}/{todo_count})")
+            except BaseException:
+                # Drop batches that have not started; running ones finish.
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
         return count
 
     def _generate_quiz(self, course_id: str, touched: set[str]) -> int:
         """Fresh questions for touched topics; first questions for new topics.
 
-        touched topics have their previous questions replaced after the new
-        set validates, because they were generated against the pre-merge
-        subtopics; existing questions are handed to the model to revise.
+        touched topics have their untouched previous questions replaced after
+        the new set validates, because they were generated against the pre-merge
+        subtopics; edited, flagged, or answered ones stay. Existing questions
+        are handed to the model to revise.
         Untouched topics that already have questions are left alone
         (idempotent rebuilds).
         """
+        # Include topics an interrupted earlier build left unfinished.
+        touched = touched | self._topics.pending_topic_ids(course_id, "quiz")
         counts = self._questions.counts_for_course(course_id)
         origin = QuestionOrigin.VIDEO
         todo = [
@@ -758,18 +771,24 @@ class CourseBuilder:
                 if question.topic_id == topic.id
             ]
 
+        # Question embeddings of this run; only the stage thread touches them.
+        vectors: dict[str, Sequence[float]] = {}
+
         def _finish(topic: CourseTopic, questions: list[Question]) -> int:
-            # Old rows are deleted only after the new set validates, so a
-            # failed generation never loses the bank.
-            if topic.id in touched:
-                self._questions.delete_for_topic(topic.id, preserve_manual=True)
             # Near-duplicate (reworded) questions survive the exact content
             # hash; embedding dedupe against the current bank catches them.
-            # The bank is re-read per topic because touched topics were just
-            # cleared above.
-            questions = dedupe_against_bank(
-                questions, self._questions.list_for_course(course_id), self._llm
-            )
+            # Rows about to be replaced are left out of the comparison, or the
+            # new set would be dropped as a copy of the old one.
+            bank = self._questions.list_for_course(course_id)
+            if topic.id in touched:
+                replaced = self._questions.replaceable_ids(topic.id)
+                bank = [question for question in bank if question.id not in replaced]
+            questions = dedupe_against_bank(questions, bank, self._llm, vectors=vectors)
+            if not questions:
+                # Nothing usable was generated: an old quiz beats no quiz.
+                return 0
+            if topic.id in touched:
+                self._questions.delete_for_topic(topic.id, preserve_manual=True)
             return self._questions.add_many(questions, PROMPT_VERSION)
 
         def _generate_one(
@@ -828,6 +847,7 @@ class CourseBuilder:
             for topic in chunk:
                 self._check_cancelled()
                 total += _finish(topic, built[topic.id])
+                self._topics.clear_pending_work(topic.id, "quiz")
                 done += 1
             self._emit("quiz", done, todo_count, f"Writing quiz questions ({done}/{todo_count})")
         return total

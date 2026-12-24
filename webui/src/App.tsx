@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { LayoutGroup, MotionConfig, motion } from "framer-motion";
 import { BookOpen, HelpCircle, Moon, Search, Sun } from "lucide-react";
 import { Link, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
@@ -9,15 +9,19 @@ import CommandPalette, { OPEN_COMMAND_EVENT } from "./components/CommandPalette"
 import { PageTransition } from "./components/motion";
 import ShortcutHelp, { shouldToggleShortcutHelp } from "./components/ShortcutHelp";
 import { ToastProvider } from "./components/ToastProvider";
-import CoursePage from "./pages/CoursePage";
+import { Spinner } from "./components/ui";
 import Dashboard from "./pages/Dashboard";
-import FlashcardsPage from "./pages/FlashcardsPage";
 import NotFoundPage from "./pages/NotFoundPage";
-import QuizPage from "./pages/QuizPage";
-import ResultsPage from "./pages/ResultsPage";
-import SelectPage from "./pages/SelectPage";
-import SessionPage from "./pages/SessionPage";
-import SettingsPage from "./pages/SettingsPage";
+
+// The library opens first, so only it is in the main file. Every other page
+// (with its Markdown, maths, and diagram code) loads when it is needed.
+const CoursePage = lazy(() => import("./pages/CoursePage"));
+const FlashcardsPage = lazy(() => import("./pages/FlashcardsPage"));
+const QuizPage = lazy(() => import("./pages/QuizPage"));
+const ResultsPage = lazy(() => import("./pages/ResultsPage"));
+const SelectPage = lazy(() => import("./pages/SelectPage"));
+const SessionPage = lazy(() => import("./pages/SessionPage"));
+const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 
 /** Spring used by the shared-layout active pill in the primary nav. */
 const NAV_PILL_TRANSITION = {
@@ -73,19 +77,27 @@ function RoutedContent() {
   const { pathname } = useLocation();
   return (
     <PageTransition key={pathname}>
-      <Routes>
-        <Route path="/" element={<Dashboard />} />
-        <Route path="/courses/:courseId" element={<CoursePage />} />
-        <Route path="/courses/:courseId/select" element={<SelectPage />} />
-        <Route path="/courses/:courseId/notes" element={<NotesRedirect />} />
-        <Route path="/courses/:courseId/quiz" element={<QuizPage />} />
-        <Route path="/courses/:courseId/flashcards" element={<FlashcardsPage />} />
-        <Route path="/sessions/:sessionId" element={<SessionPage />} />
-        <Route path="/sessions/:sessionId/results" element={<ResultsPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route path="/404" element={<NotFoundPage />} />
-        <Route path="*" element={<Navigate to="/404" replace />} />
-      </Routes>
+      <Suspense
+        fallback={
+          <div className="flex justify-center py-24" role="status" aria-label="Loading page">
+            <Spinner className="h-6 w-6" />
+          </div>
+        }
+      >
+        <Routes>
+          <Route path="/" element={<Dashboard />} />
+          <Route path="/courses/:courseId" element={<CoursePage />} />
+          <Route path="/courses/:courseId/select" element={<SelectPage />} />
+          <Route path="/courses/:courseId/notes" element={<NotesRedirect />} />
+          <Route path="/courses/:courseId/quiz" element={<QuizPage />} />
+          <Route path="/courses/:courseId/flashcards" element={<FlashcardsPage />} />
+          <Route path="/sessions/:sessionId" element={<SessionPage />} />
+          <Route path="/sessions/:sessionId/results" element={<ResultsPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/404" element={<NotFoundPage />} />
+          <Route path="*" element={<Navigate to="/404" replace />} />
+        </Routes>
+      </Suspense>
     </PageTransition>
   );
 }

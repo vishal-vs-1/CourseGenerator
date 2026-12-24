@@ -57,8 +57,8 @@ const PRACTICE_STORAGE_PREFIX = "cg-practice:";
 const SESSION_TIMER_PREFIX = "cg-session-timer:";
 
 /**
- * Normalize a short answer like the backend: casefold/lowercase, collapse
- * whitespace, and trim spaces plus sentence punctuation from both ends.
+ * Normalize a short answer like the backend `normalize_answer`: lowercase, no
+ * spacing, edge punctuation, leading article, letter hyphens, or simple plural.
  *
  * Args:
  *   value: Raw learner answer or expected answer.
@@ -67,13 +67,44 @@ const SESSION_TIMER_PREFIX = "cg-session-timer:";
  *   Canonical string used for comparison.
  */
 export function normalizeShortAnswer(value: string): string {
-  return value
+  const text = value
     .toLowerCase()
-    .trim()
     .split(/\s+/)
     .filter(Boolean)
     .join(" ")
-    .replace(/^[ .!?]+|[ .!?]+$/g, "");
+    .replace(/^[ .!?,;:"'`]+|[ .!?,;:"'`]+$/g, "")
+    .replace(/^(?:the|an|a) /, "")
+    .replace(/(?<=\p{L})[-_](?=\p{L})/gu, " ");
+  return text.split(" ").map(singular).join("");
+}
+
+/** Drop a simple English plural ending from a longer plain word. */
+function singular(word: string): string {
+  if (word.length <= 3 || !/^\p{L}+$/u.test(word) || !word.endsWith("s")) return word;
+  if (word.endsWith("ies") && word.length > 4) return `${word.slice(0, -3)}y`;
+  if (/(?:sses|xes|ches|shes)$/.test(word)) return word.slice(0, -2);
+  if (/(?:ss|us|is)$/.test(word)) return word;
+  return word.slice(0, -1);
+}
+
+/**
+ * Compare a typed answer with the expected one, accepting either half of
+ * "Long name (ABBR)". Mirrors `short_answer_matches` in `domain/answers.py`.
+ *
+ * Args:
+ *   expected: Answer stored with the question.
+ *   chosen: What the learner typed.
+ *
+ * Returns:
+ *   True when both mean the same.
+ */
+export function shortAnswerMatches(expected: string, chosen: string): boolean {
+  const given = normalizeShortAnswer(chosen);
+  if (!given) return false;
+  // The space before "(" keeps "O(n)" and "f(x)" whole.
+  const alias = /^(.+\S)\s+\(([^()]+)\)$/.exec(expected.trim());
+  const accepted = alias ? [expected, alias[1], alias[2]] : [expected];
+  return accepted.some((item) => normalizeShortAnswer(item) === given);
 }
 
 /**
@@ -91,7 +122,7 @@ export function answersMatch(
   chosen: string,
 ): boolean {
   if (question.type === "short") {
-    return normalizeShortAnswer(chosen) === normalizeShortAnswer(String(question.answer));
+    return shortAnswerMatches(String(question.answer), chosen);
   }
   return chosen === question.answer;
 }

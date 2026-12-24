@@ -1,4 +1,4 @@
-/* Course More-tab "Export & backup" card: one place for the lossless JSON
+/* Course More-tab "Export & backup" card: one place for the full JSON
  * backup plus study-ready Markdown, HTML, DOCX, Anki TSV, and Obsidian
  * exports. Purely presentational; URLs come from `api.exportUrl` /
  * `api.exportJsonUrl` and downloads are served by the backend. */
@@ -48,7 +48,7 @@ export function CourseBackupCard({ courseId, courseTitle }: CourseBackupCardProp
     {
       key: "json",
       label: "JSON backup",
-      description: "Lossless backup — notes, quiz, bookmarks, and progress metadata",
+      description: "Full backup: notes, quiz, highlights, cards, and progress",
       href: api.exportJsonUrl(courseId),
       icon: FileJson,
     },
@@ -104,7 +104,7 @@ export function CourseBackupCard({ courseId, courseTitle }: CourseBackupCardProp
         Download {courseTitle}
       </h3>
       <p className="text-muted mt-1 text-xs leading-relaxed">
-        JSON backups are lossless and can be re-imported from the Courses dashboard. Other
+        JSON backups hold everything except Ask chats and uploaded files, and can be re-imported from the Courses dashboard. Other
         formats are ready to read, print, or import into study tools.
       </p>
       <ul className="mt-4 grid gap-2 sm:grid-cols-2">

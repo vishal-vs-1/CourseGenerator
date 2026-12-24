@@ -93,10 +93,9 @@ export function ContinueCard({ target }: ContinueCardProps) {
       topicTitle: target.topicTitle,
     });
   const recordResumeQuiz = () => {
-    if (draft) recordLastVisited(draft.courseId, { topicId: null, topicTitle: null });
+    if (draft) recordLastVisited(draft.courseId);
   };
-  const recordOpenCourse = () =>
-    recordLastVisited(target.courseId, { topicId: null, topicTitle: null });
+  const recordOpenCourse = () => recordLastVisited(target.courseId);
 
   const hasContextLine =
     Boolean(target.topicTitle) || target.lastVisitedAt !== null || Boolean(draft);

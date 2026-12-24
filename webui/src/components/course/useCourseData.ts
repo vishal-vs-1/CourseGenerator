@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 
 import { api } from "../../api";
+import { readLastVisited } from "../../courseTheme";
 import { useEventStream } from "../../hooks/useEventStream";
 import { noteReadingMinutes } from "../NoteBody";
 import {
@@ -411,7 +412,14 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
 
   const selectedTopic = useMemo(() => {
     if (!detail) return null;
-    return detail.topics.find((t) => t.id === selectedTopicId) ?? detail.topics[0] ?? null;
+    const byId = (id: string | null | undefined) => detail.topics.find((t) => t.id === id);
+    // Without a topic in the URL, reopen where the reader stopped.
+    return (
+      byId(selectedTopicId) ??
+      byId(readLastVisited(detail.course.id)?.topicId) ??
+      detail.topics[0] ??
+      null
+    );
   }, [detail, selectedTopicId]);
 
   const selectedIndex = detail && selectedTopic ? detail.topics.indexOf(selectedTopic) : -1;

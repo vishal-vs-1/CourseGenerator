@@ -275,10 +275,16 @@ def build_courses_router(container: AppContainer) -> APIRouter:
 
     @router.post("/api/courses/{course_id}/visual")
     def api_course_visual(course_id: str) -> dict[str, Any]:
-        """Queue deferred OCR (pictures) for every source in the course."""
+        """Queue deferred OCR (pictures) for every video in the course.
+
+        Other source kinds have no video frames; queueing them would only mark
+        a healthy source as failed.
+        """
         container.courses.get(course_id)
         queued = 0
         for source in container.sources.list(course_id):
+            if source.kind not in (SourceKind.YOUTUBE_VIDEO, SourceKind.LOCAL_VIDEO):
+                continue
             container.jobs.enqueue_ocr(source.id)
             queued += 1
         logger.info("course %s: queued %d deferred visual job(s)", course_id, queued)

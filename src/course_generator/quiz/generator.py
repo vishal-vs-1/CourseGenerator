@@ -321,6 +321,7 @@ def dedupe_against_bank(
     llm: LLMPort,
     *,
     threshold: float = DEDUPE_COSINE,
+    vectors: dict[str, Sequence[float]] | None = None,
 ) -> list[Question]:
     """Drop new questions that near-duplicate banked (or earlier new) ones.
 
@@ -334,21 +335,29 @@ def dedupe_against_bank(
         bank: Questions already in the bank to dedupe against.
         llm: Embedding adapter.
         threshold: Cosine similarity at/above which a question is a duplicate.
+        vectors: Embeddings by question text, shared by the caller across calls
+            so each question is embedded once per build instead of once per
+            topic. Updated in place.
 
     Returns:
         The subset of ``new_questions`` that are not near-duplicates.
     """
     if not new_questions:
         return []
+    known = vectors if vectors is not None else {}
+    new_texts = [f"{q.prompt}\n{q.answer}" for q in new_questions]
+    bank_texts = [f"{q.prompt}\n{q.answer}" for q in bank]
+    missing = [text for text in dict.fromkeys(new_texts + bank_texts) if text not in known]
     try:
-        new_vectors = llm.embed([f"{q.prompt}\n{q.answer}" for q in new_questions])
-        bank_vectors = llm.embed([f"{q.prompt}\n{q.answer}" for q in bank]) if bank else []
+        if missing:
+            known.update(zip(missing, llm.embed(missing), strict=True))
     except Exception:  # embeddings are an optimisation here, never fatal
         logger.warning("embedding dedupe unavailable; keeping all new questions", exc_info=True)
         return list(new_questions)
     kept: list[Question] = []
-    kept_vectors: list[Sequence[float]] = list(bank_vectors)
-    for question, vector in zip(new_questions, new_vectors, strict=True):
+    kept_vectors: list[Sequence[float]] = [known[text] for text in bank_texts]
+    for question, text in zip(new_questions, new_texts, strict=True):
+        vector = known[text]
         if any(_cosine(vector, other) >= threshold for other in kept_vectors):
             continue
         kept.append(question)

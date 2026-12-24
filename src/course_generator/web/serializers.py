@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..domain.answers import short_answer_matches
 from ..domain.enums import QuestionType
 from .deps import AppContainer
 from .media import source_file_url
@@ -132,16 +133,11 @@ def _topic_json(topic: Any) -> dict[str, Any]:
 def _answers_match(question: Any, chosen: str) -> bool:
     """Grade one submitted answer.
 
-    MCQ/true-false compare exact option text. Short answers ignore case,
-    surrounding punctuation, and repeated whitespace so a typed response is
-    not marked wrong for capitalization/spacing.
+    MCQ/true-false compare exact option text. Typed answers use the forgiving
+    rules in ``domain/answers.py``.
     """
     if question.type is QuestionType.SHORT:
-
-        def normalize(value: str) -> str:
-            return " ".join(value.casefold().split()).strip(" .!?")
-
-        return bool(normalize(chosen) == normalize(str(question.answer)))
+        return short_answer_matches(str(question.answer), chosen)
     return bool(chosen == question.answer)
 
 

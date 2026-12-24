@@ -27,7 +27,6 @@ import {
   lastAnsweredIndex,
   masteryPercent,
   nextUnansweredIndex,
-  normalizeShortAnswer,
   parseSavedPractice,
   practiceStorageKey,
   readSavedPractice,
@@ -40,6 +39,7 @@ import {
   selectedPoolCounts,
   serializeSavedPractice,
   sessionTimerKey,
+  shortAnswerMatches,
   sessionTimerSeconds,
   weakTopicIds,
   writeSavedPractice,
@@ -48,15 +48,35 @@ import {
 } from "./quizLogic";
 import type { SavedPractice } from "./quizLogic";
 
-describe("normalizeShortAnswer", () => {
-  it("lowercases, collapses whitespace, and strips edge punctuation", () => {
-    expect(normalizeShortAnswer("  Binary   Search. ")).toBe("binary search");
-    expect(normalizeShortAnswer("BINARY SEARCH!!")).toBe("binary search");
-    expect(normalizeShortAnswer("?  Linear   Search  !")).toBe("linear search");
+// Keep both tables equal to tests/unit/test_answers.py.
+const ACCEPTED: [string, string][] = [
+  ["ready queue", "the ready queue"],
+  ["ready queue", "Ready Queues."],
+  ["ready queue", "ready-queue"],
+  ["O(n log n)", "O(nlogn)"],
+  ["Java Virtual Machine (JVM)", "JVM"],
+  ["Java Virtual Machine (JVM)", "java virtual machine"],
+  ["processes", "process"],
+  ["dictionary", "dictionaries"],
+  ["gzip", "  GZIP! "],
+];
+const REJECTED: [string, string][] = [
+  ["ready queue", "ready"],
+  ["ready queue", ""],
+  ["ready queue", "wait queue"],
+  ["O(n log n)", "O(n)"],
+  ["-1", "1"],
+  ["C++", "C"],
+  ["class", "clas"],
+];
+
+describe("shortAnswerMatches", () => {
+  it.each(ACCEPTED)("accepts %s for %s", (expected, chosen) => {
+    expect(shortAnswerMatches(expected, chosen)).toBe(true);
   });
 
-  it("returns an empty string for whitespace-only input", () => {
-    expect(normalizeShortAnswer("   \t  ")).toBe("");
+  it.each(REJECTED)("rejects %s for %s", (expected, chosen) => {
+    expect(shortAnswerMatches(expected, chosen)).toBe(false);
   });
 });
 

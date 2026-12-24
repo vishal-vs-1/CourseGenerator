@@ -82,9 +82,11 @@ stay in a local SQLite database and `data/` directory; only LLM calls go to
   a build runs. Background builds stream SSE progress (with fallback polling),
   support cancel, persist history, track token usage, and warn before Regenerate
   overwrites manually edited notes. JSON backup
-  (`course-generator-dump/2`, includes bookmarks plus session result snapshots
-  and navigator state) works alongside printable HTML, Word `.docx`, Anki
-  TSV/CSV, Obsidian ZIP, and Markdown exports.
+  (`course-generator-dump/2`) restores course content, bookmarks, session result
+  snapshots/navigator state, and learner data (highlights, personal notes,
+  completions, custom flashcards, ratings, saved playlists, library settings),
+  while `/1` backups remain importable. It works alongside printable HTML, Word
+  `.docx`, Anki TSV/CSV, Obsidian ZIP, and Markdown exports.
 - **LLM**: **OpenCode Zen is the only supported AI provider right now** — bring
   one OpenCode Zen API key and pick a model from its catalog. Direct OpenAI,
   Anthropic, Google, OpenRouter, or local-model keys are not supported. Calls go
@@ -210,7 +212,7 @@ Pop-Location
 The default backend suite runs offline (no network, ffmpeg, GPU, or yt-dlp);
 live cases are marked `integration` and skipped by default. Frontend tests run
 in jsdom with no backend or network. Current default suites: backend
-`462 passed, 2 deselected`; frontend `32 files, 278 tests`; `ruff` and `mypy`
+`502 passed, 2 deselected`; frontend `32 files, 295 tests`; `ruff` and `mypy`
 clean. Rebuild the SPA with `npm run build` after any change under `webui/`.
 The built SPA is generated locally into `src/course_generator/web/static/spa/`
 and is not committed.

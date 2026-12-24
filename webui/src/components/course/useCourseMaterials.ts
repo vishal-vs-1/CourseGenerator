@@ -282,9 +282,14 @@ export function useCourseMaterials({
   async function onAddPictures() {
     setError(null);
     try {
-      await api.addPictures(courseId);
+      const { queued } = await api.addPictures(courseId);
       await load();
-      notify("OCR requested for the course sources.", "success");
+      notify(
+        queued > 0
+          ? `Reading on-screen text from ${queued} video${queued === 1 ? "" : "s"}.`
+          : "This course has no videos to read on-screen text from.",
+        queued > 0 ? "success" : "error",
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }

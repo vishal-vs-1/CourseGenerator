@@ -264,12 +264,17 @@ def store_pdf(
     staging = settings.data_dir / "uploads"
     staging.mkdir(parents=True, exist_ok=True)
     digest, staged = _stream_upload(file, staging, settings.max_upload_bytes)
+    # The page range is part of the identity: two chapters of one book are two
+    # sources, while the same range uploaded twice stays one.
+    location = f"upload:{digest}"
+    if page_start is not None or page_end is not None:
+        location += f"#pages={page_start or 1}-{page_end or 'end'}"
     try:
         source = container.sources.add(
             course_id,
             SourceKind.PDF,
             filename,
-            f"upload:{digest}",
+            location,
             page_start=page_start,
             page_end=page_end,
         )

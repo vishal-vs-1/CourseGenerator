@@ -167,7 +167,7 @@ export function ShortAnswerDiff({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="eyebrow">Answer diff</span>
-        <span className="text-faint text-[11px]">Case-insensitive word match</span>
+        <span className="text-faint text-[11px]">Word by word</span>
       </div>
 
       <div className="mt-2.5 space-y-2 text-sm">

@@ -12,10 +12,12 @@ src/course_generator/
   config.py                # Frozen Settings/LLMSettings dataclasses + env/.env loading
   cli.py                   # course-gen serve | export | dump
   exporter.py              # dump_course() full JSON backup (dump/2 incl. session snapshots/navigator) + import_course() restore
+  learner_backup.py        # highlights, notes, completions, cards, marks: learner part of the backup
   logging_setup.py         # Session log file under data/logs + console logging
   settings_store.py        # UI-saved key/model/thinking in data/llm_settings.json
   domain/
     __init__.py
+    answers.py             # short_answer_matches(): forgiving typed-answer comparison
     enums.py               # SourceKind (+audio/web_article/text_file), JobState, SegmentKind (+text), Question/Type, ExplanationStyle
     errors.py              # CourseGeneratorError taxonomy (+BuildCancelled)
     models.py              # Frozen dataclasses: Course (incl. library metadata), Source, CourseTopic, Note (edited_at), Question (flagged/edited_at)...
@@ -190,7 +192,9 @@ from `web/deps.py`. Every route is thin: it validates input, calls a repository 
 service, and returns JSON. Rebuild the SPA with `npm run build` in `webui/`
 (dev: `npm run dev` proxies `/api` to :8081). `/` redirects to `/app`; non-API
 unknown paths serve the SPA shell with HTTP 404 so React Router renders NotFound.
-Missing built index returns 503 JSON. Static assets mount at `/static`;
+Missing built index returns 503 JSON. Static assets mount at `/static`; the
+content-hashed files under `/static/spa/assets/` are sent with a one-year
+`Cache-Control` header, everything else is revalidated;
 `/favicon.ico` is an inline SVG. Legacy bookmarks `/settings`, `/courses`,
 `/sessions`, `/courses/...`, `/sessions/...` redirect (302) into the matching
 `/app/...` route preserving the query string.
@@ -208,7 +212,7 @@ Missing built index returns 503 JSON. Static assets mount at `/static`;
 | `PATCH /api/courses/{id}` | Update title and/or library metadata (`title`, `favorite`, `pinned`, `archived`, `folder`, `cover_color`; omitted fields stay, `folder`/`cover_color` accept explicit `null`/blank to clear). Title is title-cased and non-empty; folder trimmed; cover color must match `^[a-z0-9_-]{1,24}$`; `archived` stamps/clears `archived_at`; returns `{course:{id,title,favorite,pinned,archived,folder,cover_color}}`; 404 unknown course |
 | `GET /api/courses/{id}` | Lightweight polled payload: library metadata fields (`favorite`/`pinned`/`archived`/`folder`/`cover_color`) at top level, source rows (with optional PDF page range + `file_url`), jobs, build state + `build_progress` (incl. `current_stage`/`elapsed_seconds`/`eta_seconds`), learner `status`/`completed_topics`, top-level scope-aware learning stats (same fields as list), topic metadata (subtopic count, `has_note`, `status`/`accuracy`/`answered`/`total`/`mastered`/`missed`/`manually_completed`, `topic_quiz_best_score`/`topic_quiz_latest_score`/`topic_quiz_count` from single-topic sessions only; no notes/subtopic refs), `generation` freshness summary (incl. `manual_notes`), visual settings, `playlist_batches` progress |
 | `POST /api/courses/{id}/settings` | Persist per-course `visual_enabled` / `visual_timing` / `visual_height` |
-| `POST /api/courses/{id}/visual` | Queue deferred OCR (`ocr_pending` job) for every source in the course |
+| `POST /api/courses/{id}/visual` | Queue deferred OCR (`ocr_pending` job) for every video source (`youtube_video`, `local_video`); other kinds are skipped |
 | `POST /api/courses/{id}/youtube` | Add a single video directly (`{type:"single", source}`), or enumerate playlist items (`{type:"playlist", items:[{index, video_id, title, duration_s, thumbnail_url}]}`) for selection; rejects a URL or extracted video id already registered as a course YouTube source (`ValueError` 400) across watch/youtu.be/shorts/embed forms |
 | `POST /api/courses/{id}/youtube/select` | Register checked playlist entries (empty/mismatched or already-registered video ids rejected; optional `batch_size`; saves the playlist URL in `source_playlists`) |
 | `POST /api/courses/{id}/pdf` | Upload a PDF book (multipart, streamed under upload cap); optional `page_start`/`page_end` form fields select a page range |
@@ -300,7 +304,7 @@ otherwise). Local Parakeet needs no API key.
   invariants, error taxonomy (+`BuildCancelled`); no I/O or framework imports.
 - `storage/`: SQLite WAL + foreign keys on + busy_timeout 5000, numbered SQL
   migrations tracked in `schema_migrations` (`001_initial` through
-  `024_search_lookup`), each migration applied atomically in `BEGIN IMMEDIATE`;
+  `025_topic_pending_work`), each migration applied atomically in `BEGIN IMMEDIATE`;
   repositories split under `storage/repos/` and re-exported by the
   `storage/repositories.py` compatibility facade (common, courses,
   gateway_models, sources, jobs, segments, topics, notes, questions, sessions,
@@ -329,7 +333,10 @@ otherwise). Local Parakeet needs no API key.
   (`doc_rowid` PK, `(entity_type, entity_id)` indexed), backfills it from
   `search_index`, and recreates all FTS triggers to delete/update by rowid
   instead of scanning the full virtual table per row (fixing O(n²)
-  course/source deletion). Migrations `022`/`023`/`024` are additive and no
+  course/source deletion). Migration `025` creates `topic_pending_work`
+  (`topic_id`, `stage` `notes`|`quiz`), written by `TopicRepository.add_pending_work`
+  after a merge and removed by `clear_pending_work` once that stage is saved.
+  Migrations `022`/`023`/`024`/`025` are additive and no
   destructive migration has been added: SM-2 columns on `question_stats`,
   `study_activity`, and `flashcard_stats` remain as retained legacy/internal
   state (see §7.14). Course
@@ -390,9 +397,8 @@ otherwise). Local Parakeet needs no API key.
   (`MAX_SUBTOPICS_PER_SOURCE=3`), app maps lesson numbers back to sources and
   grounds each subtopic by word overlap to a segment timestamp/page (first segment
   fallback when no overlap; none when the source has no segments); extract
-  markers in `sources.metadata_json` carry `PROMPT_VERSION`, stale/legacy markers
-  trigger full reset after fresh extraction succeeds (batched rebuild resets up
-  front); research helpers (`_meaningful_subject`, cached `_research_reference`,
+  markers in `sources.metadata_json` carry `PROMPT_VERSION`; a marker from any
+  version means "already extracted" while the course has topics; research helpers (`_meaningful_subject`, cached `_research_reference`,
   `_lookup_terms`, `_complete_extraction` model-requested follow-up). All
   progress/cancel go through injected callbacks.
 - `courses/build.py`: `CourseBuilder` orchestrates extract → merge → outline →
@@ -410,7 +416,8 @@ otherwise). Local Parakeet needs no API key.
   Compatibility delegates retain old method names on the builder (delegating to
   `LessonExtractor`). `extend`/`fill_gaps` remain available to `/quiz/extension`
   and `/quiz/gapfill` (now surfaced in CoveragePanel). Manual preservation:
-  notes batches 4 topics/call; quiz batches 10 topics/call with per-topic
+  notes batches 4 topics/call, `_PARALLEL_NOTES=3` calls at a time (workers only call
+  the model; all database access stays on the stage thread); quiz batches 10 topics/call with per-topic
   fallback (`_PARALLEL_CALLS=5`); touched-topic question deletion uses
   `delete_for_topic(..., preserve_manual=True)`; `_generate_notes` loads
   `NotesRepository.manual_topic_ids(course_id)` and skips manually edited topics
@@ -606,7 +613,8 @@ otherwise). Local Parakeet needs no API key.
   opens `ShortcutHelp`, `aria-keyshortcuts="?"`) beside the theme toggle (lucide
   icons; Courses active on `/`, `/courses...`, `/sessions...`), route-driven
   `document.title` and scroll reset, routed content inside a keyed
-  `PageTransition`, `BuildDock`, `CommandPalette` (Ctrl/Cmd+K), `ShortcutHelp`
+  `PageTransition` (the library is in the main bundle; every other page is a
+  `React.lazy` chunk behind one `Suspense` spinner), `BuildDock`, `CommandPalette` (Ctrl/Cmd+K), `ShortcutHelp`
   (portal `AnimatedModal` with global `?` toggle via `shouldToggleShortcutHelp`
   ignoring typing targets, modifier chords, key repeats, already-handled events,
   and other open dialogs/menus; groups Global/Reader/Flashcards/Quiz, Tab focus
@@ -623,7 +631,9 @@ otherwise). Local Parakeet needs no API key.
   a backward-compatible extra) and `coursePattern` (10 SVG data-URI overlays:
   diagonal lines, dots, concentric rings, diamonds, plus, waves, grid corner,
   weave, topographic lines, concentric arcs), `monogram`, and last-visited
-  helpers (`cg-last-visited:<courseId>`, read/record/clear/latest).
+  helpers (`cg-last-visited:<courseId>`, read/record/clear/latest). The library's Open
+  and Practice buttons update only the visit time; without `?topic=` the course page
+  reopens the saved topic, then falls back to the first one.
   **Toasts** (`ToastProvider.tsx`): fixed top-right `aria-live="polite"` queue of at most
   three non-shifting toasts (tones success/info/error with
   `role="alert"` for errors, optional action button) animated with
@@ -683,7 +693,8 @@ otherwise). Local Parakeet needs no API key.
   local object-URL PDF/video previews (revoked on close/unmount), inline
   validation errors for item/queue/draft, collapsed Advanced OCR options
   (enabled/timing/height) prefilled from `cg-create-prefs` and remembered. On
-  submit it creates the course, applies OCR prefs, sequentially adds staged
+  submit it first queues whatever is still typed in the composer (`onPendingChange`),
+  so a pasted link is never dropped, then creates the course, applies OCR prefs, sequentially adds staged
   materials with per-item progress and a failure summary, toasts results, calls
   `onCreated` (records visit, refreshes library, navigates) — or for a YouTube
   playlist hands off to `/courses/:id/select?url=...` with route state
@@ -1296,7 +1307,7 @@ layer yet; tests use temporary SQLite databases and injected
 `data/course.db`, WAL mode, foreign keys on, busy_timeout 5000 ms. Migrations are
 numbered SQL files applied in order in one `BEGIN IMMEDIATE` transaction per
 script and recorded in `schema_migrations`. Final schema after migrations
-`001`–`023` (comments summarize evolution):
+`001`–`025` (comments summarize evolution):
 
 ```sql
 PRAGMA journal_mode = WAL;
@@ -1322,7 +1333,7 @@ CREATE TABLE sources (
   kind          TEXT NOT NULL,          -- youtube_video | local_video | pdf | audio | web_article | text_file
   external_id   TEXT,                   -- youtube id or file hash
   title         TEXT NOT NULL,
-  location      TEXT NOT NULL,          -- URL or path (upload:<digest> for PDF)
+  location      TEXT NOT NULL,          -- URL or path (upload:<digest>[#pages=a-b] for PDF)
   duration_s    REAL,
   page_count    INTEGER,
   page_start    INTEGER,                -- 012: optional PDF page range (1-based)
@@ -1533,6 +1544,12 @@ CREATE INDEX idx_search_lookup_entity
 -- Migration 024 backfills the lookup from search_index and recreates the 015
 -- triggers to delete/insert FTS rows by rowid through this map.
 
+CREATE TABLE topic_pending_work (      -- 025: generation left to do, survives a failed build
+  topic_id TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+  stage    TEXT NOT NULL CHECK (stage IN ('notes', 'quiz')),
+  PRIMARY KEY (topic_id, stage)
+);
+
 CREATE TABLE study_activity (          -- 016: retained legacy daily review counters (not written on normal quiz submit)
   day     TEXT PRIMARY KEY,            -- UTC date ISO YYYY-MM-DD
   reviews INTEGER NOT NULL DEFAULT 0,
@@ -1697,7 +1714,7 @@ tokens update no rows.
 OCR timing is per course (`courses.visual_timing`, default `after`): `during`
 runs video-frame OCR inline in `extracted`; `after` skips it there so transcripts
 and topics/build can proceed first, and `POST /api/courses/{id}/visual` queues one
-`ocr_pending` job per source. With `after`, the front-loaded media download uses
+`ocr_pending` job per video source. With `after`, the front-loaded media download uses
 the video file (per-course `visual_height`, default 480p) if ASR needs media and
 visual is enabled, so OCR/ASR share one file; a failed video fetch falls back to
 audio. OCR segments are included when that source is extracted by a build
@@ -1904,7 +1921,8 @@ token. `run_forever` polls every 0.5 s, optionally exits after
 ### 7.3 PDF extraction (`sources/pdf.py`, `pipeline/pdf_processing.py`)
 
 - Uploaded PDF is stored at `data/<source_id>/book.pdf`; source `location` is
-  `upload:<sha256>`; original/staging cleaned/moved; source row unique.
+  `upload:<sha256>`, plus `#pages=<start>-<end|end>` when a range is given so each
+  chapter of one book is its own source; original/staging cleaned/moved; source row unique.
 - `sources/pdf.py` exposes `read_pages(path)` (one `PdfPage(number, text)` per
   page, 1-based), `render_page_image(path, page_number, dpi=200)` (PNG bytes,
   validates page number), `read_toc(path)` (PyMuPDF `get_toc(simple=True)` mapped
@@ -2010,7 +2028,9 @@ token. `run_forever` polls every 0.5 s, optionally exits after
   `_split_content` splits at character cap `_MAX_CONTENT_CHARS=300_000` by
   paragraphs, one extraction call per block). Failed combined chunk falls back
   to per-lesson calls; a failed lesson call logs and contributes no topics; empty
-  text (<40 chars) skipped.
+  text (<40 chars) skipped. `ConfigError` and `BuildCancelled` are never swallowed.
+  When `_MAX_DEAD_CALLS=2` lesson calls fail before anything was extracted, or every
+  lesson failed, extraction raises `PermanentError` so the build ends as failed.
 - **Curriculum topics:** `ContentTopicsSchema` returns `topics` (schema aliases:
   topics/items/results; topic fields title/summary, subtopics aliases
   points/claims/key_points, `source` optional lesson number) and
@@ -2031,14 +2051,11 @@ token. `run_forever` polls every 0.5 s, optionally exits after
   builds queries and returns bounded text. If response contains `research_terms`,
   `_lookup_terms` resolves up to `_MAX_RESEARCH_TERMS=3` via `Researcher.lookup`
   and re-asks extraction once with combined references and `allow_research=False`.
-- **Prompt-version migration:** successful extraction marks each source in
-  `sources.metadata_json` (`topics_extracted`, `prompt_version`). If markers
-  from an older/unversioned prompt exist, build re-extracts all sources; after
-  fresh extraction succeeds it deletes old topics/notes/questions/scoped quiz
-  sessions via `TopicRepository.delete_for_course` and clears legacy markers
-  (`clear_extraction_markers(..., keep_version=PROMPT_VERSION)`). Batched rebuild
-  (`build_in_batches`) detects legacy state up front, clears topics/markers, then
-  re-extracts chunk by chunk.
+- **Prompt-version migration:** a stored merge marks each extracted source in
+  `sources.metadata_json` (`topics_extracted`, `prompt_version`). A marker from
+  any prompt version counts as extracted while the course still has topics, so an
+  app update never deletes topics or learner data. Notes from an older prompt are
+  rewritten by the next build. A course without topics is extracted again.
 - **Grounding:** `_ground_ref(source_id, claim)` picks the segment with maximum
   word overlap (alphanumeric tokens) in that source, falling back to the first
   segment when no overlap; returns `SourceCitation` with media `ts` (`m:ss` or
@@ -2232,11 +2249,12 @@ token. `run_forever` polls every 0.5 s, optionally exits after
   call (`BatchQuizSchema` topics/items/results, item topic_id aliases, aliases
   T1..); missing topic or whole-chunk failure falls back per-topic
   `generate_questions` via `ThreadPoolExecutor(max_workers=5)` on main thread
-  writes sequential. Build deletes old questions for touched topics only after
-  new set validates via `delete_for_topic(topic_id, preserve_manual=True)`, which
-  keeps questions with `edited_at IS NOT NULL` or `flagged = 1` and removes only
-  generated untouched rows; then `dedupe_against_bank` against current bank (and
-  earlier kept new questions), then `QuestionRepository.add_many` (exact
+  writes sequential. New questions for a touched topic first go through
+  `dedupe_against_bank` against the bank without the rows being replaced
+  (`QuestionRepository.replaceable_ids`). If none are left, the old questions stay.
+  Otherwise `delete_for_topic(topic_id, preserve_manual=True)` removes the old rows
+  except edited (`edited_at`), flagged, or already answered (`times_seen > 0`)
+  questions, then `QuestionRepository.add_many` (exact
   `content_hash` of `course_id|normalized prompt|answer` unique; returns inserted
   count).
 - Manual curation (`CurationRepository`): `update_question` patches
@@ -2256,7 +2274,7 @@ token. `run_forever` polls every 0.5 s, optionally exits after
   questions, upserts the note with `overwrite_manual=True`, then inserts the
   normalized questions with the note's prompt_version.
 - Embedding dedupe: `dedupe_against_bank` embeds `prompt\nanswer` for new questions
-  and bank, drops new ones with cosine >= `DEDUPE_COSINE=0.9`; if embedding call
+  and bank (each text once per build through the shared `vectors` map), drops new ones with cosine >= `DEDUPE_COSINE=0.9`; if embedding call
   fails logs warning and keeps all (DB hash still applies).
 - Extension: `builder.extend(course_id, focus, count)` requires topics; picks
   best topic by word overlap of focus with topic title+summary; gathers source
@@ -2274,7 +2292,9 @@ token. `run_forever` polls every 0.5 s, optionally exits after
   Actionable `ConfigError` messages (missing gateway key/model) surface in the
   panel with an Open Settings link.
 - Short-answer grading (`web/serializers.py::_answers_match`): short answers
-  compare normalized `" ".join(casefold().split()).strip(" .!?")`; MCQ/truefalse
+  go through `domain/answers.py::short_answer_matches`, which ignores case, spacing,
+  edge punctuation, a leading article, letter hyphens, and simple plurals and accepts
+  either half of `Long name (ABBR)`; `quizLogic.ts::shortAnswerMatches` mirrors it; MCQ/truefalse
   exact option text.
 
 ### 7.10 Session assembly, drafts, progress (`web/routers/quiz.py`, `web/progress.py`, `web/routers/sessions.py`)
@@ -2485,12 +2505,12 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
   and otherwise uses `_grade_stored_session` (snapshot when present, else legacy
   re-grade). `POST .../results` is idempotent: if already submitted it returns
   stored results/snapshot without mutating answers or calling `record_answer`
-  again; the first submit validates every question, persists answers + frozen
+  again; the first submit grades the questions that still exist (`_live_questions`
+  skips removed ones; 404 only when none are left), persists answers + frozen
   snapshot via `save_answers` (clears draft), then records mastery stats once
+  for answered questions only (skipped ones keep their previous state)
   (no SM-2/activity writes).
-  Course resets (`TopicRepository.delete_for_course`, used on stale prompt
-  rebuilds) remove questions and only empty unsubmitted sessions whose
-  `scope_json.course_id` matches (submitted sessions keep snapshots); deleting a
+  Deleting a
   question or accepting/regenerating a topic removes only empty unsubmitted
   sessions freezing removed questions.
 - Runtime UI flow: QuizPage builds sessions from All/Missed (latest attempt)/
@@ -2600,17 +2620,17 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
   produces `format: "course-generator-dump/2"` with course visual settings,
   sources (external_id, metadata, page ranges, latest job state/error, segments),
   topics/subtopics (refs/covered_by), notes (sections/examples/gaps/timestamps/
-  prompt_version; note: manual `edited_at` and question curation markers are not
-  part of the dump), questions with prompt_version/stats, `unassigned_questions`,
-  sessions (scope, seed, question_ids, option_orders, answers, draft_answers,
+  prompt_version), questions with prompt_version/stats, `unassigned_questions`,
+  this course's sessions only (`scope_json.course_id`; scope, seed, question_ids, option_orders, answers, draft_answers,
   additive `results` frozen snapshot or null, `current_index`, `flags`,
   submitted flag/timestamp), playlist_batches, and `bookmarks`
-  rows (`topic_id`, `created_at`). It does not include `build_runs`,
-  highlights/chat, SM-2/flashcard review state, `source_playlists`, course
-  library metadata (`favorite`/`pinned`/`archived_at`/`folder`/`cover_color`),
-  manual topic completions, personal notes, question reports, custom flashcards,
-  or manual curation markers (`notes.edited_at`,
-  `questions.flagged`/`edited_at`), and legacy `Note.timestamps` are carried only
+  rows (`topic_id`, `created_at`). The `learner` key (`learner_backup.py`,
+  `dump_learner_data`/`import_learner_data`) holds `library`, `highlights`,
+  `personal_notes`, `completions`, `views`, `edited_notes`, `question_marks`
+  (flagged/edited/`last_correct`), `custom_flashcards`, `flashcard_ratings`, and
+  `playlists`; ids are remapped on import and a missing key is accepted. It does
+  not include `build_runs`, Ask chats, question reports, or uploaded files, and
+  playlist batches are not restored. Legacy `Note.timestamps` are carried only
   as stored. `import_course` accepts `/1` and `/2`
   snapshots: validates format/title, creates a new course, maps old→new
   source/topic/question ids, restores sources/segments (marking metadata-less
@@ -2904,9 +2924,10 @@ sessions.create(json.dumps(scope_json), seed, [q.id for q in picked], orders)
   `current_stage` and snapshot builds steps with `elapsed_seconds`/`eta_seconds`
   (ETA only while running and percent >= 5). `_finish_build` publishes
   `build.finished`/`build.failed`/`build.cancelled` and persists finish; cancel
-  sets event + `cancel_requested`/`"Cancelling build..."` snapshot. Regenerate
-  failures/cancel never clear extraction markers; build cancel/failure clears
-  markers only when progress steps had been recorded. Mid-build `ConfigError`
+  sets event + `cancel_requested`/`"Cancelling build..."` snapshot. Failure and
+  cancel never clear extraction markers: sources are marked only after their topics
+  are merged (`LessonExtractor.mark_sources_saved`), and topics without finished
+  notes/quiz stay in `topic_pending_work`, so the next build resumes. Mid-build `ConfigError`
   appends `"Pick a current model in Course Settings and rebuild."` (code string
   retained for compatibility) and triggers catalog sync when using the real
   gateway.
@@ -3184,22 +3205,22 @@ explanations.
 | LLM responses | none — every gateway call goes live (no response cache; `llm_cache` dropped by 009) |
 | Gateway model catalog | `gateway_models` table persisted; reconciled at startup/settings save/refresh; failed fetch leaves prior rows |
 | Artifact files | `artifacts(source_id, kind)` path+sha256 for captions/audio/video/PDF (keyframes reserved, not persisted); media files re-probed before reuse (uploads' own files exempt) |
-| Extracted topics | ephemeral in-memory per build; source `metadata_json` markers store `prompt_version`; stale/legacy markers trigger course reset/re-extraction |
+| Extracted topics | ephemeral in-memory per build; source `metadata_json` markers store `prompt_version`; markers from any version count as extracted while the course has topics |
 | Web subject reference | per `CourseBuilder` dict keyed by meaningful subject or `"__content__"`; model term lookups via `lookup()` uncached |
 | Merged topics | stable topic ids; only matched/touched topics regenerate; brand-new topics stored directly; curation edits/reorder/merge persist in DB |
 | Notes | upsert by `topic_id`; regenerated when touched, missing, or prompt_version outdated; manual edits (`edited_at`) excluded before LLM calls and skipped by upsert unless `overwrite_manual=True` (curation `save_manual` or accepted regeneration) |
-| Questions | exact unique `content_hash` (course-scoped) in DB + best-effort embedding cosine dedupe (>=0.9) against bank; edited/flagged rows preserved by touched-topic deletion |
+| Questions | exact unique `content_hash` (course-scoped) in DB + best-effort embedding cosine dedupe (>=0.9) against bank; edited/flagged/answered rows preserved by touched-topic deletion |
 | Explanations | `(question_id, style, answer_hash, prompt_version)`; cleared on settings save only when API key or model changes (prompt version constant) |
 | Sessions | persisted `scope_json` (course + optional topic_ids/mode/question_ids; legacy `mode:"due"` accepted), seed, question ids, option permutations, submitted answers + `submitted_at`, `draft_answers_json`, navigator `current_index`/`flags_json`, and immutable `results_json` snapshot `[{question, chosen, correct}]` on first submit; submission is answers-only (legacy `confidence`/`ratings` payload fields ignored; mastery lives in `question_stats`, no review state scheduled/stored); resubmission/GET replay snapshot, legacy rows without snapshot re-grade |
 | Spaced repetition / flashcards | SM-2 columns on `question_stats` keyed by `question_id` + daily `study_activity` are retained legacy (written only by explicit `/api/reviews/*` routes, never auto-scheduled on submit); `flashcard_stats` keyed by deterministic or `custom:<id>` card id with course FK holds self-paced self-assessment state (`last_rating`/`repetitions` feed Needs review/Unseen filters); `custom_flashcards` rows persist selection-created cards; no cache of LLM output |
 | Annotations / chat | `highlights` per course/topic (five-color SPA palette with legacy alias normalization); `chat_threads` + `chat_messages` persist grounded ask history and citation JSON; no external sync |
 | Bookmarks | SQLite `bookmarks` `(course_id, topic_id)`; legacy localStorage `cg-bookmarks:<courseId>` merged once then removed; included in JSON dump `/2` |
-| Topic views / completions / personal notes | SQLite `topic_views` (first `viewed_at` via `POST .../view`), `topic_completions` (manual complete via `PUT .../complete`, no mastery change), `topic_personal_notes` (one up-to-100k note per topic via `GET/PUT .../personal-note`); all cascade on topic/course delete and are not included in JSON backup/import |
+| Topic views / completions / personal notes | SQLite `topic_views` (first `viewed_at` via `POST .../view`), `topic_completions` (manual complete via `PUT .../complete`, no mastery change), `topic_personal_notes` (one up-to-100k note per topic via `GET/PUT .../personal-note`); all cascade on topic/course delete and are part of the JSON backup (`learner`) |
 | Library metadata / reports / custom cards | `courses.favorite`/`pinned`/`archived_at`/`folder`/`cover_color` via `PATCH /api/courses/{id}`; `question_reports` + `questions.flagged=1` via `POST /api/questions/{qid}/report`; `custom_flashcards` via `POST .../flashcards/custom`; local SQLite only (not in dump/export) |
 | Global search | SQLite `search_index` FTS5 virtual table kept current by triggers through the indexed `search_index_lookup` rowid map (migration `024`); rebuilt via `SearchRepository.rebuild()`; no separate search cache |
 | Build progress | in-memory `BuildManager._progress` keyed by course (mode build/regenerate, stage callbacks + `current_stage`, weighted percent, effective `model`, error, `cancel_requested`, status running/complete/failed/cancelled, `started_ts`/`finished_ts` -> `elapsed_seconds`/`eta_seconds`; snapshots returned by `/api/builds/active` for 25 s, pruned after 600 s; cancel events in `_cancel_events`); persisted `build_runs` rows carry status/steps/usage/counts and history survives restart; stale `running` rows marked failed on boot |
 | Live events | in-memory `EventBroker` per-subscriber queues only (default 100, drop-oldest); no replay/persistence; SSE heartbeat 15 s |
-| Full-course backup | Study-content JSON dump/import (`export/json` / `POST /api/courses/import`), format `/2` includes bookmarks plus session frozen `results`/`current_index`/`flags`, `/1` supported; restores course/sources/segments/topics/notes/questions/stats/sessions/playlist batches/bookmarks with re-keyed ids and remapped snapshot question ids; omits operational/local tables (build_runs, highlights/chat, review/flashcard state, topic_views, topic_completions, topic_personal_notes, question_reports, custom_flashcards, source_playlists, course library metadata) and manual curation markers |
+| Full-course backup | Study-content JSON dump/import (`export/json` / `POST /api/courses/import`), format `/2` includes bookmarks plus session frozen `results`/`current_index`/`flags`, `/1` supported; restores course/sources/segments/topics/notes/questions/stats/sessions/bookmarks and the `learner` section with re-keyed ids and remapped snapshot question ids; omits build_runs, Ask chats, question_reports, uploaded files, and playlist-batch progress |
 | SPA local preferences | `cg-theme` theme; `cg-reader-prefs` reader size/font; `cg-library-view` Grid/List library view; `cg-create-prefs` remembered create-course advanced options/last source type; `cg-scroll:<courseId>` per-topic reading scroll ratios; `cg-topic-groups:<courseId>` collapsed curriculum chapter groups; `cg-source-dock` source player side/bottom dock; `cg-practice:<courseId>` practice pool/size/topic selection/feedback/timed; `cg-session-mode:<sessionId>` sessionStorage feedback mode; `cg-session-timer:<sessionId>` optional timed-session remaining seconds; `cg-reported:<questionId>` reported-question marker; `cg-celebrated:<sessionId>` sessionStorage mastery celebration marker; `cg-last-visited:<courseId>` last opened course/topic; `cg-select:<courseId>` playlist items/url/selection in sessionStorage; `results:<sessionId>` sessionStorage result cache (server answers are source of truth); legacy `cg-bookmarks:<courseId>` removed after SQLite migration; legacy `cg-confidence:<sessionId>` / `cg-review-rating:<sessionId>` keys are no longer read or written (old entries remain inert); `cg:new-course`, `cg:open-command`, and `cg-toggle-theme` are window events, not storage |
 | Playlist batches / saved playlists | `playlist_batches` row with items JSON and current source ids (feeder advances one chunk at a time); `source_playlists` stores unique `(course_id, url)` rows with last-checked timestamps |
 | Upload staging | content-addressed video/audio/text blobs under `data/uploads/`; PDF moved to `data/<source_id>/book.pdf`; YouTube downloads in `data/<source_id>/`; local files served inline via `GET .../sources/{sid}/file` (Range/206 supported); source rows unique by `(course_id, kind, location)`; web articles have no local file |
@@ -3228,7 +3249,8 @@ The worker catches the domain taxonomy explicitly and has one last-resort
 claimed job or kill a worker thread. Optional integrations (web research,
 embedding dedupe, visual download) also catch broad errors deliberately and
 degrade. Domain/web code maps `LookupError`→404, `ValueError`→400,
-`ConfigError`→400.
+`ConfigError`→400, `PermanentError`→400, `TransientError`→503, and
+`ValidationError`→502, always with the real message in `detail`.
 
 ## 13. Testing strategy
 
@@ -3268,7 +3290,7 @@ tests/
 
 Frontend tests (`webui/`, Vitest + jsdom + React Testing Library, `npm test`
 -> `vitest run`; config `vitest.config.ts`, setup `src/test/setup.ts`):
-32 files, 278 tests passed covering:
+32 files, 295 tests passed covering:
 
 ```
 webui/src/
@@ -3316,7 +3338,7 @@ webui/src/
   trees and clears localStorage/sessionStorage after each test, and polyfills
   `matchMedia`, `IntersectionObserver`, `ResizeObserver`, `scrollIntoView`, and
   `scrollTo`. Tests mock `api` or exercise pure helpers; no backend/network is
-  used. Current frontend suite: 32 files, 278 tests passed; `npm run build` is
+  used. Current frontend suite: 32 files, 295 tests passed; `npm run build` is
   clean (tsc + Vite; only Vite's >500 kB chunk-size advisory for the
   mermaid/entry chunks).
 - `tests/unit/test_hardening.py` includes Hypothesis property tests when
@@ -3343,7 +3365,7 @@ webui/src/
   failure capture (`status=failed`, error/message surfaced) instead of silent logs;
   a blocking-LLM cancellation test verifies `/build/cancel` returns
   `{cancelling:true}`, surfaces `cancel_requested`, ends in `status=cancelled`,
-  keeps prior course content, and clears extraction markers for a clean retry.
+  keeps prior course content, and leaves unmerged sources unmarked for a retry.
   Snapshot assertions cover the build's explicit `model` in course detail and
   `/api/builds/active`; `POST /build` without a model returns 400 without
   starting a build; a pre-build catalog refresh rejects a model removed after
@@ -3416,8 +3438,8 @@ webui/src/
 - Web researcher tests use `httpx.MockTransport` (DuckDuckGo abstract, Stack
   Exchange fallback, fail-open, context-aware subject query, generic/empty
   subject content-term fallback). Build tests cover batched multi-lesson topics
-  mapped per subtopic, 3-subtopic cap, model-requested lookups, legacy marker
-  rebuild, old-note regeneration.
+  mapped per subtopic, 3-subtopic cap, model-requested lookups, topics
+  kept across prompt versions, old-note regeneration.
 - Phase 1 reliability tests cover: idempotent result resubmission and legacy
   draft protection; settings model omission/clearing and key/model-only
   explanation cache invalidation; build override isolation from `/explain`
@@ -3456,11 +3478,11 @@ webui/src/
   citation dropping + no-segment skip; export renderer escaping/valid OOXML/ZIP;
   and web-article SSRF/IP/redirect/error-mapping unit tests, plus document-kind
   citation validation (`TEXT_FILE`/`WEB_ARTICLE` require page). Default backend
-  suite (462 passed, 2 deselected on 2026-12-24, offline, roughly 80 s) runs
+  suite (502 passed, 2 deselected on 2026-12-24, offline, roughly 105 s) runs
   without network, ffmpeg, GPU, or yt-dlp; `ruff check src tests --statistics`
-  and `ruff format --check src tests` are clean (175 files), `mypy src` passes
-  (112 source files), and the default frontend suite is 278 tests in 32 files
-  (32 files/278 passed).
+  and `ruff format --check src tests` are clean (191 files), `mypy src` passes
+  (114 source files), and the default frontend suite is 295 tests in 32 files
+  (32 files/295 passed).
 - Every bug fix adds a regression test first. Coverage target is domain +
   application logic >= 90%; coverage config exists in `pyproject.toml`.
 
@@ -3480,7 +3502,7 @@ webui/src/
 | Self-paced flashcards / legacy review / coverage / exports | pure local computation + SQLite queries (including custom cards and mistake notebook reads); zero LLM calls; exports stream in-memory bytes/strings |
 | Dashboard / design system | course cards sit above the fold at 1280×720 (browser smoke at ~855×670 placed card bottom ~643 px); clean slate/indigo tokens with reduced ambient glows + fixed inline-SVG noise (`0.012`) are CSS-only/pointer-events off; cover hover uses `motion-safe` transforms; coarse pointers grow controls to 40px min-height |
 | Motion / animation | transform/opacity animations with shared `layoutId` indicators; portal overlays avoid clipping by route transforms; `prefers-reduced-motion` settles instantly and disables looping/shimmer/confetti; toasts skip rAF paint under reduced motion |
-| Frontend tests | Vitest + jsdom suite (32 files, 278 tests) runs offline in ~27 s; `npm run build` type-checks with `tsc --noEmit` then Vite build |
+| Frontend tests | Vitest + jsdom suite (32 files, 295 tests) runs offline in ~48 s; `npm run build` type-checks with `tsc --noEmit` then Vite build |
 | Live notes / draft saves | live notes refresh throttled to <=1 request/~2 s while notes are being generated; draft saves serialized single-flight with immediate choice/flag/nav saves and 200 ms short-answer debounce; timer ticks once per second only on timed sessions |
 | Grounded Ask | one retrieval query (+ fallback) + at most one LLM call over <=6 capped chunks; zero LLM calls when no segments match |
 | SQLite queries | indexed hot paths (jobs lease/state, segments by source, notes/questions by topic/course, FTS5 search_index + search_index_lookup rowid deletes, build_runs course/started_at, flashcard_stats course) |

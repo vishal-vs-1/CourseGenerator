@@ -347,6 +347,34 @@ describe("CreateCourseModal", () => {
     expect(onToast).toHaveBeenCalledWith("Created “Empty Course”.", "success");
   });
 
+  it("adds a pasted link that was never queued", async () => {
+    const onCreated = vi.fn();
+    renderHarness({ onCreated });
+    fireEvent.change(await screen.findByLabelText("Course name"), {
+      target: { value: "Pasted" },
+    });
+    fireEvent.change(screen.getByLabelText("YouTube URL"), {
+      target: { value: "https://youtu.be/abc123XYZ00" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Create course/i }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith("new-1"));
+    expect(api.addYouTube).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.addYouTube).mock.calls[0][1]).toBe("https://youtu.be/abc123XYZ00");
+  });
+
+  it("reports an invalid unqueued link instead of creating an empty course", async () => {
+    renderHarness();
+    fireEvent.change(await screen.findByLabelText("Course name"), {
+      target: { value: "Broken" },
+    });
+    fireEvent.change(screen.getByLabelText("YouTube URL"), { target: { value: "not a link" } });
+    fireEvent.click(screen.getByRole("button", { name: /Create course/i }));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(api.createCourse).not.toHaveBeenCalled();
+  });
+
   it("stays open and shows an inline error when course creation fails", async () => {
     const onCreated = vi.fn();
     const onToast = vi.fn();
