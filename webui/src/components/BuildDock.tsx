@@ -10,7 +10,7 @@
  * runs separately before AI generation and is surfaced on the course page. */
 
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -484,7 +484,7 @@ export function BuildDock() {
               >
                 <Spinner className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate tabular-nums">{pillLabel}</span>
-                <ChevronUp
+                <ChevronDown
                   className="text-muted h-3.5 w-3.5 shrink-0"
                   strokeWidth={1.75}
                   aria-hidden="true"

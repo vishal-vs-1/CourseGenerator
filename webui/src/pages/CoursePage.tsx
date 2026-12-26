@@ -10,6 +10,7 @@ import { useNavigate } from "react-router-dom";
 import { X } from "lucide-react";
 
 import { api } from "../api";
+import { AnimatedDetails } from "../components/AnimatedDetails";
 import { useToast } from "../components/ToastProvider";
 import { AddMaterialModal } from "../components/creation/AddMaterialModal";
 import { AskDrawer } from "../components/features/AskDrawer";
@@ -443,12 +444,15 @@ export default function CoursePage() {
             onDeleteSource={materials.onDeleteSource}
           />
 
-          <details className="panel px-4 py-3 text-sm">
-            <summary className="text-ink2 cursor-pointer font-medium">Playlist sync</summary>
+          <AnimatedDetails
+            className="panel px-4 py-3 text-sm"
+            summaryClassName="text-ink2 flex w-full cursor-pointer items-center gap-2 font-medium"
+            summary="Playlist sync"
+          >
             <div className="pt-3">
               <PlaylistSyncPanel courseId={courseId} onToast={notify} />
             </div>
-          </details>
+          </AnimatedDetails>
         </div>
       )}
 

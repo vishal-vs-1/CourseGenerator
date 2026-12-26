@@ -15,6 +15,7 @@
  * - Presentation only; summary/detail assembly and persistence live in the
  *   backend coverage read models and API client. */
 
+import { Select } from "../Select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { AlertTriangle, Check, Minus, RefreshCw, Settings, Sparkles } from "lucide-react";
@@ -343,7 +344,7 @@ export function CoveragePanel({
             <label htmlFor="coverage-topic" className="text-muted text-xs font-medium">
               Topic
             </label>
-            <select
+            <Select
               id="coverage-topic"
               className="input !w-auto max-w-full !py-1.5 text-sm"
               value={selectedTopic.id}
@@ -357,7 +358,7 @@ export function CoveragePanel({
                   {topic.title}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <ul className="border-line max-h-64 space-y-1 overflow-y-auto rounded-lg border p-1.5" aria-label="Coverage topics">
@@ -529,7 +530,7 @@ export function CoveragePanel({
                   </div>
                 ) : null}
                 <div className="mt-2 flex flex-wrap items-end gap-2">
-                  <select
+                  <Select
                     aria-label="Questions per gap"
                     className="input !w-auto !py-1.5 text-xs"
                     value={gapCount}
@@ -541,7 +542,7 @@ export function CoveragePanel({
                         {count} per gap
                       </option>
                     ))}
-                  </select>
+                  </Select>
                   <button
                     type="button"
                     className="btn-primary !py-1.5 text-xs"
@@ -581,7 +582,7 @@ export function CoveragePanel({
                     disabled={extendBusy}
                   />
                   <div className="flex flex-wrap items-center gap-2">
-                    <select
+                    <Select
                       aria-label="Question count"
                       className="input !w-auto !py-1.5 text-xs"
                       value={extendCount}
@@ -593,7 +594,7 @@ export function CoveragePanel({
                           {count}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                     <button
                       type="submit"
                       className="btn-primary !py-1.5 text-xs"

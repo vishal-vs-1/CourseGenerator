@@ -11,7 +11,7 @@ import { Link } from "react-router-dom";
 import { monogram } from "../../courseTheme";
 import type { CourseDetail } from "../../types";
 import { coverSolidFor } from "../dashboard/coverPresets";
-import { SlidingUnderline } from "../motion";
+import { DropdownPanel, SlidingUnderline } from "../motion";
 import type { SegmentedOption } from "../motion";
 import type { View } from "./courseTabs";
 
@@ -128,12 +128,12 @@ export function CourseHeader({
           >
             <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           </button>
-          {menuOpen ? (
-            <div
-              role="menu"
-              aria-label="Course actions"
-              className="border-line bg-surface absolute right-0 z-40 mt-1 w-52 rounded-lg border p-1 shadow-xl"
-            >
+          <DropdownPanel
+            open={menuOpen}
+            role="menu"
+            aria-label="Course actions"
+            className="border-line bg-surface absolute right-0 z-40 mt-1 w-52 origin-top-right rounded-lg border p-1 shadow-xl"
+          >
               {[
                 { label: "Edit course", action: onOpenEdit },
                 { label: "Generation settings", action: onOpenGenerate },
@@ -187,8 +187,7 @@ export function CourseHeader({
               >
                 {refreshing ? "Refreshing…" : "Refresh"}
               </button>
-            </div>
-          ) : null}
+          </DropdownPanel>
         </div>
       </div>
 

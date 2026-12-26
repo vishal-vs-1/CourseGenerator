@@ -6,9 +6,10 @@
  * present. */
 
 import { useEffect, useState } from "react";
-import { ChevronDown, ExternalLink } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 
 import { api } from "../../api";
+import { AnimatedDetails } from "../AnimatedDetails";
 import { Spinner } from "../ui";
 import type { TopicReference, TopicReferencesPayload } from "../../types";
 
@@ -51,20 +52,18 @@ export function TopicReferences({
   }
 
   return (
-    <details
+    <AnimatedDetails
       id="topic-sources"
-      className="group border-line scroll-mt-24 border-t py-2"
+      className="border-line scroll-mt-24 border-t py-2"
+      summaryClassName="text-ink2 hover:text-ink flex cursor-pointer items-center gap-2 py-2 text-sm font-medium"
       onToggle={onToggle}
+      summary={
+        <>
+          <span className="min-w-0 flex-1">Where this topic came from</span>
+          <span className="text-muted shrink-0 text-xs font-normal">Sources &amp; references</span>
+        </>
+      }
     >
-      <summary className="text-ink2 hover:text-ink flex cursor-pointer items-center gap-2 py-2 text-sm font-medium">
-        <ChevronDown
-          className="text-muted h-4 w-4 shrink-0 transition-transform group-open:rotate-180"
-          strokeWidth={1.75}
-          aria-hidden="true"
-        />
-        <span className="min-w-0 flex-1">Where this topic came from</span>
-        <span className="text-muted shrink-0 text-xs font-normal">Sources &amp; references</span>
-      </summary>
       <div className="space-y-3 pt-1 pb-3">
         {loading ? (
           <p className="text-muted flex items-center gap-2 text-xs">
@@ -136,6 +135,6 @@ export function TopicReferences({
           </div>
         ))}
       </div>
-    </details>
+    </AnimatedDetails>
   );
 }

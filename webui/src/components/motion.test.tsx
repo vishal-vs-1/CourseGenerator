@@ -118,6 +118,17 @@ describe("AnimatedModal", () => {
     const dialog = screen.getByRole("dialog", { name: "Read only dialog" });
     await waitFor(() => expect(dialog).toHaveFocus());
   });
+
+  it("shrink-wraps the dialog shell to caller-sized content instead of w-full", () => {
+    render(
+      <AnimatedModal open onClose={() => undefined} ariaLabel="Narrow dialog">
+        <div className="w-[min(94vw,28rem)] p-5">Narrow content</div>
+      </AnimatedModal>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Narrow dialog" });
+    expect(dialog.className).toContain("w-fit");
+    expect(dialog.className).not.toMatch(/\bw-full\b/);
+  });
 });
 
 type Mode = "all" | "missed" | "unseen";

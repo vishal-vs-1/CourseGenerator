@@ -17,6 +17,7 @@ import { useEffect, useId, useState } from "react";
 import { Check, ChevronDown, CircleAlert, History, RefreshCw } from "lucide-react";
 
 import { api } from "../../api";
+import { Collapse } from "../motion";
 import { Spinner } from "../ui";
 import type { BuildHistoryPayload, BuildRun, BuildStep } from "../../types";
 
@@ -314,9 +315,7 @@ export function BuildHistoryPanel({ courseId, refreshKey }: BuildHistoryPanelPro
           ) : null}
           {loading && data ? <Spinner className="text-muted h-3.5 w-3.5" /> : null}
           <ChevronDown
-            className={`text-muted ml-auto h-4 w-4 shrink-0 transition-transform ${
-              open ? "" : "-rotate-90"
-            }`}
+            className="text-muted ml-auto h-4 w-4 shrink-0"
             strokeWidth={1.75}
             aria-hidden="true"
           />
@@ -338,7 +337,7 @@ export function BuildHistoryPanel({ courseId, refreshKey }: BuildHistoryPanelPro
         </button>
       </div>
 
-      {open ? (
+      <Collapse open={open}>
         <div id={bodyId} className="border-line border-t">
           {error ? (
             <div className="px-4 py-3 sm:px-5">
@@ -393,7 +392,7 @@ export function BuildHistoryPanel({ courseId, refreshKey }: BuildHistoryPanelPro
             </>
           ) : null}
         </div>
-      ) : null}
+      </Collapse>
     </section>
   );
 }

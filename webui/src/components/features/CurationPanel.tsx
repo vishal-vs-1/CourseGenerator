@@ -8,6 +8,7 @@
  * motion) so fixed positioning escapes animated page wrappers.
  */
 
+import { Select } from "../Select";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -481,7 +482,7 @@ function TopicsTab({
               <label htmlFor="curation-merge-target" className="sr-only">
                 Merge into topic
               </label>
-              <select
+              <Select
                 id="curation-merge-target"
                 className="input !w-auto !py-1.5 text-xs"
                 value={mergeTargetId}
@@ -493,7 +494,7 @@ function TopicsTab({
                     {topic.title}
                   </option>
                 ))}
-              </select>
+              </Select>
               <button
                 type="button"
                 className="btn-ghost !px-2.5 !py-1.5 text-xs"
@@ -1149,7 +1150,7 @@ function QuestionCard({ question, index, onSave, onDelete }: QuestionCardProps) 
           >
             Difficulty
           </label>
-          <select
+          <Select
             id={`question-difficulty-${question.id}`}
             className="input mt-1 !w-auto !py-1.5 text-xs"
             value={difficulty}
@@ -1164,7 +1165,7 @@ function QuestionCard({ question, index, onSave, onDelete }: QuestionCardProps) 
                 {level}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
         <button
           type="button"
@@ -1801,7 +1802,7 @@ export function CurationPanel({
             >
               Topic
             </label>
-            <select
+            <Select
               id="curation-topic-select"
               className="input mt-1 !py-2 text-sm"
               value={selectedTopicId ?? ""}
@@ -1817,7 +1818,7 @@ export function CurationPanel({
                   </option>
                 ))
               )}
-            </select>
+            </Select>
           </div>
           <div
             role="tablist"

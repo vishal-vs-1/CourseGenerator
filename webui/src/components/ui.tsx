@@ -5,6 +5,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import type { SourceItem } from "../types";
+import { Collapse } from "./motion";
+
 
 /* Ordinary in-progress pipeline states stay neutral; green is reserved for
    completed work and rose for failures. */
@@ -571,18 +573,18 @@ export function CollapsibleSection({
         className="hover:bg-hover flex w-full cursor-pointer items-center gap-2 rounded-lg px-1 py-1.5 text-left"
       >
         <ChevronDown
-          className={`text-muted h-4 w-4 shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`}
+          className="text-muted h-4 w-4 shrink-0"
           strokeWidth={1.75}
           aria-hidden="true"
         />
         <span className="text-ink min-w-0 flex-1 text-sm font-medium">{title}</span>
         {summary ? <span className="text-muted shrink-0 text-xs">{summary}</span> : null}
       </button>
-      {isOpen ? (
+      <Collapse open={isOpen}>
         <div id={bodyId} className="section-expand pt-2">
           {children}
         </div>
-      ) : null}
+      </Collapse>
     </div>
   );
 }

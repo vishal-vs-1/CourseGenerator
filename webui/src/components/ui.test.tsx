@@ -3,7 +3,7 @@
  * the first click/tap after hover or focus, dismissing on second click,
  * outside press, or Escape. */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -15,7 +15,7 @@ import {
 } from "./ui";
 
 describe("CollapsibleSection", () => {
-  it("toggles uncontrolled content and notifies onToggle", () => {
+  it("toggles uncontrolled content and notifies onToggle", async () => {
     const onToggle = vi.fn();
     render(
       <CollapsibleSection title="Details" onToggle={onToggle}>
@@ -29,13 +29,15 @@ describe("CollapsibleSection", () => {
 
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(trigger.querySelector("svg")?.getAttribute("class") ?? "").not.toMatch(/rotate/);
     expect(screen.getByText("Section body")).toBeInTheDocument();
     expect(screen.getByText("Section body").closest("div")).toHaveClass("section-expand");
     expect(onToggle).toHaveBeenLastCalledWith(true);
 
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Section body")).not.toBeInTheDocument();
+    expect(trigger.querySelector("svg")?.getAttribute("class") ?? "").not.toMatch(/rotate/);
+    await waitFor(() => expect(screen.queryByText("Section body")).not.toBeInTheDocument());
     expect(onToggle).toHaveBeenLastCalledWith(false);
   });
 

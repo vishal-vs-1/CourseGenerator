@@ -3,6 +3,7 @@
  * building, and secondary Regenerate (with an overwrite/preserve confirmation
  * dialog) / Save default / Use default controls tucked into Advanced options. */
 
+import { Select } from "../Select";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -117,7 +118,7 @@ export function BuildCard({
           <label htmlFor="build-thinking" className="text-muted mb-1 block text-xs font-medium">
             Thinking
           </label>
-          <select
+          <Select
             id="build-thinking"
             value={buildThinking}
             onChange={(event) => onThinkingChange(event.target.value)}
@@ -129,7 +130,7 @@ export function BuildCard({
             <option value="medium">Medium</option>
             <option value="high">High</option>
             <option value="xhigh">Max</option>
-          </select>
+          </Select>
         </div>
       </div>
 

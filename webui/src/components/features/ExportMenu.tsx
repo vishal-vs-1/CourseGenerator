@@ -13,7 +13,6 @@
  * - Pure link menu: no backend calls, no loading state, and no client-side
  *   file generation (the backend serves each export). */
 
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
@@ -29,7 +28,7 @@ import {
 } from "lucide-react";
 
 import { api } from "../../api";
-import { DURATION_MICRO, DURATION_PANEL, EASE_OUT_EXPO } from "../motion";
+import { DropdownPanel } from "../motion";
 
 /** Props for {@link ExportMenu}. */
 export interface ExportMenuProps {
@@ -61,7 +60,6 @@ interface ExportItem {
  */
 export function ExportMenu({ courseId, courseTitle }: ExportMenuProps) {
   const [open, setOpen] = useState(false);
-  const reduce = useReducedMotion();
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -252,38 +250,17 @@ export function ExportMenu({ courseId, courseTitle }: ExportMenuProps) {
       >
         <Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
         Export
-        <ChevronDown
-          className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`}
-          strokeWidth={1.75}
-          aria-hidden="true"
-        />
+        <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
       </button>
 
-      <AnimatePresence>
-        {open ? (
-          <motion.div
-            key="export-menu"
-            id={menuId}
-            role="menu"
-            aria-label={menuLabel}
-            className="panel absolute right-0 z-50 mt-1.5 w-72 max-w-[calc(100vw-2rem)] origin-top-right overflow-hidden p-1.5 shadow-[var(--shadow-pop)]"
-            onKeyDown={onMenuKeyDown}
-            initial={reduce ? false : { opacity: 0, scale: 0.96, y: -4 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={
-              reduce
-                ? { opacity: 0, transition: { duration: 0 } }
-                : {
-                    opacity: 0,
-                    scale: 0.96,
-                    y: -4,
-                    transition: { duration: DURATION_MICRO, ease: EASE_OUT_EXPO },
-                  }
-            }
-            transition={
-              reduce ? { duration: 0 } : { duration: DURATION_PANEL, ease: EASE_OUT_EXPO }
-            }
-          >
+      <DropdownPanel
+        open={open}
+        id={menuId}
+        role="menu"
+        aria-label={menuLabel}
+        className="panel absolute right-0 z-50 mt-1.5 w-72 max-w-[calc(100vw-2rem)] origin-top-right overflow-hidden p-1.5 shadow-[var(--shadow-pop)]"
+        onKeyDown={onMenuKeyDown}
+      >
             <div className="border-line border-b px-2.5 pt-1.5 pb-2">
             <p className="eyebrow">Export course</p>
             {courseTitle ? (
@@ -345,9 +322,7 @@ export function ExportMenu({ courseId, courseTitle }: ExportMenuProps) {
               );
             })}
             </div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+      </DropdownPanel>
     </div>
   );
 }

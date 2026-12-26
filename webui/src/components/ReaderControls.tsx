@@ -7,6 +7,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { DropdownPanel } from "./motion";
+
 /** Supported reader text sizes, mapped to .reader-{size} in index.css. */
 export type ReaderSize = "sm" | "md" | "lg";
 /** Supported reading typefaces, mapped to .reader-{font} in index.css. */
@@ -266,12 +268,12 @@ export function ReaderControls({
       >
         Aa
       </button>
-      {open ? (
-        <div
-          role="dialog"
-          aria-label="Reading display settings"
-          className="border-line bg-surface absolute top-full right-0 z-30 mt-1.5 w-56 rounded-xl border p-3 shadow-[var(--shadow-pop)]"
-        >
+      <DropdownPanel
+        open={open}
+        role="dialog"
+        aria-label="Reading display settings"
+        className="border-line bg-surface absolute top-full right-0 z-30 mt-1.5 w-56 origin-top-right rounded-xl border p-3 shadow-[var(--shadow-pop)]"
+      >
           <p className="eyebrow">Text size</p>
           <div className="mt-1.5 grid grid-cols-3 gap-1">
             {SIZE_OPTIONS.map((option) => {
@@ -338,8 +340,7 @@ export function ReaderControls({
               );
             })}
           </div>
-        </div>
-      ) : null}
+      </DropdownPanel>
     </div>
   );
 }

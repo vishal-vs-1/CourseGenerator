@@ -88,22 +88,26 @@ vi.mock("../components/course/TopicReader", () => ({
   ),
 }));
 
-vi.mock("../components/motion", () => ({
-  AnimatedModal: ({
-    open,
-    children,
-    ariaLabel,
-  }: {
-    open: boolean;
-    children?: React.ReactNode;
-    ariaLabel?: string;
-  }) =>
-    open ? (
-      <div role="dialog" aria-label={ariaLabel}>
-        {children}
-      </div>
-    ) : null,
-}));
+vi.mock("../components/motion", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../components/motion")>();
+  return {
+    ...actual,
+    AnimatedModal: ({
+      open,
+      children,
+      ariaLabel,
+    }: {
+      open: boolean;
+      children?: React.ReactNode;
+      ariaLabel?: string;
+    }) =>
+      open ? (
+        <div role="dialog" aria-label={ariaLabel}>
+          {children}
+        </div>
+      ) : null,
+  };
+});
 
 vi.mock("../components/creation/AddMaterialModal", () => ({
   AddMaterialModal: () => null,

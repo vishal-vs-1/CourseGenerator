@@ -39,7 +39,7 @@ import type { Variants } from "framer-motion";
 import { Clock, Flag, MoreHorizontal } from "lucide-react";
 
 import { api } from "../api";
-import { AnimatedModal, EASE_OUT_EXPO } from "../components/motion";
+import { AnimatedModal, DropdownPanel, EASE_OUT_EXPO } from "../components/motion";
 import { hasOpenOverlay } from "../components/ShortcutHelp";
 import { DraftSaveQueue } from "../components/quiz/draftSaveQueue";
 import type { DraftSaveStatus } from "../components/quiz/draftSaveQueue";
@@ -151,7 +151,7 @@ export default function SessionPage() {
   const submittingRef = useRef(false);
   const submittedRef = useRef(false);
   const autoSubmittedRef = useRef(false);
-  const actionsRef = useRef<HTMLDetailsElement | null>(null);
+  const actionsRef = useRef<HTMLDivElement | null>(null);
   const draftSessionRef = useRef<string | null>(null);
   const queueRef = useRef<DraftSaveQueue | null>(null);
   const answersRef = useRef<Record<string, string>>({});
@@ -563,8 +563,8 @@ export default function SessionPage() {
       if (event.key !== "Escape") return;
       event.preventDefault();
       setActionsOpen(false);
-      const summary = actionsRef.current?.querySelector("summary");
-      if (summary instanceof HTMLElement) summary.focus();
+      const trigger = actionsRef.current?.querySelector("button");
+      if (trigger instanceof HTMLElement) trigger.focus();
     }
     function onOutside(event: Event) {
       const menu = actionsRef.current;
@@ -735,26 +735,24 @@ export default function SessionPage() {
               className="panel p-6 sm:p-8"
             >
               <div className="mb-3 flex justify-end">
-                <details ref={actionsRef} className="relative" open={actionsOpen}>
-                  <summary
-                    className="btn-quiet list-none !p-1.5"
+                <div ref={actionsRef} className="relative">
+                  <button
+                    type="button"
+                    className="btn-quiet !p-1.5"
                     aria-label="Question actions"
                     title="Question actions"
                     aria-expanded={actionsOpen}
                     aria-haspopup="menu"
-                    onClick={(event) => {
-                      event.preventDefault();
-                      setActionsOpen((open) => !open);
-                    }}
+                    onClick={() => setActionsOpen((open) => !open)}
                   >
                     <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                  </summary>
-                  {actionsOpen ? (
-                    <div
-                      role="menu"
-                      aria-label="Question actions menu"
-                      className="border-line bg-surface absolute right-0 z-20 mt-1 flex w-44 flex-col gap-1 rounded-lg border p-1 shadow-xl"
-                    >
+                  </button>
+                  <DropdownPanel
+                    open={actionsOpen}
+                    role="menu"
+                    aria-label="Question actions menu"
+                    className="border-line bg-surface absolute right-0 z-20 mt-1 flex w-44 origin-top-right flex-col gap-1 rounded-lg border p-1 shadow-xl"
+                  >
                       {isAnswered(chosen) ? (
                         <button
                           type="button"
@@ -769,9 +767,8 @@ export default function SessionPage() {
                         </button>
                       ) : null}
                       <ReportQuestionButton questionId={question.id} />
-                    </div>
-                  ) : null}
-                </details>
+                  </DropdownPanel>
+                </div>
               </div>
 
               <h2 className="text-ink text-xl leading-snug font-semibold sm:text-[1.45rem]">

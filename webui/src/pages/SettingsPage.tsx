@@ -4,6 +4,8 @@
  * real runtime paths and sizes with explicit cleanup confirmations; Usage is
  * intentionally absent from the user-facing UI (tracking stays backend-only). */
 
+import { Select } from "../components/Select";
+import { AnimatedDetails } from "../components/AnimatedDetails";
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router-dom";
@@ -433,7 +435,7 @@ export default function SettingsPage() {
       <section className="panel px-4 py-2 sm:px-6" aria-label="Appearance">
         <h2 className="text-ink pt-3 text-base font-semibold">Appearance</h2>
         <SettingRow label="Theme" hint="System follows this device's light or dark setting.">
-          <select
+          <Select
             className="input !w-auto !py-1.5 text-sm"
             aria-label="Theme"
             value={themeMode}
@@ -442,10 +444,10 @@ export default function SettingsPage() {
             <option value="system">System</option>
             <option value="light">Light</option>
             <option value="dark">Dark</option>
-          </select>
+          </Select>
         </SettingRow>
         <SettingRow label="Reading size" hint="Text size inside lesson notes.">
-          <select
+          <Select
             className="input !w-auto !py-1.5 text-sm"
             aria-label="Reading size"
             value={readerPrefs.size}
@@ -458,7 +460,7 @@ export default function SettingsPage() {
             <option value="sm">Small</option>
             <option value="md">Medium</option>
             <option value="lg">Large</option>
-          </select>
+          </Select>
           <button
             type="button"
             className="btn-quiet text-xs"
@@ -473,7 +475,7 @@ export default function SettingsPage() {
           </button>
         </SettingRow>
         <SettingRow label="Typeface" hint="Typeface used in lesson notes.">
-          <select
+          <Select
             className="input !w-auto !py-1.5 text-sm"
             aria-label="Reading typeface"
             value={readerPrefs.font}
@@ -485,10 +487,10 @@ export default function SettingsPage() {
           >
             <option value="sans">Inter</option>
             <option value="serif">Newsreader</option>
-          </select>
+          </Select>
         </SettingRow>
         <SettingRow label="Reading width" hint="Wide gives lesson notes more horizontal room.">
-          <select
+          <Select
             className="input !w-auto !py-1.5 text-sm"
             aria-label="Reading width"
             value={readerWidth}
@@ -496,7 +498,7 @@ export default function SettingsPage() {
           >
             <option value="normal">Normal</option>
             <option value="wide">Wide</option>
-          </select>
+          </Select>
         </SettingRow>
         <SettingRow label="Reduce motion" hint="Minimizes animations and transitions.">
           <label className="flex cursor-pointer items-center gap-2">
@@ -592,7 +594,7 @@ export default function SettingsPage() {
         </div>
 
         <SettingRow label="Thinking" hint="Reasoning effort sent when the model advertises efforts.">
-          <select
+          <Select
             id="thinking"
             className="input !w-auto !py-1.5 text-sm"
             value={thinking}
@@ -604,7 +606,7 @@ export default function SettingsPage() {
             <option value="medium">Medium</option>
             <option value="high">High</option>
             <option value="xhigh">Max</option>
-          </select>
+          </Select>
         </SettingRow>
 
         <div className="flex flex-wrap items-center gap-3 py-4">
@@ -992,10 +994,11 @@ export default function SettingsPage() {
               <SetupCard embedded />
             </div>
           </div>
-          <details className="border-line border-b pb-2">
-            <summary className="text-muted hover:text-ink cursor-pointer text-xs font-medium">
-              Diagnostics
-            </summary>
+          <AnimatedDetails
+            className="border-line border-b pb-2"
+            summaryClassName="text-muted hover:text-ink inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium"
+            summary="Diagnostics"
+          >
             <div className="text-muted mt-2 space-y-1.5 text-xs leading-relaxed">
               <p>
                 AI configuration: {status.configured ? "configured" : "not configured"} · API key:{" "}
@@ -1020,7 +1023,7 @@ export default function SettingsPage() {
                 <p>Runtime paths load with Storage.</p>
               )}
             </div>
-          </details>
+          </AnimatedDetails>
         </div>
       </section>
     </div>

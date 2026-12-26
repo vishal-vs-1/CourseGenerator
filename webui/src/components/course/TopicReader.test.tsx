@@ -702,9 +702,9 @@ describe("TopicReader sources panel", () => {
     const panel = document.getElementById("topic-sources");
     expect(panel).toBeInstanceOf(HTMLDetailsElement);
     expect((panel as HTMLDetailsElement).open).toBe(true);
-    // Matches the other reader disclosures: rotating chevron and no detached
-    // card gap after the Highlights row.
-    expect(panel).toHaveClass("group", "border-t");
+    // Matches the other reader disclosures: static downward chevron and no
+    // detached card gap after the Highlights row.
+    expect(panel).toHaveClass("border-t");
     expect(panel?.querySelector("summary svg")).not.toBeNull();
   });
 

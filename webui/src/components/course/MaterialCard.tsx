@@ -5,10 +5,12 @@
  * sources, and hidden completed progress once everything is ready. Adding
  * material lives in the top action bar / AddMaterialModal, not below the list. */
 
+import { Select } from "../Select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ExternalLink, MoreHorizontal, RotateCcw, Trash2 } from "lucide-react";
 
 import type { SourceItem } from "../../types";
+import { DropdownPanel } from "../motion";
 import {
   ConfirmButton,
   JobBadge,
@@ -188,7 +190,7 @@ export function MaterialCard({
           onChange={(event) => onSourceQueryChange(event.target.value)}
           aria-label="Filter sources"
         />
-        <select
+        <Select
           className="input !h-8 !w-auto !py-1 text-xs"
           value={stateFilter}
           onChange={(event) => onStateFilterChange(event.target.value as StateFilter)}
@@ -198,7 +200,7 @@ export function MaterialCard({
           <option value="active">In progress</option>
           <option value="done">Ready</option>
           <option value="dead">Failed</option>
-        </select>
+        </Select>
         {selected.size > 0 ? (
           <ConfirmButton
             label={`Delete ${selected.size} selected`}
@@ -323,12 +325,12 @@ export function MaterialCard({
                             aria-hidden="true"
                           />
                         </button>
-                        {menuOpen ? (
-                          <div
-                            role="menu"
-                            aria-label={`Actions for ${source.title}`}
-                            className="border-line bg-surface absolute right-0 z-20 mt-1 w-36 rounded-lg border p-1 shadow-xl"
-                          >
+                        <DropdownPanel
+                          open={menuOpen}
+                          role="menu"
+                          aria-label={`Actions for ${source.title}`}
+                          className="border-line bg-surface absolute right-0 z-20 mt-1 w-36 origin-top-right rounded-lg border p-1 shadow-xl"
+                        >
                             {failed ? (
                               <button
                                 type="button"
@@ -353,8 +355,7 @@ export function MaterialCard({
                             >
                               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Delete
                             </button>
-                          </div>
-                        ) : null}
+                        </DropdownPanel>
                       </div>
                     </div>
                   </div>

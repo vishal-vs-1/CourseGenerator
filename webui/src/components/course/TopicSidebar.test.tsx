@@ -3,7 +3,7 @@
  * filtered list, and preserved row selection/bookmark metadata without
  * repeated stats. */
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TopicSummary } from "../../types";
@@ -90,7 +90,7 @@ beforeEach(() => {
 });
 
 describe("TopicSidebar chapter groups", () => {
-  it("renders collapsible groups for long courses and auto-expands the active group", () => {
+  it("renders collapsible groups for long courses and auto-expands the active group", async () => {
     // Both groups start collapsed in storage; the active topic lives in group 2.
     window.localStorage.setItem("cg-topic-groups:course-1", "[0,1]");
 
@@ -113,7 +113,7 @@ describe("TopicSidebar chapter groups", () => {
     expect(window.localStorage.getItem("cg-topic-groups:course-1")).toBe("[]");
 
     fireEvent.click(screen.getByRole("button", { name: /Topics 1–10/ }));
-    expect(screen.queryByTitle("Topic 1")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTitle("Topic 1")).not.toBeInTheDocument());
     expect(window.localStorage.getItem("cg-topic-groups:course-1")).toBe("[0]");
   });
 

@@ -15,7 +15,6 @@ import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   MessageCircle,
@@ -30,6 +29,8 @@ import { api } from "../../api";
 import type { Note, TopicReference, TopicSummary } from "../../types";
 import { HighlightsPanel } from "../features/HighlightsPanel";
 import { SelectionPopover } from "../features/SelectionPopover";
+import { AnimatedDetails } from "../AnimatedDetails";
+import { DropdownPanel } from "../motion";
 import { NoteBody, noteWordCount } from "../NoteBody";
 import { ReaderControls, useReaderPrefs, useReaderWidth } from "../ReaderControls";
 import { Spinner } from "../ui";
@@ -121,7 +122,7 @@ export interface TopicReaderProps {
   onToast: CourseNotify;
 }
 
-/** Native collapsible secondary section (closed by default). */
+/** Native collapsible secondary section (closed by default, lazy body mount). */
 function ReaderPanel({
   id,
   title,
@@ -131,25 +132,16 @@ function ReaderPanel({
   title: string;
   children: ReactNode;
 }) {
-  const [mounted, setMounted] = useState(false);
   return (
-    <details
+    <AnimatedDetails
       id={id}
-      className="group border-line scroll-mt-24 border-t py-2"
-      onToggle={(event) => {
-        if (event.currentTarget.open) setMounted(true);
-      }}
+      className="border-line scroll-mt-24 border-t py-2"
+      summaryClassName="text-ink2 hover:text-ink flex cursor-pointer items-center gap-2 py-2 text-sm font-medium"
+      lazy
+      summary={<span className="min-w-0 flex-1">{title}</span>}
     >
-      <summary className="text-ink2 hover:text-ink flex cursor-pointer items-center gap-2 py-2 text-sm font-medium">
-        <ChevronDown
-          className="text-muted h-4 w-4 shrink-0 transition-transform group-open:rotate-180"
-          strokeWidth={1.75}
-          aria-hidden="true"
-        />
-        <span className="min-w-0 flex-1">{title}</span>
-      </summary>
-      <div className="pt-1 pb-3">{mounted ? children : null}</div>
-    </details>
+      <div className="pt-1 pb-3">{children}</div>
+    </AnimatedDetails>
   );
 }
 
@@ -193,7 +185,7 @@ export function TopicReader({
   const [readerWidth] = useReaderWidth();
   const [moreOpen, setMoreOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const moreRef = useRef<HTMLDetailsElement | null>(null);
+  const moreRef = useRef<HTMLDivElement | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
   const [footerVisible, setFooterVisible] = useState(false);
   const quizCount = Math.min(Math.max(topicQuizCount ?? 0, 0), MAX_TOPIC_QUIZ_COUNT);
@@ -483,25 +475,24 @@ export function TopicReader({
             Ask
           </button>
           <ReaderControls prefs={prefs} onChange={setPrefs} />
-          <details
-            ref={moreRef}
-            className="relative"
-            open={moreOpen}
-            onToggle={(event) => setMoreOpen(event.currentTarget.open)}
-          >
-            <summary
-              className="btn-quiet min-h-8 list-none text-xs"
+          <div ref={moreRef} className="relative">
+            <button
+              type="button"
+              className="btn-quiet min-h-8 text-xs"
               aria-label="More reading actions"
+              aria-haspopup="menu"
+              aria-expanded={moreOpen}
               title="More"
+              onClick={() => setMoreOpen((open) => !open)}
             >
               <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-            </summary>
-            {moreOpen ? (
-              <div
-                role="menu"
-                aria-label="More reading actions"
-                className="border-line bg-surface absolute right-0 z-30 mt-1 w-52 rounded-lg border p-1 shadow-xl"
-              >
+            </button>
+            <DropdownPanel
+              open={moreOpen}
+              role="menu"
+              aria-label="More reading actions"
+              className="border-line bg-surface absolute right-0 z-30 mt-1 w-52 origin-top-right rounded-lg border p-1 shadow-xl"
+            >
                 <button
                   type="button"
                   role="menuitem"
@@ -577,9 +568,8 @@ export function TopicReader({
                 >
                   Generate more questions
                 </button>
-              </div>
-            ) : null}
-          </details>
+            </DropdownPanel>
+          </div>
         </span>
       </div>
 

@@ -2,7 +2,7 @@
  *
  * `TopicSidebar` is the sticky desktop rail (progress, search, bookmark-only
  * filter, topic list, keyboard hints); `TopicMobileDisclosure` is the
- * collapsible <details> curriculum panel shown below the `lg` breakpoint.
+ * collapsible animated `<details>` curriculum panel shown below the `lg` breakpoint.
  * Both share the same search/bookmark list through TopicNav and are purely
  * presentational: CoursePage owns query, bookmark, and selection state.
  * Each row shows only reading status, title, active state, and bookmark
@@ -18,6 +18,8 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { Check, ChevronDown, Circle, Star } from "lucide-react";
 
 import type { TopicSummary } from "../../types";
+import { AnimatedDetails } from "../AnimatedDetails";
+import { Collapse } from "../motion";
 import {
   groupTopics,
   readCollapsedGroups,
@@ -297,19 +299,17 @@ function TopicNav({
                   <span className="text-muted flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
                     {completedInGroup}/{group.topics.length}
                     <ChevronDown
-                      className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                        open ? "rotate-180" : ""
-                      }`}
+                      className="h-3.5 w-3.5"
                       strokeWidth={1.75}
                       aria-hidden="true"
                     />
                   </span>
                 </button>
-                {open ? (
+                <Collapse open={open}>
                   <ol id={listId} className="space-y-0.5 px-1 pb-1">
                     {group.topics.map(renderRow)}
                   </ol>
-                ) : null}
+                </Collapse>
               </div>
             );
           })}
@@ -375,24 +375,18 @@ export interface TopicMobileDisclosureProps extends TopicNavProps {
  *   Remaining props are forwarded to TopicNav.
  *
  * Returns:
- *   A <details> panel containing the shared topic navigation.
+ *   An animated `<details>` panel containing the shared topic navigation.
  */
 export function TopicMobileDisclosure(props: TopicMobileDisclosureProps) {
   return (
-    <details className="panel group mb-4 p-4 lg:hidden">
-      <summary className="text-ink flex cursor-pointer items-center justify-between text-sm font-semibold">
-        <span>Curriculum</span>
-        <span className="text-muted flex items-center gap-2 text-xs font-medium">
-          <ChevronDown
-            className="h-4 w-4 transition-transform duration-200 group-open:rotate-180"
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-        </span>
-      </summary>
+    <AnimatedDetails
+      className="panel mb-4 p-4 lg:hidden"
+      summaryClassName="text-ink flex cursor-pointer items-center justify-between text-sm font-semibold"
+      summary={<span>Curriculum</span>}
+    >
       <div className="mt-3">
         <TopicNav {...props} />
       </div>
-    </details>
+    </AnimatedDetails>
   );
 }

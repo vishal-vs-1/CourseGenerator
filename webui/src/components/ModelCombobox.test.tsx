@@ -3,7 +3,7 @@
  * show only model names (no capability badges), filter by query, and choose
  * options via click or keyboard. */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { ModelCombobox } from "./ModelCombobox";
@@ -42,7 +42,7 @@ describe("ModelCombobox floating menu", () => {
     expect(menu?.querySelectorAll(".chip")).toHaveLength(0);
   });
 
-  it("filters search and selects with click, and closes on outside mousedown", () => {
+  it("filters search and selects with click, and closes on outside mousedown", async () => {
     const onChange = vi.fn();
     render(
       <ModelCombobox value="" options={OPTIONS} onChange={onChange} ariaLabel="Build model" />,
@@ -53,12 +53,12 @@ describe("ModelCombobox floating menu", () => {
     expect(screen.queryByText("deepseek-v4.1-flash")).not.toBeInTheDocument();
     fireEvent.click(screen.getByText("vision-model"));
     expect(onChange).toHaveBeenCalledWith("vision-model");
-    expect(document.querySelector(".model-combobox-menu")).toBeNull();
+    await waitFor(() => expect(document.querySelector(".model-combobox-menu")).toBeNull());
 
     // Reopen and close via an outside mousedown (the portal still closes).
     fireEvent.click(screen.getByRole("button", { name: "Build model" }));
     fireEvent.mouseDown(document.body);
-    expect(document.querySelector(".model-combobox-menu")).toBeNull();
+    await waitFor(() => expect(document.querySelector(".model-combobox-menu")).toBeNull());
   });
 
   it("selects filtered options with ArrowDown/Enter from the search field", () => {

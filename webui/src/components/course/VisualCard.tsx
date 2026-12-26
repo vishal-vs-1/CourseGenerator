@@ -2,6 +2,8 @@
  * advanced timing/quality under a disclosure, and an on-demand extraction
  * action for deferred OCR. */
 
+import { Select } from "../Select";
+import { AnimatedDetails } from "../AnimatedDetails";
 import { InfoHint } from "../ui";
 
 export interface VisualCardProps {
@@ -48,23 +50,26 @@ export function VisualCard({
       </label>
       {enabled ? (
         <div className="space-y-2 pl-6">
-          <details className="text-muted text-xs">
-            <summary className="cursor-pointer">Advanced</summary>
+          <AnimatedDetails
+            className="text-muted text-xs"
+            summaryClassName="inline-flex cursor-pointer items-center gap-1.5"
+            summary="Advanced"
+          >
             <div className="mt-2 flex flex-wrap gap-3">
               <label className="text-muted text-xs">
                 When
-                <select
+                <Select
                   value={timing}
                   onChange={(event) => void onTimingChange(event.target.value)}
                   className="input ml-2 !inline-flex !w-auto !py-1 text-xs"
                 >
                   <option value="after">After notes (on request)</option>
                   <option value="during">During ingestion</option>
-                </select>
+                </Select>
               </label>
               <label className="text-muted text-xs">
                 Quality
-                <select
+                <Select
                   value={height}
                   onChange={(event) => void onHeightChange(Number(event.target.value))}
                   className="input ml-2 !inline-flex !w-auto !py-1 text-xs"
@@ -74,10 +79,10 @@ export function VisualCard({
                       {value}p
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             </div>
-          </details>
+          </AnimatedDetails>
           <button
             type="button"
             className="btn-quiet text-xs"

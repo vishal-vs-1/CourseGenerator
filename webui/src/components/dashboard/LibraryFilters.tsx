@@ -13,6 +13,7 @@
  *   only exports the shared option types/labels and the toolbar component.
  */
 
+import { Select } from "../Select";
 import { Folder, LayoutGrid, List, RefreshCw, Search, X } from "lucide-react";
 
 import { Spinner } from "../ui";
@@ -245,7 +246,7 @@ export function LibraryToolbar({
             </button>
           ) : null}
         </div>
-        <select
+        <Select
           value={sort}
           onChange={(event) => onSortChange(event.target.value as SortKey)}
           className="input !w-auto !py-1.5 text-xs sm:text-sm"
@@ -256,7 +257,7 @@ export function LibraryToolbar({
           <option value="mastery">Mastery</option>
           <option value="topics">Most topics</option>
           <option value="sources">Sources</option>
-        </select>
+        </Select>
         <div
           className="bg-surface2 border-line ml-auto inline-flex items-center gap-0.5 rounded-lg border p-0.5"
           role="group"

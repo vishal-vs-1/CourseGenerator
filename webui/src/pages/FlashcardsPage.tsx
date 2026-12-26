@@ -14,6 +14,7 @@
  * only keeps local deck state in sync for the active pass and never surfaces
  * synthetic "due" urgency. */
 
+import { Select } from "../components/Select";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
@@ -542,7 +543,7 @@ export default function FlashcardsPage({
         />
 
         {topicOptions.length > 1 ? (
-          <select
+          <Select
             className="input !w-auto !py-2 text-xs sm:text-sm"
             value={topicKey}
             disabled={ratingBusy}
@@ -555,7 +556,7 @@ export default function FlashcardsPage({
                 {topic.title}
               </option>
             ))}
-          </select>
+          </Select>
         ) : null}
 
         <button

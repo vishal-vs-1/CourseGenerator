@@ -23,6 +23,7 @@
  *   lives in `components/creation/MaterialComposer.tsx`.
  */
 
+import { Select } from "../Select";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
@@ -38,7 +39,8 @@ import {
 import { useNavigate } from "react-router-dom";
 
 import { api } from "../../api";
-import { AnimatedModal } from "../motion";
+import { AnimatedDetails } from "../AnimatedDetails";
+import { AnimatedModal, Collapse } from "../motion";
 import { ErrorBanner, ProgressBar, Spinner } from "../ui";
 import {
   MATERIAL_TYPE_ICONS,
@@ -631,23 +633,26 @@ function CreateCourseDialog({
               <span className="text-muted block text-xs">{advancedSummary}</span>
             </span>
             <ChevronDown
-              className={`text-muted h-4 w-4 shrink-0 transition-transform ${advancedOpen ? "rotate-180" : ""}`}
+              className="text-muted h-4 w-4 shrink-0"
               strokeWidth={1.75}
               aria-hidden="true"
             />
           </button>
 
-          {advancedOpen ? (
+          <Collapse open={advancedOpen}>
             <div
               id={advancedId}
               className="border-line bg-surface2/40 mt-2 space-y-3 rounded-lg border p-3.5"
             >
-              <details className="text-muted text-xs">
-                <summary className="cursor-pointer">OCR details</summary>
+              <AnimatedDetails
+                className="text-muted text-xs"
+                summaryClassName="inline-flex cursor-pointer items-center gap-1.5"
+                summary="OCR details"
+              >
                 <div className="mt-2 flex flex-wrap gap-3">
                   <label className="text-muted text-xs">
                     Timing
-                    <select
+                    <Select
                       aria-label="OCR timing"
                       className="input mt-1 block !w-auto !py-1.5 text-xs"
                       value={visualTiming}
@@ -656,11 +661,11 @@ function CreateCourseDialog({
                     >
                       <option value="during">During ingestion</option>
                       <option value="after">After notes (on request)</option>
-                    </select>
+                    </Select>
                   </label>
                   <label className="text-muted text-xs">
                     Video quality
-                    <select
+                    <Select
                       aria-label="OCR video height"
                       className="input mt-1 block !w-auto !py-1.5 text-xs"
                       value={visualHeight}
@@ -672,12 +677,12 @@ function CreateCourseDialog({
                           {height}p
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                 </div>
-              </details>
+              </AnimatedDetails>
             </div>
-          ) : null}
+          </Collapse>
         </section>
       </div>
 

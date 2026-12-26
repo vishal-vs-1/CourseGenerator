@@ -554,13 +554,16 @@ describe("Dashboard", () => {
     );
     await renderCourses([draftCourse]);
     const section = await screen.findByRole("region", { name: "Continue learning" });
-    const resumeQuiz = within(section).getByRole("link", { name: "Resume quiz →" });
+    // Reading is most recent, so it is the active slide; navigate to the quiz
+    // slide to verify both actions remain available with distinct styles.
     const resumeReading = within(section).getByRole("link", { name: "Resume reading →" });
-    expect(resumeQuiz).toHaveAttribute("href", "/sessions/sess-1");
     expect(resumeReading).toHaveAttribute("href", "/courses/c1?topic=t1");
-    // The two actions must not look like identical blue buttons.
-    expect(resumeQuiz.className).not.toEqual(resumeReading.className);
     expect(resumeReading.className).toMatch(/btn-primary/);
+    expect(within(section).queryByRole("link", { name: "Resume quiz →" })).not.toBeInTheDocument();
+    fireEvent.click(within(section).getByRole("button", { name: "Next continue item" }));
+    const resumeQuiz = within(section).getByRole("link", { name: "Resume quiz →" });
+    expect(resumeQuiz).toHaveAttribute("href", "/sessions/sess-1");
+    expect(resumeQuiz.className).not.toEqual(resumeReading.className);
     expect(resumeQuiz.className).toMatch(/btn-ghost/);
     // Rows stack cleanly on mobile with full-width actions there.
     expect(resumeQuiz.className).toMatch(/\bw-full\b/);
@@ -588,7 +591,14 @@ describe("Dashboard", () => {
     const section = await screen.findByRole("region", { name: "Continue learning" });
     expect(within(section).getByText("Practice quiz · 4 of 10 answered")).toBeInTheDocument();
     expect(within(section).getByText("Practice quiz · 7 of 10 answered")).toBeInTheDocument();
-    expect(within(section).getAllByRole("link", { name: "Resume quiz →" })).toHaveLength(2);
+    expect(within(section).getByText("1 / 2")).toBeInTheDocument();
+    expect(within(section).getAllByRole("link", { name: "Resume quiz →" })).toHaveLength(1);
+    fireEvent.click(within(section).getByRole("button", { name: "Next continue item" }));
+    expect(within(section).getByText("2 / 2")).toBeInTheDocument();
+    expect(within(section).getByRole("link", { name: "Resume quiz →" })).toHaveAttribute(
+      "href",
+      "/sessions/sess-c2",
+    );
     // Courses without drafts are never fetched (no N+1 across the library).
     expect(api.getProgress).toHaveBeenCalledTimes(2);
     expect(api.getProgress).toHaveBeenCalledWith("c1");

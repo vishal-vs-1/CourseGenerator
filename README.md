@@ -80,8 +80,8 @@ using the API key you configure; local ASR and OCR stay on this machine.
 - **Library, creation & design**: **Library** header with favorites, pins,
   archive, folders, always-visible search/sort, Grid/List views, distinct muted
   course identity palettes/cover presets, processing/failed signals only when
-  attention is needed, and a **Continue learning** section with explicit
-  **Resume reading** and per-draft **Resume quiz** rows. Course cards show Ready
+  attention is needed, and a minimal **Continue learning** LRU slider with one
+  active **Resume reading** / **Resume quiz** target at a time. Course cards show Ready
   to start, last studied topic/time, unfinished-quiz indicator, and reading
   progress without duplicate percentages. **New course** is a simple modal with
   name + material picker (URL auto-detection, file drop type detection, explicit

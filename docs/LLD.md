@@ -149,7 +149,7 @@ webui/                     # React + Vite + Tailwind + Framer Motion source (`np
     main.tsx               # Fonts + KaTeX CSS + theme bootstrap + BrowserRouter(basename=/app)
     App.tsx                # Routes/nav (layoutId pill, header search/HelpButton, MotionConfig)/appearance prefs (theme mode, reader width, reduce motion)/ToastProvider/BuildDock/CommandPalette/ShortcutHelp
     api.ts, types.ts, courseTheme.ts, index.css, coverPresets helpers
-    hooks/useEventStream.ts
+    hooks/useEventStream.ts, useViewportPlacement.ts (+ test)
     test/setup.ts          # Vitest setup: jest-dom matchers, cleanup/storage reset, browser polyfills, promote unexpected React warnings to failures
     pages/                 # Dashboard (+ Dashboard.test.tsx), CoursePage (+ CoursePage.test.tsx), QuizPage (legacy wrapper, not routed), SessionPage (+ test), ResultsPage (+ test),
                            # SelectPage (+ test), SettingsPage (+ test), FlashcardsPage (+ test), NotFoundPage
@@ -720,12 +720,27 @@ otherwise). Local Parakeet needs no API key.
   `panelTransition(reduce)` (zero duration under reduced motion), static
   `PageTransition` (plain div, no whole-page navigation animation),
   `StaggerGrid`/`StaggerItem`, portal `SlideOver` (0.2 s ease-out), portal
-  `AnimatedModal` (captures the previously focused element before mount, moves
-  focus to the first focusable control or dialog container, traps Tab/Shift+Tab,
-  restores focus on close, locks body scroll), `CountUp`, `layoutId`
+  `AnimatedModal` (shrink-wrapped `w-fit` dialog shell that matches the calling
+  form's width instead of stretching a full-width surface; captures the
+  previously focused element before mount, moves focus to the first focusable
+  control or dialog container, traps Tab/Shift+Tab, restores focus on close,
+  locks body scroll), `CountUp`, `layoutId`
   `SlidingPill`/`SlidingUnderline` (0.18 s ease-out, wrap within narrow
-  viewports); `MasteryRing` and `DURATION_RING` are removed. `Stagger`/sliding
-  indicators honor reduced motion (`useReducedMotion`). `ui.tsx` provides shared
+  viewports), reduced-motion-aware `DropdownPanel` (single shared menu/select/
+  popover surface; unfolds downward from the anchor edge with clip-path +
+  translateY + opacity easing and reverses on close; drops interactive
+  role/aria-label while exiting so shortcut guards release immediately) and
+  `Collapse` (height/opacity section motion);
+  `AnimatedDetails` wraps native `<details>` with animated body open/close,
+  delayed native `open` clearing, and one built-in static downward chevron;
+  `Select` wraps a labelled native `<select>` trigger and renders a portaled
+  animated listbox with keyboard navigation and scroll/resize positioning;
+  `hooks/useViewportPlacement.ts` measures anchor/panel space and flips
+  anchored menus (`CourseMenu`) upward near the viewport bottom; all
+  dropdown/disclosure chevrons remain static downward icons in open and closed
+  states. `MasteryRing` and `DURATION_RING`
+  are removed. `Stagger`/sliding indicators honor reduced motion
+  (`useReducedMotion`). `ui.tsx` provides shared
   `MetricProgress` (explicit `reading`/`coverage`/`accuracy`/`mastery` kinds
   with label, percent, progress bar, optional detail), `InfoHint` (hover/focus
   open transiently; click/tap pins it open, so the first click after hover/focus
@@ -770,9 +785,13 @@ otherwise). Local Parakeet needs no API key.
   `text-white` and CourseMenu swatches). Automatic
   confetti is removed; Framer Motion animations and hover-transform utilities
   are reduced-motion aware. Purposeful CSS motion adds button press
-  (`scale(0.97)`), menu-in, details/section expand, progress-fill width,
-  check-pop, and `.course-card` hover lift, all disabled under
-  `prefers-reduced-motion` and `html[data-reduce-motion="true"]`; reader width
+  (`scale(0.97)`), progress-fill width, check-pop, and `.course-card` hover
+  lift, all disabled under `prefers-reduced-motion` and
+  `html[data-reduce-motion="true"]`; dropdowns, selects, popup menus, and
+  disclosures animate both opening and closing via Framer Motion
+  (downward unfold/reverse collapse in the shared `DropdownPanel` used by
+  `Select` and all menus, plus `AnimatedDetails`/`Collapse`) and never rotate
+  their chevrons; reader width
   uses `html[data-reader-width="wide"]` (88ch) / `"normal"` (68ch). Utilities
   include `.btn-primary`, `.btn-ghost`, `.btn-quiet`, `.btn-danger`,
   `.btn-danger-ghost`, `.touch-target`, `.focus-ring`, `.tooltip`, `.chip`,
@@ -803,12 +822,17 @@ otherwise). Local Parakeet needs no API key.
   build strip; it shares `build.*` SSE snapshots for course processing/failed
   signals and polls `/api/builds/active` only while SSE is disconnected (and
   pauses when hidden). Listens for `cg:new-course` from CommandPalette.
-  `ContinueCard` is a **Continue learning** section with one reading row (last
-  visited/studied topic, explicit **Resume reading →**) plus one row per
-  unfinished quiz draft across candidate courses (explicit **Resume quiz →**),
-  sorted by `last_interacted_at` fallback `created_at`; it resolves only for the
-  last-visited/studied course and courses with drafts, excludes archived unless
-  on Archived tab, and uses `/progress` only for candidate courses.
+  `ContinueCard` is a minimal **Continue learning** slider showing one slide at
+  a time (prev/next buttons, count, clickable dots); slides cover the last
+  visited/studied reading topic (explicit **Resume reading →**) and every
+  unfinished quiz draft (explicit **Resume quiz →**). Ordering is move-to-front
+  LRU (`cg-continue-lru`, bounded 20, no duplicates/stacking) for clicked
+  targets, then newest `lastActiveAt` (local last-visited epoch or session
+  `last_interacted_at` fallback `created_at`). Clicking a resume link moves that
+  target to the LRU front. Inactive slides are `aria-hidden`/`inert`. It
+  resolves only for the last-visited/studied course and courses with drafts,
+  excludes archived unless on Archived tab, and uses `/progress` only for
+  candidate courses.
   `LibraryToolbar` (`LibraryFilters.tsx`) shows primary tabs All courses / In
   progress / Completed / Archived plus Processing/Failed only when counts > 0 or
   active, folder chips when folders exist, sort Recent/Name/Mastery/Most
@@ -820,7 +844,8 @@ otherwise). Local Parakeet needs no API key.
   chip, Ready to start or reading `ProgressBar` (`N of M topics read`, no
   duplicate percentage), Continue/Start + Practice, and
   row overflow `CourseMenu` (Flashcards link, JSON export, Favorite, Pin, Rename,
-  Move to folder, Archive, cover-color swatches including Auto, two-step Delete).
+  Move to folder, Archive, cover-color swatches including Auto, two-step Delete;
+  uses `useViewportPlacement` to open upward near the viewport bottom).
   `CompactCourseRow` is the dense list view with the same menu/actions.
   Archived courses are excluded from non-Archived tabs and Continue.
 - **Creation / materials picker**: `CreateCourseModal` (titled New course) owns
@@ -3727,7 +3752,7 @@ webui/src/
   components/SetupCard.test.tsx  # missing warning/installed commands/error/embedded collapse
   components/ui.test.tsx         # CollapsibleSection controlled/uncontrolled + InfoHint click/tap/focus/outside/Escape
   components/motion.test.tsx     # panel timing, static PageTransition, reduced motion, modal focus trap/restore/Escape/backdrop, wrapping indicators
-  components/dashboard/          # CreateCourseModal; ContinueCard multi-row; ActiveBuildsStrip legacy test
+  components/dashboard/          # CreateCourseModal; ContinueCard LRU slider; ActiveBuildsStrip legacy test
   components/creation/           # draft.ts helpers (prefs, title heuristics,
                                  # duplicate keys, page range, material adds),
                                  # AddMaterialModal (partial-failure retry, pending-text
@@ -3900,8 +3925,14 @@ webui/src/
   ETA sample reset after stage switch, cancel snapshot SSE publication,
   failed/cancelled sibling stage states, and real tracked failed/skipped item
   counts from builder hooks.
-- Frontend specs cover: Dashboard compact Library tabs/attention tabs/filter
-  dropdown/folder chips/Grid-List persistence/multi-row Continue learning/
+- Frontend specs cover: `Select` native value/change compatibility + animated
+  listbox selection/outside close/keyboard/skip-disabled/static downward
+  chevron; `AnimatedDetails` native open + delayed close/lazy mount/built-in
+  static chevron; `AnimatedModal` shrink-wrapped `w-fit` shell; shared
+  `useViewportPlacement` upward flip near viewport bottom/downward fallback;
+  CollapsibleSection open/close motion and static arrow; ModelCombobox
+  portal close; Dashboard compact Library tabs/attention tabs/filter
+  dropdown/folder chips/Grid-List persistence/Continue learning LRU slider one-slide navigation + move-to-front ordering/
   Library actions menu Escape/outside import/favorite-pin-archive-rename-folder-cover actions/
   processing-failed signals/CreateCourseModal; App header/focus-mode marker,
   compact narrow header, startup appearance preferences/theme mode; `creation/

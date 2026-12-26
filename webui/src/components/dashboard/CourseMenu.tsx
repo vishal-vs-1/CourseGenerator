@@ -17,7 +17,6 @@
  * - Never renders destructive or secondary actions inline on the card face.
  */
 
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   Archive,
   Check,
@@ -41,7 +40,8 @@ import { Link } from "react-router-dom";
 import { api } from "../../api";
 import type { CourseUpdateInput } from "../../api";
 import { recordLastVisited } from "../../courseTheme";
-import { DURATION_MICRO, EASE_OUT_EXPO } from "../motion";
+import { useViewportPlacement } from "../../hooks/useViewportPlacement";
+import { DropdownPanel } from "../motion";
 import { COVER_PRESETS, getCoverPreset } from "./coverPresets";
 
 /** Internal sub-view shown inside the dropdown panel. */
@@ -112,7 +112,6 @@ export function CourseMenu({
   const [renameError, setRenameError] = useState<string | null>(null);
   const [folderValue, setFolderValue] = useState(folder ?? "");
   const [folderError, setFolderError] = useState<string | null>(null);
-  const reduce = useReducedMotion();
   const menuId = useId();
   const renameInputId = useId();
   const folderInputId = useId();
@@ -330,21 +329,9 @@ export function CourseMenu({
   }
 
   const menuLabel = `Course actions for ${courseTitle}`;
-  const panelMotion = reduce
-    ? {
-        initial: { opacity: 0 },
-        animate: { opacity: 1 },
-        exit: { opacity: 0 },
-        transition: { duration: 0 },
-      }
-    : {
-        initial: { opacity: 0, scale: 0.96, y: -4 },
-        animate: { opacity: 1, scale: 1, y: 0 },
-        exit: { opacity: 0, scale: 0.96, y: -4 },
-        transition: { duration: DURATION_MICRO, ease: EASE_OUT_EXPO },
-      };
+  const resolvedPlacement = useViewportPlacement(open, triggerRef, menuRef, placement);
   const placementClass =
-    placement === "down"
+    resolvedPlacement === "down"
       ? "top-full mt-1.5 origin-top-right"
       : "bottom-full mb-1.5 origin-bottom-right";
   const itemClass =
@@ -387,19 +374,17 @@ export function CourseMenu({
         <Ellipsis className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
       </button>
 
-      <AnimatePresence>
-        {open ? (
-          <motion.div
-            key="menu"
-            ref={menuRef}
-            id={menuId}
-            role="menu"
-            aria-label={menuLabel}
-            className={`panel absolute right-0 z-30 w-64 p-1.5 shadow-[var(--shadow-pop)] ${placementClass}`}
-            style={{ maxHeight: "min(34rem, calc(100vh - 5rem))", overflowY: "auto" }}
-            {...panelMotion}
-            onKeyDown={onMenuKeyDown}
-          >
+      <DropdownPanel
+        open={open}
+        ref={menuRef}
+        id={menuId}
+        role="menu"
+        aria-label={menuLabel}
+        placement={resolvedPlacement === "down" ? "bottom" : "top"}
+        className={`panel absolute right-0 z-30 w-64 p-1.5 shadow-[var(--shadow-pop)] ${placementClass}`}
+        style={{ maxHeight: "min(34rem, calc(100vh - 5rem))", overflowY: "auto" }}
+        onKeyDown={onMenuKeyDown}
+      >
             {view === "rename" ? (
               <form
                 onSubmit={(event) => void onRenameSubmit(event)}
@@ -743,9 +728,7 @@ export function CourseMenu({
                 </button>
               </>
             )}
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+      </DropdownPanel>
     </div>
   );
 }

@@ -13,6 +13,7 @@ import { ExternalLink, RefreshCw } from "lucide-react";
 import { api } from "../../api";
 import FlashcardsPage from "../../pages/FlashcardsPage";
 import type { CourseProgress, MistakesPayload, SessionSummary } from "../../types";
+import { AnimatedDetails } from "../AnimatedDetails";
 import { SlidingPill } from "../motion";
 import {
   CheckboxRow,
@@ -654,15 +655,21 @@ export function CoursePracticeTab({ courseId }: CoursePracticeTabProps) {
                 </section>
 
                 <section aria-label="Topics" className="min-w-0">
-                  <details ref={topicsDetailsRef} className="border-line rounded-lg border px-3 py-2">
-                    <summary className="text-ink flex cursor-pointer items-center gap-2 text-sm font-medium">
-                      <span>Topics</span>
-                      <span className="text-muted ml-auto text-xs font-normal">
-                        {selectedTopicCount === allTopicOptions.length && allTopicOptions.length > 0
-                          ? `All ${allTopicOptions.length} selected`
-                          : `${selectedTopicCount} of ${allTopicOptions.length} selected`}
-                      </span>
-                    </summary>
+                  <AnimatedDetails
+                    detailsRef={topicsDetailsRef}
+                    className="border-line rounded-lg border px-3 py-2"
+                    summaryClassName="text-ink flex cursor-pointer items-center gap-2 text-sm font-medium"
+                    summary={
+                      <>
+                        <span>Topics</span>
+                        <span className="text-muted ml-auto text-xs font-normal">
+                          {selectedTopicCount === allTopicOptions.length && allTopicOptions.length > 0
+                            ? `All ${allTopicOptions.length} selected`
+                            : `${selectedTopicCount} of ${allTopicOptions.length} selected`}
+                        </span>
+                      </>
+                    }
+                  >
                     <div className="mt-3 space-y-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
@@ -752,7 +759,7 @@ export function CoursePracticeTab({ courseId }: CoursePracticeTabProps) {
                         )}
                       </div>
                     </div>
-                  </details>
+                  </AnimatedDetails>
                 </section>
 
                 <section aria-label="Options" className="min-w-0">

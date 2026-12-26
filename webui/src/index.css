@@ -529,20 +529,6 @@
     animation: check-pop 160ms var(--ease-out);
   }
 
-  /* Native details disclosures fade/slide their body content in on open. */
-  details[open] > :not(summary) {
-    animation: details-in 160ms var(--ease-out) both;
-  }
-  .section-expand {
-    animation: details-in 160ms var(--ease-out) both;
-  }
-
-  /* Popover menus fade and scale in briefly from their anchor edge. */
-  [role="menu"] {
-    transform-origin: top right;
-    animation: menu-in 140ms var(--ease-out) both;
-  }
-
   .chip {
     @apply inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium;
     border-color: var(--line);
@@ -1390,26 +1376,6 @@
     transform: scaleX(0);
   }
 }
-@keyframes menu-in {
-  from {
-    opacity: 0;
-    transform: translateY(-3px) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-@keyframes details-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
 @keyframes check-pop {
   0% {
     transform: scale(0.88);
@@ -1444,9 +1410,6 @@
   .animate-bar,
   .skeleton,
   .slideover-panel,
-  [role="menu"],
-  details[open] > :not(summary),
-  .section-expand,
   input[type="checkbox"]:checked,
   input[type="radio"]:checked,
   .check-pop {
@@ -1510,9 +1473,6 @@ html[data-reduce-motion="true"] .tick-draw,
 html[data-reduce-motion="true"] .animate-bar,
 html[data-reduce-motion="true"] .skeleton,
 html[data-reduce-motion="true"] .slideover-panel,
-html[data-reduce-motion="true"] [role="menu"],
-html[data-reduce-motion="true"] details[open] > :not(summary),
-html[data-reduce-motion="true"] .section-expand,
 html[data-reduce-motion="true"] input[type="checkbox"]:checked,
 html[data-reduce-motion="true"] input[type="radio"]:checked,
 html[data-reduce-motion="true"] .check-pop {

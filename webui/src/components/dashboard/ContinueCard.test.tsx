@@ -1,11 +1,12 @@
-/* Behavior tests for the dashboard Continue learning section: multiple rows,
- * explicit distinct labels/styles, one-click links, and mobile-friendly stack. */
+/* Behavior tests for the dashboard Continue learning slider: one active slide
+ * at a time, newest/LRU-first ordering, prev/next/dot controls, one-click
+ * resume links, and an empty state when nothing is resumable. */
 
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { ContinueCard } from "./ContinueCard";
+import { CONTINUE_LRU_KEY, ContinueCard } from "./ContinueCard";
 
 function renderContinue(
   props: Partial<Parameters<typeof ContinueCard>[0]> = {},
@@ -17,58 +18,125 @@ function renderContinue(
   );
 }
 
+const READING = {
+  courseId: "c1",
+  courseTitle: "Java Programming",
+  topicId: "t1",
+  topicTitle: "Classes and Objects",
+  coverColor: "emerald",
+};
+
+const DRAFTS = [
+  {
+    courseId: "c2",
+    courseTitle: "Python",
+    sessionId: "sess-2",
+    answered: 8,
+    total: 20,
+    coverColor: "indigo",
+  },
+  {
+    courseId: "c3",
+    courseTitle: "Databases",
+    sessionId: "sess-3",
+    answered: 2,
+    total: 10,
+  },
+];
+
+afterEach(() => {
+  window.localStorage.clear();
+});
+
 describe("ContinueCard", () => {
-  it("renders a reading row and multiple unfinished quiz rows with distinct actions", () => {
+  it("shows one active slide at a time with prev/next and dot controls", () => {
+    renderContinue({ reading: READING, drafts: DRAFTS });
+    const section = screen.getByRole("region", { name: "Continue learning" });
+    expect(within(section).getByRole("heading", { name: "Continue learning" })).toBeInTheDocument();
+    expect(within(section).getByText("1 / 3")).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: "Previous continue item" })).toBeDisabled();
+
+    // Reading is first on equal timestamps; inactive slides are hidden from
+    // accessibility queries until navigated to.
+    const readingLink = within(section).getByRole("link", { name: "Resume reading →" });
+    expect(readingLink).toHaveAttribute("href", "/courses/c1?topic=t1");
+    expect(readingLink.className).toMatch(/btn-primary/);
+    expect(within(section).queryByRole("link", { name: "Resume quiz →" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(section).getByRole("button", { name: "Next continue item" }));
+    expect(within(section).getByText("2 / 3")).toBeInTheDocument();
+    const quizLink = within(section).getByRole("link", { name: "Resume quiz →" });
+    expect(quizLink).toHaveAttribute("href", "/sessions/sess-2");
+    expect(quizLink.className).toMatch(/btn-ghost/);
+    expect(within(section).getByText("Practice quiz · 8 of 20 answered")).toBeInTheDocument();
+
+    // Dots jump directly; previous walks back.
+    fireEvent.click(within(section).getByRole("button", { name: "Show continue item 3" }));
+    expect(within(section).getByText("3 / 3")).toBeInTheDocument();
+    expect(within(section).getByRole("link", { name: "Resume quiz →" })).toHaveAttribute(
+      "href",
+      "/sessions/sess-3",
+    );
+    fireEvent.click(within(section).getByRole("button", { name: "Previous continue item" }));
+    expect(within(section).getByText("2 / 3")).toBeInTheDocument();
+  });
+
+  it("orders slides by newest activity first", () => {
     renderContinue({
-      reading: {
-        courseId: "c1",
-        courseTitle: "Java Programming",
-        topicId: "t1",
-        topicTitle: "Classes and Objects",
-        coverColor: "emerald",
-      },
+      reading: { ...READING, lastActiveAt: 1000 },
       drafts: [
-        {
-          courseId: "c2",
-          courseTitle: "Python",
-          sessionId: "sess-2",
-          answered: 8,
-          total: 20,
-          coverColor: "indigo",
-        },
-        {
-          courseId: "c3",
-          courseTitle: "Databases",
-          sessionId: "sess-3",
-          answered: 2,
-          total: 10,
-        },
+        { ...DRAFTS[0], lastActiveAt: 5000 },
+        { ...DRAFTS[1], lastActiveAt: 3000 },
       ],
     });
     const section = screen.getByRole("region", { name: "Continue learning" });
-    expect(
-      within(section).getByRole("heading", { name: "Continue learning" }),
-    ).toBeInTheDocument();
-    expect(within(section).getByText("Classes and Objects")).toBeInTheDocument();
-    expect(
-      within(section).getByRole("link", { name: "Resume reading →" }),
-    ).toHaveAttribute("href", "/courses/c1?topic=t1");
+    // Python draft (5000) is the most recent and therefore the first slide.
+    expect(within(section).getByRole("link", { name: "Resume quiz →" })).toHaveAttribute(
+      "href",
+      "/sessions/sess-2",
+    );
+    expect(within(section).getByText("1 / 3")).toBeInTheDocument();
+  });
 
-    const quizLinks = within(section).getAllByRole("link", { name: "Resume quiz →" });
-    expect(quizLinks).toHaveLength(2);
-    expect(quizLinks[0]).toHaveAttribute("href", "/sessions/sess-2");
-    expect(quizLinks[1]).toHaveAttribute("href", "/sessions/sess-3");
-    expect(within(section).getByText("Practice quiz · 8 of 20 answered")).toBeInTheDocument();
-    expect(within(section).getByText("Practice quiz · 2 of 10 answered")).toBeInTheDocument();
+  it("uses move-to-front LRU order and moves a clicked item to the front", () => {
+    window.localStorage.setItem(
+      CONTINUE_LRU_KEY,
+      JSON.stringify(["draft:sess-3", "draft:sess-2"]),
+    );
+    const { unmount } = renderContinue({ reading: READING, drafts: DRAFTS });
+    let section = screen.getByRole("region", { name: "Continue learning" });
+    expect(within(section).getByRole("link", { name: "Resume quiz →" })).toHaveAttribute(
+      "href",
+      "/sessions/sess-3",
+    );
 
-    const readingLink = within(section).getByRole("link", { name: "Resume reading →" });
-    expect(readingLink.className).toMatch(/btn-primary/);
-    expect(quizLinks[0].className).toMatch(/btn-ghost/);
-    expect(readingLink.className).not.toEqual(quizLinks[0].className);
-    // Mobile: rows stack and actions span the row; desktop aligns actions right.
-    expect(readingLink.className).toMatch(/\bw-full\b/);
-    expect(readingLink.className).toMatch(/\bsm:w-auto\b/);
-    expect(readingLink.parentElement?.className).toMatch(/grid-cols-\[auto_minmax\(0,1fr\)\]/);
+    // Navigate to reading and click it: it must move to the LRU front without
+    // duplicating any existing entry.
+    fireEvent.click(within(section).getByRole("button", { name: "Show continue item 3" }));
+    expect(within(section).getByRole("link", { name: "Resume reading →" })).toBeInTheDocument();
+    fireEvent.click(within(section).getByRole("link", { name: "Resume reading →" }));
+    expect(JSON.parse(window.localStorage.getItem(CONTINUE_LRU_KEY) ?? "[]")).toEqual([
+      "reading:c1:t1",
+      "draft:sess-3",
+      "draft:sess-2",
+    ]);
+
+    unmount();
+    renderContinue({ reading: READING, drafts: DRAFTS });
+    section = screen.getByRole("region", { name: "Continue learning" });
+    expect(within(section).getByRole("link", { name: "Resume reading →" })).toBeInTheDocument();
+    expect(within(section).getByText("1 / 3")).toBeInTheDocument();
+  });
+
+  it("renders a single slide without slider controls or dots", () => {
+    renderContinue({ drafts: [DRAFTS[0]] });
+    const section = screen.getByRole("region", { name: "Continue learning" });
+    expect(within(section).getByRole("link", { name: "Resume quiz →" })).toHaveAttribute(
+      "href",
+      "/sessions/sess-2",
+    );
+    expect(within(section).queryByRole("button", { name: "Next continue item" })).not.toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: "Show continue item 1" })).not.toBeInTheDocument();
   });
 
   it("renders nothing when there are no reading or quiz targets", () => {

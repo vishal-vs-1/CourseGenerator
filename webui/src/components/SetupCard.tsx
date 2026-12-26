@@ -6,6 +6,7 @@ import { Check, Circle } from "lucide-react";
 
 import { api } from "../api";
 import type { SetupItem } from "../types";
+import { AnimatedDetails } from "./AnimatedDetails";
 
 /**
  * Render optional-tool status.
@@ -68,13 +69,18 @@ export function SetupCard({ embedded = false }: { embedded?: boolean }) {
 
   if (missing === 0) {
     return (
-      <details className={embedded ? "" : "panel p-5 sm:p-6"}>
-        <summary className="text-muted flex cursor-pointer items-center gap-1.5 text-xs font-medium">
-          <Check className="text-greenink h-3.5 w-3.5" aria-hidden="true" />
-          All installed
-        </summary>
+      <AnimatedDetails
+        className={embedded ? "" : "panel p-5 sm:p-6"}
+        summaryClassName="text-muted flex w-full cursor-pointer items-center gap-1.5 text-xs font-medium"
+        summary={
+          <>
+            <Check className="text-greenink h-3.5 w-3.5" aria-hidden="true" />
+            All installed
+          </>
+        }
+      >
         <div className="mt-2">{body}</div>
-      </details>
+      </AnimatedDetails>
     );
   }
   const content = (

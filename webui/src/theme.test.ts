@@ -178,12 +178,9 @@ describe("style contracts", () => {
     );
   });
 
-  it("adds purposeful press, menu, detail, progress, card, and checkbox motion", () => {
+  it("adds purposeful press, progress, card, and checkbox motion", () => {
     expect(css).toMatch(/button:active:not\(:disabled\)[\s\S]*?transform:\s*scale\(0\.97\)/);
     expect(css).toMatch(/\[role="button"\]:active[\s\S]*?transform:\s*scale\(0\.97\)/);
-    expect(css).toMatch(/\[role="menu"\]\s*\{[^}]*animation:\s*menu-in\s+140ms/s);
-    expect(css).toContain("@keyframes menu-in");
-    expect(css).toMatch(/details\[open\]\s*>\s*:not\(summary\)\s*\{[^}]*animation:\s*details-in\s+160ms/s);
     expect(css).toMatch(/\.progress-fill,\s*\[role="progressbar"\]\s*>\s*\*\s*\{[^}]*width\s+300ms/s);
     expect(css).toMatch(/\.course-card:hover\s*\{[^}]*transform:\s*translateY\(-2px\)/s);
     expect(css).toMatch(/\.check-pop\s*\{[^}]*animation:\s*check-pop\s+160ms/s);
@@ -199,9 +196,7 @@ describe("style contracts", () => {
     expect(reduceBlock).toContain('[class*=" hover:scale"]:hover');
     expect(reduceBlock).not.toContain('[class*="hover:scale"]');
     expect(reduceBlock).toMatch(/\.tooltip::after\s*\{[^}]*transform:\s*translate\(-50%,\s*0\)/s);
-    expect(reduceBlock).toMatch(
-      /\[role="menu"\][\s\S]*animation:\s*none\s*!important/,
-    );
+    expect(reduceBlock).toMatch(/\.slideover-panel[\s\S]*animation:\s*none\s*!important/);
   });
 
   it("mirrors reduced-motion rules for html[data-reduce-motion=\"true\"]", () => {

@@ -15,13 +15,7 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import {
-  ChevronDown,
-  ChevronRight,
-  FileText,
-  RefreshCw,
-  Upload,
-} from "lucide-react";
+import { ChevronDown, FileText, RefreshCw, Upload } from "lucide-react";
 
 import { api } from "../../api";
 import { ProgressBar, Spinner } from "../ui";
@@ -325,19 +319,11 @@ export function PdfTocPicker({
           <span className="text-muted min-w-0 truncate text-xs" title={file.name}>
             {file.name}
           </span>
-          {expanded ? (
-            <ChevronDown
-              className="text-muted ml-auto h-4 w-4 shrink-0"
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-          ) : (
-            <ChevronRight
-              className="text-muted ml-auto h-4 w-4 shrink-0"
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-          )}
+          <ChevronDown
+            className="text-muted ml-auto h-4 w-4 shrink-0"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
         </button>
         <button
           type="button"

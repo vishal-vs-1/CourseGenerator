@@ -15,6 +15,7 @@
  *   merge logic lives here.
  */
 
+import { Select } from "../Select";
 import { useEffect, useId, useState } from "react";
 import { LoaderCircle, Undo2, X } from "lucide-react";
 
@@ -413,7 +414,7 @@ export function TopicMergeDialog({
                     <div className="mb-3 grid gap-2 sm:grid-cols-2">
                       <label className="text-muted text-xs">
                         Merge from
-                        <select
+                        <Select
                           className="input mt-1 !py-1.5 text-xs"
                           aria-label="Source topic"
                           value={sourceId}
@@ -432,11 +433,11 @@ export function TopicMergeDialog({
                               {selectedGroup.titles[index] ?? id}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       </label>
                       <label className="text-muted text-xs">
                         Keep as target
-                        <select
+                        <Select
                           className="input mt-1 !py-1.5 text-xs"
                           aria-label="Target topic"
                           value={targetId}
@@ -455,7 +456,7 @@ export function TopicMergeDialog({
                               {selectedGroup.titles[index] ?? id}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       </label>
                     </div>
                   ) : (

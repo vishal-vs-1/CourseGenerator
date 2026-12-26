@@ -6,9 +6,10 @@
 
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Check, ChevronDown, RotateCcw } from "lucide-react";
+import { Check, RotateCcw } from "lucide-react";
 
 import { api } from "../api";
+import { AnimatedDetails } from "../components/AnimatedDetails";
 import { CountUp } from "../components/motion";
 import { MasteryCelebration } from "../components/results/MasteryCelebration";
 import {
@@ -289,27 +290,28 @@ export default function ResultsPage() {
             ? topicTitles[result.question.topic_id]
             : undefined;
           return (
-            <details key={result.question.id} className="panel group">
-              <summary className="flex cursor-pointer list-none items-center gap-2.5 px-4 py-3">
-                <span className="text-muted w-6 shrink-0 text-xs tabular-nums">
-                  {String(index + 1).padStart(2, "0")}
-                </span>
-                <span className="text-ink2 min-w-0 flex-1 truncate text-sm font-medium">
-                  {result.question.prompt}
-                </span>
-                <span
-                  className={`shrink-0 text-xs font-semibold ${
-                    correct ? "text-greenink" : skipped ? "text-amberink" : "text-roseink"
-                  }`}
-                >
-                  {correct ? "Correct" : skipped ? "Skipped" : "Incorrect"}
-                </span>
-                <ChevronDown
-                  className="text-muted h-4 w-4 shrink-0 transition-transform group-open:rotate-180"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-              </summary>
+            <AnimatedDetails
+              key={result.question.id}
+              className="panel"
+              summaryClassName="flex cursor-pointer list-none items-center gap-2.5 px-4 py-3"
+              summary={
+                <>
+                  <span className="text-muted w-6 shrink-0 text-xs tabular-nums">
+                    {String(index + 1).padStart(2, "0")}
+                  </span>
+                  <span className="text-ink2 min-w-0 flex-1 truncate text-sm font-medium">
+                    {result.question.prompt}
+                  </span>
+                  <span
+                    className={`shrink-0 text-xs font-semibold ${
+                      correct ? "text-greenink" : skipped ? "text-amberink" : "text-roseink"
+                    }`}
+                  >
+                    {correct ? "Correct" : skipped ? "Skipped" : "Incorrect"}
+                  </span>
+                </>
+              }
+            >
               <div className="border-line space-y-3 border-t px-4 py-3">
                 {questionTitle ? (
                   <p className="text-muted text-xs">{questionTitle}</p>
@@ -400,16 +402,17 @@ export default function ResultsPage() {
                     </p>
                   ))}
               </div>
-            </details>
+            </AnimatedDetails>
           );
         })}
       </section>
 
       {performance.length > 0 ? (
-        <details className="panel px-4 py-3">
-          <summary className="text-ink cursor-pointer text-sm font-semibold">
-            Performance by topic
-          </summary>
+        <AnimatedDetails
+          className="panel px-4 py-3"
+          summaryClassName="text-ink flex w-full cursor-pointer items-center justify-between text-sm font-semibold"
+          summary="Performance by topic"
+        >
           <div className="mt-3 space-y-2.5">
             {performance.map((row) => (
               <div key={row.topicId ?? "__unassigned__"}>
@@ -426,7 +429,7 @@ export default function ResultsPage() {
               </div>
             ))}
           </div>
-        </details>
+        </AnimatedDetails>
       ) : null}
     </div>
   );

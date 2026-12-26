@@ -7,12 +7,14 @@
  * configuration errors with routes to Global and Course settings. The host
  * reader owns all surrounding layout and quiz state. */
 
+import { Select } from "../Select";
 import { useEffect, useId, useState } from "react";
 import type { FormEvent } from "react";
-import { AlertTriangle, ChevronDown, Settings, Sparkles } from "lucide-react";
+import { AlertTriangle, Settings, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { api } from "../../api";
+import { AnimatedDetails } from "../AnimatedDetails";
 import { Spinner } from "../ui";
 import type { CourseNotify } from "./useCourseData";
 
@@ -59,7 +61,7 @@ function isActionableConfigError(message: string): boolean {
  *   onToast: Toast callback for the added-count confirmation.
  *
  * Returns:
- *   A `<details>` panel with focus/count controls and inline errors.
+ *   An animated `<details>` panel with focus/count controls and inline errors.
  */
 export function TopicExtendQuestions({
   id,
@@ -108,23 +110,21 @@ export function TopicExtendQuestions({
   }
 
   return (
-    <details
+    <AnimatedDetails
       id={id}
-      className="group border-line bg-surface2/40 mt-6 scroll-mt-24 rounded-xl border px-4 py-3 sm:px-5"
+      className="border-line bg-surface2/40 mt-6 scroll-mt-24 rounded-xl border px-4 py-3 sm:px-5"
+      summaryClassName="text-ink flex cursor-pointer items-center gap-2 text-sm font-medium"
+      summary={
+        <>
+          <Sparkles
+            className="text-accentink h-4 w-4 shrink-0"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <span className="min-w-0 flex-1">Generate more questions</span>
+        </>
+      }
     >
-      <summary className="text-ink flex cursor-pointer items-center gap-2 text-sm font-medium">
-        <Sparkles
-          className="text-accentink h-4 w-4 shrink-0"
-          strokeWidth={1.75}
-          aria-hidden="true"
-        />
-        Generate more questions
-        <ChevronDown
-          className="text-muted ml-auto h-4 w-4 shrink-0 transition-transform group-open:rotate-180"
-          strokeWidth={1.75}
-          aria-hidden="true"
-        />
-      </summary>
       <form onSubmit={(event) => void onSubmit(event)} className="mt-3 space-y-2.5">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <div className="min-w-0 flex-1">
@@ -147,7 +147,7 @@ export function TopicExtendQuestions({
             <label htmlFor={countId} className="text-muted block text-xs font-medium">
               Count
             </label>
-            <select
+            <Select
               id={countId}
               className="input mt-1 !w-auto !py-2 text-sm"
               value={count}
@@ -159,7 +159,7 @@ export function TopicExtendQuestions({
                   {value}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
           <button
             type="submit"
@@ -220,6 +220,6 @@ export function TopicExtendQuestions({
           )
         ) : null}
       </form>
-    </details>
+    </AnimatedDetails>
   );
 }

@@ -17,22 +17,26 @@ vi.mock("../../api", () => ({
   },
 }));
 
-vi.mock("../motion", () => ({
-  AnimatedModal: ({
-    open,
-    children,
-    ariaLabel,
-  }: {
-    open: boolean;
-    children?: React.ReactNode;
-    ariaLabel?: string;
-  }) =>
-    open ? (
-      <div role="dialog" aria-label={ariaLabel}>
-        {children}
-      </div>
-    ) : null,
-}));
+vi.mock("../motion", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../motion")>();
+  return {
+    ...actual,
+    AnimatedModal: ({
+      open,
+      children,
+      ariaLabel,
+    }: {
+      open: boolean;
+      children?: React.ReactNode;
+      ariaLabel?: string;
+    }) =>
+      open ? (
+        <div role="dialog" aria-label={ariaLabel}>
+          {children}
+        </div>
+      ) : null,
+  };
+});
 
 const GROUPS: DuplicateTopicGroup[] = [
   {

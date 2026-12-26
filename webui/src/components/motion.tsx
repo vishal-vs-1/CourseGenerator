@@ -14,14 +14,20 @@ import {
   AnimatePresence,
   LayoutGroup,
   motion,
+  useIsPresent,
   useReducedMotion,
 } from "framer-motion";
-import { useEffect, useId, useRef, useState } from "react";
+import type { HTMLMotionProps } from "framer-motion";
+import { forwardRef, useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 /** Default easing: crisp settle with zero rubbery bounce. */
 export const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
+/** Softer ease-out for dropdowns so open/close travel stays visible. */
+export const EASE_OUT_SOFT: [number, number, number, number] = [0.22, 0.61, 0.36, 1];
+/** Accelerating exit ease paired with dropdown close travel. */
+export const EASE_IN_FAST: [number, number, number, number] = [0.4, 0, 1, 1];
 export const DURATION_MICRO = 0.15;
 export const DURATION_PANEL = 0.24;
 
@@ -372,7 +378,9 @@ export function AnimatedModal({
               aria-label={ariaLabel}
               tabIndex={-1}
               onKeyDown={handleDialogKeyDown}
-              className={`bg-surface relative z-10 w-full shadow-[var(--shadow-pop)] ${className}`}
+              // Shrink-wrap to the caller's width so narrow forms do not sit
+              // inside a full-viewport blank surface; callers own max widths.
+              className={`bg-surface relative z-10 w-fit shadow-[var(--shadow-pop)] ${className}`}
               initial={reduce ? false : { opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
@@ -384,6 +392,142 @@ export function AnimatedModal({
         ) : null}
       </AnimatePresence>
     </Portal>
+  );
+}
+
+/** Props for {@link DropdownPanel}. */
+export interface DropdownPanelProps extends Omit<
+  HTMLMotionProps<"div">,
+  "initial" | "animate" | "exit" | "transition" | "children"
+> {
+  /** Whether the panel is mounted and visible. */
+  open: boolean;
+  /** Direction the panel unfolds from its trigger. */
+  placement?: "top" | "bottom";
+  /** Panel content. */
+  children: ReactNode;
+}
+
+/**
+ * Shared animated popup/dropdown surface with symmetric enter/exit motion.
+ * Keeping the component mounted while `open` is false lets AnimatePresence
+ * play the closing transition before removing the DOM node; reduced motion
+ * collapses both directions to zero duration.
+ */
+const DropdownPanelSurface = forwardRef<HTMLDivElement, Omit<DropdownPanelProps, "open">>(
+  function DropdownPanelSurface(
+    {
+      children,
+      className = "",
+      role,
+      placement = "bottom",
+      "aria-hidden": ariaHidden,
+      "aria-label": ariaLabel,
+      "aria-labelledby": ariaLabelledby,
+      ...rest
+    },
+    ref,
+  ) {
+    const reduce = useReducedMotion();
+    const isPresent = useIsPresent();
+    // Unfold from the edge touching the trigger: a dropdown below unrolls
+    // downward from its top edge; an upward menu mirrors that from its bottom.
+    const hiddenClip = placement === "top" ? "inset(100% 0 0 0)" : "inset(0 0 100% 0)";
+    const hiddenY = placement === "top" ? 10 : -12;
+    return (
+      <motion.div
+        ref={ref}
+        initial={reduce ? false : { opacity: 0, y: hiddenY, clipPath: hiddenClip }}
+        animate={{ opacity: 1, y: 0, clipPath: "inset(0 0 0% 0)" }}
+        exit={
+          reduce
+            ? { opacity: 0, transition: { duration: 0 } }
+            : {
+                opacity: 0,
+                y: hiddenY,
+                clipPath: hiddenClip,
+                transition: { duration: 0.22, ease: EASE_IN_FAST },
+              }
+        }
+        transition={reduce ? { duration: 0 } : { duration: 0.3, ease: EASE_OUT_SOFT }}
+        className={className}
+        {...rest}
+        // Remove the interactive role immediately when closing so global
+        // shortcut handlers stop treating the exiting panel as an open overlay.
+        role={isPresent ? role : undefined}
+        aria-label={isPresent ? ariaLabel : undefined}
+        aria-labelledby={isPresent ? ariaLabelledby : undefined}
+        aria-hidden={isPresent ? ariaHidden : true}
+      >
+        {children}
+      </motion.div>
+    );
+  },
+);
+
+export const DropdownPanel = forwardRef<HTMLDivElement, DropdownPanelProps>(
+  function DropdownPanel({ open, children, className = "", placement = "bottom", ...rest }, ref) {
+    return (
+      <AnimatePresence>
+        {open ? (
+          <DropdownPanelSurface
+            ref={ref}
+            className={className}
+            placement={placement}
+            {...rest}
+          >
+            {children}
+          </DropdownPanelSurface>
+        ) : null}
+      </AnimatePresence>
+    );
+  },
+);
+
+/** Props for {@link Collapse}. */
+export interface CollapseProps {
+  /** Whether the body is open. */
+  open: boolean;
+  /** Body content rendered while open (and during the exit transition). */
+  children: ReactNode;
+  /** Optional id for aria-controls references. */
+  id?: string;
+  /** Extra classes for the animated height wrapper. */
+  className?: string;
+}
+
+/**
+ * Animated height/opacity wrapper for collapsible sections. Both directions
+ * use the shared expo settle and become instant under reduced motion.
+ */
+export function Collapse({ open, children, id, className = "" }: CollapseProps) {
+  const reduce = useReducedMotion();
+  return (
+    <AnimatePresence initial={false}>
+      {open ? (
+        <motion.div
+          key="collapse"
+          id={id}
+          className={`overflow-hidden ${className}`}
+          initial={reduce ? false : { height: 0, opacity: 0 }}
+          animate={{ height: "auto", opacity: 1 }}
+          exit={
+            reduce
+              ? { opacity: 0, transition: { duration: 0 } }
+              : {
+                  height: 0,
+                  opacity: 0,
+                  transition: { duration: DURATION_MICRO, ease: EASE_OUT_EXPO },
+                }
+          }
+          transition={
+            reduce ? { duration: 0 } : { duration: DURATION_PANEL, ease: EASE_OUT_EXPO }
+          }
+        >
+          {children}
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
   );
 }
 

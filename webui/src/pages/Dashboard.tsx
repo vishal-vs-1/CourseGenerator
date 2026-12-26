@@ -44,7 +44,7 @@ import type {
 import { deriveCourseSignals } from "../components/dashboard/librarySignals";
 import type { CourseSignals } from "../components/dashboard/librarySignals";
 import { useEventStream } from "../hooks/useEventStream";
-import { StaggerGrid, StaggerItem } from "../components/motion";
+import { DropdownPanel, StaggerGrid, StaggerItem } from "../components/motion";
 import { EmptyState, ErrorBanner, NoticeBanner, Skeleton, Spinner } from "../components/ui";
 import { clearLastVisited, latestLastVisited, recordLastVisited } from "../courseTheme";
 import type { BuildProgress, CourseProgress, CourseSummary } from "../types";
@@ -313,6 +313,7 @@ export default function Dashboard() {
               topicId: matched.id,
               topicTitle: matched.title || lastVisited?.topicTitle || null,
               coverColor: lastCourse.cover_color,
+              lastActiveAt: lastVisited?.at ?? 0,
             };
           }
         } else {
@@ -323,6 +324,7 @@ export default function Dashboard() {
             topicId: lastTopicId,
             topicTitle: lastVisited?.topicTitle ?? null,
             coverColor: lastCourse.cover_color,
+            lastActiveAt: lastVisited?.at ?? 0,
           };
         }
       }
@@ -344,6 +346,7 @@ export default function Dashboard() {
             topicId: chosen.last_studied_topic_id,
             topicTitle: chosen.last_studied_topic_title,
             coverColor: chosen.cover_color,
+            lastActiveAt: chosen.last_studied_at ? Date.parse(chosen.last_studied_at) || 0 : 0,
           };
         }
       }
@@ -370,6 +373,8 @@ export default function Dashboard() {
             answered: session.answered,
             total: session.total,
             coverColor: entry.course.cover_color,
+            lastActiveAt:
+              Date.parse(session.last_interacted_at ?? session.created_at) || 0,
           });
         }
       }
@@ -692,12 +697,12 @@ export default function Dashboard() {
             >
               <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             </button>
-            {libraryMenuOpen ? (
-              <div
-                role="menu"
-                aria-label="Library actions"
-                className="border-line bg-surface absolute right-0 z-30 mt-1 w-44 rounded-lg border p-1 shadow-xl"
-              >
+            <DropdownPanel
+              open={libraryMenuOpen}
+              role="menu"
+              aria-label="Library actions"
+              className="border-line bg-surface absolute right-0 z-30 mt-1 w-44 origin-top-right rounded-lg border p-1 shadow-xl"
+            >
                 <button
                   type="button"
                   role="menuitem"
@@ -715,8 +720,7 @@ export default function Dashboard() {
                   )}
                   Import backup
                 </button>
-              </div>
-            ) : null}
+            </DropdownPanel>
           </div>
           <button
             type="button"

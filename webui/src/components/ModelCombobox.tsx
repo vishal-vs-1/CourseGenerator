@@ -19,6 +19,8 @@ import {
 import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
 
+import { DropdownPanel } from "./motion";
+
 export interface ModelOption {
   id: string;
   label?: string;
@@ -85,6 +87,7 @@ export function ModelCombobox({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
+  const [menuPlacement, setMenuPlacement] = useState<"top" | "bottom">("bottom");
   const [listMaxHeight, setListMaxHeight] = useState(256);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -135,6 +138,7 @@ export function ModelCombobox({
       style.top = Math.round(rect.bottom + MENU_GAP);
     }
     setMenuStyle(style);
+    setMenuPlacement(placeAbove ? "top" : "bottom");
     setListMaxHeight(Math.round(maxListHeight));
   }, []);
 
@@ -214,11 +218,15 @@ export function ModelCombobox({
           ▾
         </span>
       </button>
-      {open && typeof document !== "undefined"
+      {typeof document !== "undefined"
         ? createPortal(
-            <div
+            <DropdownPanel
               ref={popoverRef}
-              className="model-combobox-menu border-line bg-surface flex flex-col rounded-lg border p-2 shadow-xl"
+              open={open}
+              placement={menuPlacement}
+              className={`model-combobox-menu border-line bg-surface flex flex-col rounded-lg border p-2 shadow-xl ${
+                menuPlacement === "top" ? "origin-bottom" : "origin-top"
+              }`}
               style={menuStyle}
             >
               <input
@@ -274,7 +282,7 @@ export function ModelCombobox({
                   </li>
                 ))}
               </ul>
-            </div>,
+            </DropdownPanel>,
             document.body,
           )
         : null}
