@@ -5,6 +5,9 @@
  * transitions (Framer Motion `MotionConfig reducedMotion="user"` plus explicit
  * `useReducedMotion` guards), portal-rendered overlays that Escape transforms
  * on route wrappers, and `layoutId` sliding active indicators.
+ *
+ * Route changes intentionally do not animate the whole page; `PageTransition`
+ * is a stable layout wrapper and motion stays local to individual controls.
  */
 
 import {
@@ -120,7 +123,17 @@ function Portal({ children }: { children: ReactNode }) {
   return createPortal(children, document.body);
 }
 
-/** Subtle opacity + 6px rise on route changes (never shifts fixed portals). */
+/**
+ * Stable route wrapper: renders children immediately without whole-page
+ * entrance motion so navigation never shifts or fades the entire view.
+ *
+ * Args:
+ *   children: Route content to render.
+ *   className: Optional layout classes applied to the wrapper.
+ *
+ * Returns:
+ *   A plain div containing the route content.
+ */
 export function PageTransition({
   children,
   className = "",
@@ -128,17 +141,7 @@ export function PageTransition({
   children: ReactNode;
   className?: string;
 }) {
-  const reduce = useReducedMotion();
-  return (
-    <motion.div
-      className={className}
-      initial={reduce ? false : { opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={panelTransition(reduce)}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className={className}>{children}</div>;
 }
 
 /** Container that staggers direct `StaggerItem` children (capped at 6). */
@@ -202,7 +205,7 @@ export function StaggerItem({
   );
 }
 
-/** Spring slide-in/out drawer with animated backdrop (portal + Esc + scroll lock). */
+/** Slide-in/out drawer with animated backdrop (portal + Esc + scroll lock). */
 export function SlideOver({
   open,
   onClose,
@@ -232,7 +235,7 @@ export function SlideOver({
       : { initial: { y: "104%" }, animate: { y: 0 }, exit: { y: "104%" } };
   const transition = reduce
     ? { duration: 0 }
-    : { type: "spring" as const, stiffness: 320, damping: 34, mass: 0.9 };
+    : { duration: 0.2, ease: EASE_OUT_EXPO };
 
   return (
     <Portal>
@@ -530,7 +533,7 @@ export function SlidingPill<T extends string>({
                   transition={
                     reduce
                       ? { duration: 0 }
-                      : { type: "spring", stiffness: 420, damping: 34 }
+                      : { duration: 0.18, ease: EASE_OUT_EXPO }
                   }
                 />
               ) : null}
@@ -596,7 +599,7 @@ export function SlidingUnderline<T extends string>({
                   transition={
                     reduce
                       ? { duration: 0 }
-                      : { type: "spring", stiffness: 420, damping: 34 }
+                      : { duration: 0.18, ease: EASE_OUT_EXPO }
                   }
                 />
               ) : null}

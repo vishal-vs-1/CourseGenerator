@@ -1,20 +1,20 @@
-/* Settings page: a calm single-screen layout with Model & API, Speech
- * recognition, Reading, and System sections. Healthy dependencies and storage
- * paths stay collapsed; missing dependencies remain prominent. Save stays
- * disabled until a model/API-key/thinking value actually changes, and the
- * privacy note accurately distinguishes local storage from external LLM calls. */
+/* Settings page: Appearance, AI configuration, Speech recognition, Storage,
+ * and System sections. Appearance preferences stay local and apply instantly;
+ * AI settings save through the gateway only on explicit Save; storage shows
+ * real runtime paths and sizes with explicit cleanup confirmations; Usage is
+ * intentionally absent from the user-facing UI (tracking stays backend-only). */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
+import { Link } from "react-router-dom";
 import {
-  BarChart3,
-  Clock,
-  Cpu,
+  Check,
+  Copy,
   Download,
-  KeyRound,
-  Layers,
+  FolderOpen,
   RefreshCw,
   RotateCcw,
+  X,
 } from "lucide-react";
 
 import { api } from "../api";
@@ -25,46 +25,124 @@ import type { ReaderFont, ReaderSize } from "../components/ReaderControls";
 import { SetupCard } from "../components/SetupCard";
 import { useToast } from "../components/ToastProvider";
 import {
-  CollapsibleSection,
+  ConfirmButton,
   ErrorBanner,
   ProgressBar,
   SettingRow,
   Spinner,
 } from "../components/ui";
-import type { AsrModelStatus, SettingsStatus, UsageSummary } from "../types";
+import type { AsrModelStatus, SettingsStatus, StorageInfo } from "../types";
 
-/** Format a token or build count with thousands separators. */
-function formatTokens(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return "0";
-  return Math.round(value).toLocaleString("en-US");
+/* Local appearance preference keys shared with App.tsx and main.tsx. */
+type ThemeMode = "system" | "light" | "dark";
+type ReaderWidth = "normal" | "wide";
+const THEME_MODE_KEY = "cg-theme-mode";
+const LEGACY_THEME_KEY = "cg-theme";
+const READER_WIDTH_KEY = "cg-reader-width";
+const REDUCE_MOTION_KEY = "cg-reduce-motion";
+const THEME_CHANGE_EVENT = "cg-theme-change";
+const READER_WIDTH_CHANGE_EVENT = "cg-reader-width-change";
+const REDUCE_MOTION_CHANGE_EVENT = "cg-reduce-motion-change";
+
+/** Read a localStorage value without throwing when storage is blocked. */
+function safeGetItem(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
 }
 
-/** Format a build duration in seconds as "1m 30s" (or "—" when unknown). */
-function formatBuildDuration(seconds: number | null): string {
-  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "—";
-  const total = Math.round(seconds);
-  if (total < 60) return `${total}s`;
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const rest = total % 60;
-  const parts: string[] = [];
-  if (hours > 0) parts.push(`${hours}h`);
-  if (minutes > 0) parts.push(`${minutes}m`);
-  if (rest > 0 || parts.length === 0) parts.push(`${rest}s`);
-  return parts.join(" ");
+/** Read the persisted theme mode, falling back to the legacy explicit theme. */
+function readThemeMode(): ThemeMode {
+  const stored = safeGetItem(THEME_MODE_KEY);
+  if (stored === "system" || stored === "light" || stored === "dark") return stored;
+  const legacy = safeGetItem(LEGACY_THEME_KEY);
+  if (legacy === "light" || legacy === "dark") return legacy;
+  return "system";
 }
 
-/** Format a byte count compactly. */
+/** Whether the operating system currently prefers a dark color scheme. */
+function systemPrefersDark(): boolean {
+  try {
+    return (
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches
+    );
+  } catch {
+    // Restricted environments fall back to light rather than throwing.
+    return false;
+  }
+}
+
+/** Resolve a stored theme mode into the concrete light/dark DOM value. */
+function resolveTheme(mode: ThemeMode): "light" | "dark" {
+  return mode === "system" ? (systemPrefersDark() ? "dark" : "light") : mode;
+}
+
+/** Apply a theme mode to the document and optionally persist the choice. */
+function applyThemeMode(mode: ThemeMode, persist: boolean): void {
+  document.documentElement.dataset.theme = resolveTheme(mode);
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_MODE_KEY, mode);
+      if (mode === "system") localStorage.removeItem(LEGACY_THEME_KEY);
+      else localStorage.setItem(LEGACY_THEME_KEY, mode);
+    } catch {
+      /* Private mode: the theme still applies for this session. */
+    }
+  }
+  window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
+}
+
+/** Read the persisted reading-width preference. */
+function readReaderWidth(): ReaderWidth {
+  return safeGetItem(READER_WIDTH_KEY) === "wide" ? "wide" : "normal";
+}
+
+/** Apply the reading-width preference and optionally persist the choice. */
+function applyReaderWidth(width: ReaderWidth, persist: boolean): void {
+  document.documentElement.dataset.readerWidth = width;
+  if (persist) {
+    try {
+      localStorage.setItem(READER_WIDTH_KEY, width);
+    } catch {
+      /* Private mode: width still applies for this session. */
+    }
+  }
+  window.dispatchEvent(new Event(READER_WIDTH_CHANGE_EVENT));
+}
+
+/** Read the persisted reduce-motion preference (unset defaults to motion). */
+function readReduceMotion(): boolean {
+  return safeGetItem(REDUCE_MOTION_KEY) === "true";
+}
+
+/** Apply the reduce-motion preference and optionally persist the choice. */
+function applyReduceMotion(value: boolean, persist: boolean): void {
+  document.documentElement.dataset.reduceMotion = value ? "true" : "false";
+  if (persist) {
+    try {
+      localStorage.setItem(REDUCE_MOTION_KEY, value ? "true" : "false");
+    } catch {
+      /* Private mode: preference still applies for this session. */
+    }
+  }
+  window.dispatchEvent(new Event(REDUCE_MOTION_CHANGE_EVENT));
+}
+
+/** Format a byte count compactly (for example "2.3 GB"). */
 function formatBytes(value: number): string {
   if (!value || value <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
+  const units = ["B", "KB", "MB", "GB", "TB"];
   let size = value;
   let unit = 0;
   while (size >= 1024 && unit < units.length - 1) {
     size /= 1024;
     unit += 1;
   }
-  return `${size >= 100 || unit === 0 ? Math.round(size) : size.toFixed(1)} ${units[unit]}`;
+  const formatted = size >= 100 || unit === 0 ? Math.round(size) : Number(size.toFixed(1));
+  return `${formatted} ${units[unit]}`;
 }
 
 /** Format an ASR download ETA. */
@@ -90,12 +168,14 @@ export default function SettingsPage() {
   const { pushToast } = useToast();
   const [busy, setBusy] = useState(false);
   const [refreshingModels, setRefreshingModels] = useState(false);
-  const [usage, setUsage] = useState<UsageSummary | null>(null);
-  const [usageLoading, setUsageLoading] = useState(false);
-  const [usageError, setUsageError] = useState<string | null>(null);
-  const [usageOpen, setUsageOpen] = useState(false);
-  const usageRequested = useRef(false);
   const [readerPrefs, setReaderPrefs] = useState(loadReaderPrefs);
+  const [themeMode, setThemeMode] = useState<ThemeMode>(readThemeMode);
+  const [readerWidth, setReaderWidth] = useState<ReaderWidth>(readReaderWidth);
+  const [reduceMotion, setReduceMotion] = useState(readReduceMotion);
+  const [storage, setStorage] = useState<StorageInfo | null>(null);
+  const [storageLoading, setStorageLoading] = useState(true);
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [manageOpen, setManageOpen] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -131,19 +211,66 @@ export default function SettingsPage() {
     };
   }, []);
 
+  // Apply stored appearance preferences on mount and mirror OS color-scheme
+  // changes while System mode is selected. App.tsx also applies these at
+  // startup; applying again here keeps standalone Settings rendering exact.
+  useEffect(() => {
+    applyThemeMode(readThemeMode(), false);
+    applyReaderWidth(readReaderWidth(), false);
+    applyReduceMotion(readReduceMotion(), false);
+    const media =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-color-scheme: dark)")
+        : null;
+    const onSystemThemeChange = () => {
+      if (readThemeMode() === "system") applyThemeMode("system", false);
+    };
+    const onStoredThemeChange = () => setThemeMode(readThemeMode());
+    media?.addEventListener?.("change", onSystemThemeChange);
+    window.addEventListener(THEME_CHANGE_EVENT, onStoredThemeChange);
+    window.addEventListener("storage", onStoredThemeChange);
+    return () => {
+      media?.removeEventListener?.("change", onSystemThemeChange);
+      window.removeEventListener(THEME_CHANGE_EVENT, onStoredThemeChange);
+      window.removeEventListener("storage", onStoredThemeChange);
+    };
+  }, []);
+
+  async function loadStorage() {
+    setStorageLoading(true);
+    setStorageError(null);
+    try {
+      setStorage(await api.getStorage());
+    } catch (err) {
+      setStorageError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStorageLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadStorage();
+  }, []);
+
+  // Close the storage manager on Escape; backdrop click also closes it.
+  useEffect(() => {
+    if (!manageOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setManageOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [manageOpen]);
+
   async function refreshModels() {
     setRefreshingModels(true);
     setError(null);
     try {
       const payload = await api.refreshModels();
+      // Refresh only updates catalog/status metadata. Pending model, thinking,
+      // and API-key edits stay intact, as does the persisted baseline used to
+      // decide whether Save is enabled.
       setStatus(payload);
-      // Keep the current selection only if the refreshed catalog still lists it;
-      // compute outside the state updater so no side effects run inside it.
-      const kept = model && (payload.models.length === 0 || payload.models.includes(model)) ? model : "";
-      setModel(kept);
-      setInitialModel(kept);
-      setThinking(payload.thinking_mode ?? "off");
-      setInitialThinking(payload.thinking_mode ?? "off");
       pushToast({
         message:
           payload.added === 0 && payload.removed === 0
@@ -179,26 +306,6 @@ export default function SettingsPage() {
     return () => clearInterval(timer);
   }, [asrStatus?.downloading]);
 
-  async function loadUsage() {
-    setUsageLoading(true);
-    setUsageError(null);
-    try {
-      setUsage(await api.usageSummary());
-    } catch (err) {
-      setUsageError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setUsageLoading(false);
-    }
-  }
-
-  function onToggleUsage(open: boolean) {
-    setUsageOpen(open);
-    if (open && !usageRequested.current) {
-      usageRequested.current = true;
-      void loadUsage();
-    }
-  }
-
   async function onSave(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -222,6 +329,64 @@ export default function SettingsPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Copy a displayed runtime path and confirm with a toast. */
+  async function copyPath(label: string, value: string) {
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+        throw new Error("Clipboard unavailable");
+      }
+      await navigator.clipboard.writeText(value);
+      pushToast({ message: `${label} copied to clipboard.`, tone: "success" });
+    } catch {
+      pushToast({ message: "Could not copy path to clipboard.", tone: "error" });
+    }
+  }
+
+  /** Ask the backend to open a storage folder in the OS file manager. */
+  async function openStorageFolder(
+    target: "data" | "models" | "logs" | "course",
+    courseId?: string,
+  ) {
+    try {
+      if (courseId === undefined) await api.openStorageFolder(target);
+      else await api.openStorageFolder(target, courseId);
+    } catch (err) {
+      pushToast({
+        message: err instanceof Error ? err.message : "Could not open the folder.",
+        tone: "error",
+      });
+    }
+  }
+
+  /** Run a confirmed cleanup, toast freed bytes, then reload runtime sizes. */
+  async function runCleanup(target: "logs" | "artifacts") {
+    try {
+      const result = await api.cleanupStorage(target);
+      pushToast({ message: `Cleaned up ${formatBytes(result.freed_bytes)}.`, tone: "success" });
+      await loadStorage();
+    } catch (err) {
+      pushToast({
+        message: err instanceof Error ? err.message : "Cleanup failed.",
+        tone: "error",
+      });
+    }
+  }
+
+  function changeThemeMode(next: ThemeMode) {
+    setThemeMode(next);
+    applyThemeMode(next, true);
+  }
+
+  function changeReaderWidth(next: ReaderWidth) {
+    setReaderWidth(next);
+    applyReaderWidth(next, true);
+  }
+
+  function changeReduceMotion(next: boolean) {
+    setReduceMotion(next);
+    applyReduceMotion(next, true);
   }
 
   const modelOptions = useMemo<ModelOption[]>(() => {
@@ -250,9 +415,6 @@ export default function SettingsPage() {
   if (!status) return <ErrorBanner message={error} />;
 
   const dirty = Boolean(apiKey) || model !== initialModel || thinking !== initialThinking;
-  const totalTokens = usage
-    ? usage.by_model.reduce((sum, row) => sum + (row.total_tokens || 0), 0)
-    : 0;
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -268,8 +430,90 @@ export default function SettingsPage() {
       ) : null}
       <ErrorBanner message={error} />
 
-      <form onSubmit={onSave} className="panel px-5 py-2 sm:px-6" aria-label="Model & API">
-        <h2 className="text-ink pt-3 text-base font-semibold">Model &amp; API</h2>
+      <section className="panel px-4 py-2 sm:px-6" aria-label="Appearance">
+        <h2 className="text-ink pt-3 text-base font-semibold">Appearance</h2>
+        <SettingRow label="Theme" hint="System follows this device's light or dark setting.">
+          <select
+            className="input !w-auto !py-1.5 text-sm"
+            aria-label="Theme"
+            value={themeMode}
+            onChange={(event) => changeThemeMode(event.target.value as ThemeMode)}
+          >
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </SettingRow>
+        <SettingRow label="Reading size" hint="Text size inside lesson notes.">
+          <select
+            className="input !w-auto !py-1.5 text-sm"
+            aria-label="Reading size"
+            value={readerPrefs.size}
+            onChange={(event) => {
+              const next = { ...readerPrefs, size: event.target.value as ReaderSize };
+              setReaderPrefs(next);
+              saveReaderPrefs(next);
+            }}
+          >
+            <option value="sm">Small</option>
+            <option value="md">Medium</option>
+            <option value="lg">Large</option>
+          </select>
+          <button
+            type="button"
+            className="btn-quiet text-xs"
+            onClick={() => {
+              window.localStorage.removeItem("cg-reader-prefs");
+              setReaderPrefs(loadReaderPrefs());
+              pushToast({ message: "Reader preferences reset to defaults.", tone: "success" });
+            }}
+          >
+            <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            Reset
+          </button>
+        </SettingRow>
+        <SettingRow label="Typeface" hint="Typeface used in lesson notes.">
+          <select
+            className="input !w-auto !py-1.5 text-sm"
+            aria-label="Reading typeface"
+            value={readerPrefs.font}
+            onChange={(event) => {
+              const next = { ...readerPrefs, font: event.target.value as ReaderFont };
+              setReaderPrefs(next);
+              saveReaderPrefs(next);
+            }}
+          >
+            <option value="sans">Inter</option>
+            <option value="serif">Newsreader</option>
+          </select>
+        </SettingRow>
+        <SettingRow label="Reading width" hint="Wide gives lesson notes more horizontal room.">
+          <select
+            className="input !w-auto !py-1.5 text-sm"
+            aria-label="Reading width"
+            value={readerWidth}
+            onChange={(event) => changeReaderWidth(event.target.value as ReaderWidth)}
+          >
+            <option value="normal">Normal</option>
+            <option value="wide">Wide</option>
+          </select>
+        </SettingRow>
+        <SettingRow label="Reduce motion" hint="Minimizes animations and transitions.">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              className="accent-accent h-4 w-4 rounded"
+              aria-label="Reduce motion"
+              checked={reduceMotion}
+              onChange={(event) => changeReduceMotion(event.target.checked)}
+            />
+            <span className="text-muted text-xs">{reduceMotion ? "On" : "Off"}</span>
+          </label>
+        </SettingRow>
+      </section>
+
+      <form onSubmit={onSave} className="panel px-4 py-2 sm:px-6" aria-label="AI configuration">
+        <h2 className="text-ink pt-3 text-base font-semibold">AI configuration</h2>
         <SettingRow
           label="API key"
           hint={
@@ -375,20 +619,21 @@ export default function SettingsPage() {
         </div>
       </form>
 
-      <section className="panel px-5 py-2 sm:px-6" aria-label="Speech recognition">
+      <section className="panel px-4 py-2 sm:px-6" aria-label="Speech recognition">
         <h2 className="text-ink pt-3 text-base font-semibold">Speech recognition</h2>
-        <SettingRow
-          label="Local model"
-          hint={
-            asrStatus && !asrStatus.installed && !asrStatus.downloading
-              ? "Missing — videos without subtitles and audio uploads need this model."
-              : "Parakeet TDT 0.6B v2 runs locally; nothing is downloaded automatically."
-          }
-        >
+        <div className="border-line flex flex-col gap-3 border-b py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 flex-1">
+            <p className="text-ink text-sm font-medium">Local model</p>
+            <p className="text-muted mt-0.5 text-xs leading-relaxed">
+              {asrStatus && !asrStatus.installed && !asrStatus.downloading
+                ? "Missing — videos without subtitles and audio uploads need this model."
+                : "Parakeet TDT 0.6B v2 runs locally; nothing is downloaded automatically."}
+            </p>
+          </div>
           {asrStatus ? (
-            <>
+            <div className="flex min-w-0 flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
               <span
-                className={`text-sm font-medium ${
+                className={`text-sm font-medium whitespace-nowrap ${
                   asrStatus.installed
                     ? "text-greenink"
                     : asrStatus.error
@@ -407,7 +652,7 @@ export default function SettingsPage() {
               {!asrStatus.installed ? (
                 <button
                   type="button"
-                  className="btn-primary !py-1.5 text-xs"
+                  className="btn-primary !py-1.5 text-xs whitespace-nowrap"
                   disabled={asrStatus.downloading}
                   onClick={() => void onDownloadAsr()}
                 >
@@ -421,20 +666,20 @@ export default function SettingsPage() {
               ) : null}
               <button
                 type="button"
-                className="btn-quiet text-xs"
+                className="btn-quiet text-xs whitespace-nowrap"
                 aria-expanded={asrOpen}
                 onClick={() => setAsrOpen((value) => !value)}
               >
                 {asrOpen ? "Hide" : "Manage"}
               </button>
-            </>
+            </div>
           ) : (
             <span className="text-muted text-xs">Could not load ASR model status.</span>
           )}
-        </SettingRow>
+        </div>
         {asrOpen && asrStatus ? (
-          <div className="border-line space-y-3 border-t py-4 text-xs">
-            <p className="text-muted">
+          <div className="space-y-3 py-4 text-xs">
+            <p className="text-muted break-all">
               Provider: {asrStatus.provider} · {asrStatus.model_dir}
             </p>
             {asrStatus.downloading || asrStatus.installed ? (
@@ -454,59 +699,289 @@ export default function SettingsPage() {
         ) : null}
       </section>
 
-      <section className="panel px-5 py-2 sm:px-6" aria-label="Reading">
-        <h2 className="text-ink pt-3 text-base font-semibold">Reading</h2>
-        <SettingRow label="Font">
-          <select
-            className="input !w-auto !py-1.5 text-sm"
-            aria-label="Reading typeface"
-            value={readerPrefs.font}
-            onChange={(event) => {
-              const next = { ...readerPrefs, font: event.target.value as ReaderFont };
-              setReaderPrefs(next);
-              saveReaderPrefs(next);
-            }}
-          >
-            <option value="sans">Inter</option>
-            <option value="serif">Newsreader</option>
-          </select>
-        </SettingRow>
-        <SettingRow label="Text size">
-          <select
-            className="input !w-auto !py-1.5 text-sm"
-            aria-label="Reading text size"
-            value={readerPrefs.size}
-            onChange={(event) => {
-              const next = { ...readerPrefs, size: event.target.value as ReaderSize };
-              setReaderPrefs(next);
-              saveReaderPrefs(next);
-            }}
-          >
-            <option value="sm">Small</option>
-            <option value="md">Medium</option>
-            <option value="lg">Large</option>
-          </select>
+      <section className="panel px-4 py-4 sm:px-6" aria-labelledby="storage-title">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="storage-title" className="text-ink text-base font-semibold">
+            Storage
+          </h2>
           <button
             type="button"
             className="btn-quiet text-xs"
-            onClick={() => {
-              window.localStorage.removeItem("cg-reader-prefs");
-              setReaderPrefs(loadReaderPrefs());
-              pushToast({ message: "Reader preferences reset to defaults.", tone: "success" });
-            }}
+            aria-label="Refresh storage"
+            title="Refresh storage"
+            disabled={storageLoading}
+            onClick={() => void loadStorage()}
           >
-            <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            Reset
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${storageLoading ? "animate-spin" : ""}`}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            Refresh
           </button>
-        </SettingRow>
+        </div>
+
+        {storageError ? (
+          <div className="mt-3 space-y-2">
+            <ErrorBanner message={storageError} />
+            <button
+              type="button"
+              className="btn-quiet text-xs"
+              disabled={storageLoading}
+              onClick={() => void loadStorage()}
+            >
+              {storageLoading ? "Loading…" : "Try again"}
+            </button>
+          </div>
+        ) : null}
+
+        {storageLoading && !storage ? (
+          <p className="text-muted mt-3 flex items-center gap-2 text-xs">
+            <Spinner className="h-3.5 w-3.5" /> Loading storage…
+          </p>
+        ) : null}
+
+        {!storageLoading && !storage && !storageError ? (
+          <p className="text-muted mt-3 text-xs">No storage information available.</p>
+        ) : null}
+
+        {storage ? (
+          <div className="mt-3 space-y-4">
+            <div className="bg-surface2/60 border-line rounded-lg border p-3">
+              <p className="eyebrow">Data folder</p>
+              <p className="text-ink mt-1 font-mono text-xs break-all select-all">
+                {storage.paths.data_dir}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn-quiet text-xs whitespace-nowrap"
+                  onClick={() => void openStorageFolder("data")}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  Open folder
+                </button>
+                <button
+                  type="button"
+                  className="btn-quiet text-xs whitespace-nowrap"
+                  onClick={() => void copyPath("Data folder path", storage.paths.data_dir)}
+                >
+                  <Copy className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  Copy path
+                </button>
+              </div>
+            </div>
+
+            <ul className="space-y-1.5 text-xs" aria-label="Runtime paths">
+              {(
+                [
+                  ["Database file", storage.paths.db_path],
+                  ["LLM settings file", storage.paths.llm_settings_path],
+                  ["Logs folder", storage.paths.logs_dir],
+                  ["Models folder", storage.paths.models_dir],
+                ] as Array<[string, string]>
+              ).map(([label, path]) => (
+                <li
+                  key={label}
+                  className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-3"
+                >
+                  <span className="text-muted shrink-0">{label}</span>
+                  <span className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
+                    <code className="text-ink2 min-w-0 font-mono break-all select-all">
+                      {path}
+                    </code>
+                    <button
+                      type="button"
+                      className="btn-quiet text-[11px] whitespace-nowrap"
+                      aria-label={`Copy ${label} path`}
+                      onClick={() => void copyPath(`${label} path`, path)}
+                    >
+                      <Copy className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                      Copy
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            <dl className="divide-line border-line divide-y border-t text-sm" aria-label="Storage breakdown">
+              {(
+                [
+                  ["Database", storage.breakdown.database_bytes],
+                  ["Downloaded media", storage.breakdown.media_bytes],
+                  ["Speech recognition models", storage.breakdown.models_bytes],
+                  ["Generated artifacts", storage.breakdown.artifacts_bytes],
+                  ["Logs", storage.breakdown.logs_bytes],
+                ] as Array<[string, number]>
+              ).map(([label, value]) => (
+                <div key={label} className="flex items-center justify-between gap-3 py-1.5">
+                  <dt className="text-muted min-w-0">{label}</dt>
+                  <dd className="text-ink shrink-0 tabular-nums">{formatBytes(value)}</dd>
+                </div>
+              ))}
+              <div className="flex items-center justify-between gap-3 py-2 font-medium">
+                <dt className="text-ink">Total</dt>
+                <dd className="text-ink shrink-0 tabular-nums">
+                  {formatBytes(storage.breakdown.total_bytes)}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to="/"
+                className="btn-quiet text-xs whitespace-nowrap"
+                title="Open Library to export a course backup"
+              >
+                <Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                Export backup
+              </Link>
+              <button
+                type="button"
+                className="btn-quiet text-xs whitespace-nowrap"
+                onClick={() => setManageOpen(true)}
+              >
+                <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                Manage storage
+              </button>
+            </div>
+            <p className="text-muted text-xs leading-relaxed">
+              Backups are per course: open Library, choose a course menu, then Export → JSON
+              backup.
+            </p>
+
+            <p className="text-muted border-line border-t pt-3 text-xs leading-relaxed">
+              Courses, notes, progress, settings, and media stay on this machine. When you generate
+              content or use AI actions, the relevant transcripts, notes, questions, and prompts are
+              sent to your configured OpenCode Zen gateway. Local speech recognition and OCR run
+              on this machine.
+            </p>
+          </div>
+        ) : null}
       </section>
 
-      <section className="panel px-5 py-4 sm:px-6" aria-labelledby="system-title">
+      {manageOpen && storage ? (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setManageOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="manage-storage-title"
+            className="border-line bg-surface max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-t-xl border p-4 shadow-xl sm:rounded-xl sm:p-6"
+          >
+            <div className="border-line flex items-start justify-between gap-3 border-b pb-3">
+              <div className="min-w-0">
+                <h2 id="manage-storage-title" className="text-ink text-base font-semibold">
+                  Manage storage
+                </h2>
+                <p className="text-muted mt-1 text-xs">
+                  Total on disk: {formatBytes(storage.breakdown.total_bytes)}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn-quiet shrink-0 text-xs"
+                aria-label="Close"
+                title="Close"
+                onClick={() => setManageOpen(false)}
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="bg-surface2/60 border-line mt-3 rounded-lg border p-3 text-xs leading-relaxed">
+              <p className="text-ink2 flex items-center gap-1.5 font-medium">
+                <Check className="text-greenink h-3.5 w-3.5" aria-hidden="true" />
+                Personal data stays unless you delete a course
+              </p>
+              <p className="text-muted mt-1">
+                Courses, notes, quiz progress, bookmarks, highlights, flashcards, and settings are
+                stored in the database. The cleanups below only remove regenerable files.
+              </p>
+            </div>
+
+            <h3 className="text-ink mt-4 text-sm font-semibold">Course storage</h3>
+            {storage.courses.length === 0 ? (
+              <p className="text-muted mt-2 text-xs">No course files recorded yet.</p>
+            ) : (
+              <ul className="divide-line border-line mt-1 divide-y border-b" aria-label="Course storage">
+                {storage.courses.map((course) => (
+                  <li
+                    key={course.course_id}
+                    className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-ink text-sm font-medium break-words">{course.title}</p>
+                      <p className="text-muted mt-0.5 text-xs tabular-nums">
+                        Storage: {formatBytes(course.bytes)} · Media: {formatBytes(course.media_bytes)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-quiet shrink-0 text-xs whitespace-nowrap"
+                      aria-label={`Open folder for ${course.title}`}
+                      onClick={() => void openStorageFolder("course", course.course_id)}
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      Open folder
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <h3 className="text-ink mt-4 text-sm font-semibold">Clean up regenerable files</h3>
+            <ul className="divide-line border-line mt-1 divide-y border-b" aria-label="Cleanup actions">
+              <li className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                <div className="min-w-0">
+                  <p className="text-ink text-sm font-medium">Logs</p>
+                  <p className="text-muted mt-0.5 text-xs leading-relaxed">
+                    Application log files only. Safe to remove; new logs are written as the app
+                    runs. Course data and settings are not touched.
+                  </p>
+                </div>
+                <ConfirmButton
+                  label="Clear logs"
+                  confirmLabel="Confirm: clear logs"
+                  className="btn-danger-ghost shrink-0 text-xs whitespace-nowrap"
+                  onConfirm={() => runCleanup("logs")}
+                />
+              </li>
+              <li className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                <div className="min-w-0">
+                  <p className="text-ink text-sm font-medium">Generated artifacts</p>
+                  <p className="text-muted mt-0.5 text-xs leading-relaxed">
+                    Regenerable processing caches (transcripts, OCR text, and extracted material).
+                    Courses, notes, quiz progress, bookmarks, highlights, flashcards, and settings
+                    are not touched.
+                  </p>
+                </div>
+                <ConfirmButton
+                  label="Clear artifacts"
+                  confirmLabel="Confirm: clear artifacts"
+                  className="btn-danger-ghost shrink-0 text-xs whitespace-nowrap"
+                  onConfirm={() => runCleanup("artifacts")}
+                />
+              </li>
+            </ul>
+          </div>
+        </div>
+      ) : null}
+
+      <section className="panel px-4 py-4 sm:px-6" aria-labelledby="system-title">
         <h2 id="system-title" className="text-ink text-base font-semibold">
           System
         </h2>
         <div className="mt-3 space-y-2">
-          <div id="dependencies-section" className="border-line border-b pb-3" aria-labelledby="dependencies-title">
+          <div
+            id="dependencies-section"
+            className="border-line border-b pb-3"
+            aria-labelledby="dependencies-title"
+          >
             <div className="flex items-baseline justify-between gap-2">
               <h3 id="dependencies-title" className="text-ink text-sm font-semibold">
                 Dependencies
@@ -517,163 +992,33 @@ export default function SettingsPage() {
               <SetupCard embedded />
             </div>
           </div>
-          <CollapsibleSection title="Storage">
-            <div className="text-muted space-y-2 text-xs leading-relaxed">
-              <p>
-                Courses, notes, progress, and settings stay on this machine in{" "}
-                <code className="text-ink2">data/course.db</code> and{" "}
-                <code className="text-ink2">data/llm_settings.json</code> (gitignored). Downloaded
-                media, PDFs, and uploads live under <code className="text-ink2">data/</code>; logs
-                under <code className="text-ink2">data/logs/</code>.
-              </p>
-              <p className="text-ink2">
-                External processing: transcripts, notes, questions, and text you ask about are sent
-                to your configured OpenCode Zen gateway when you generate content or use AI
-                actions. Local ASR/OCR stay on this machine.
-              </p>
-            </div>
-          </CollapsibleSection>
-          <CollapsibleSection
-            title="Usage"
-            summary={usage ? `${formatTokens(totalTokens)} tokens` : undefined}
-            open={usageOpen}
-            onToggle={onToggleUsage}
-          >
-            <div className="space-y-3 pb-2 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-muted">Tokens used by builds and AI tasks.</span>
-                <button
-                  type="button"
-                  className="btn-quiet text-xs"
-                  disabled={usageLoading}
-                  onClick={() => void loadUsage()}
-                  title="Refresh usage"
-                >
-                  {usageLoading ? (
-                    <Spinner className="h-3.5 w-3.5" />
-                  ) : (
-                    <RefreshCw
-                      className="h-3.5 w-3.5"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                  )}
-                  Refresh
-                </button>
-              </div>
-              {usageError ? (
-                <div className="space-y-2">
-                  <ErrorBanner message={usageError} />
-                  <button
-                    type="button"
-                    className="btn-quiet text-xs"
-                    disabled={usageLoading}
-                    onClick={() => void loadUsage()}
-                  >
-                    {usageLoading ? "Loading…" : "Try again"}
-                  </button>
-                </div>
-              ) : null}
-              {usageLoading && !usage ? (
-                <p className="text-muted flex items-center gap-2 py-2">
-                  <Spinner className="h-3.5 w-3.5" /> Loading usage…
-                </p>
-              ) : null}
-              {!usage && !usageLoading && !usageError ? (
-                <p className="text-muted py-2">No usage data yet.</p>
-              ) : null}
-              {usage ? (
-                <>
-                  <div className="grid gap-2 sm:grid-cols-3">
-                    <div className="bg-surface2/60 rounded-lg p-3">
-                      <div className="text-muted flex items-center gap-1">
-                        <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" /> Total tokens
-                      </div>
-                      <p className="text-ink mt-1 text-lg font-semibold tabular-nums">
-                        {formatTokens(totalTokens)}
-                      </p>
-                    </div>
-                    <div className="bg-surface2/60 rounded-lg p-3">
-                      <div className="text-muted flex items-center gap-1">
-                        <Clock className="h-3.5 w-3.5" aria-hidden="true" /> Avg. build
-                      </div>
-                      <p className="text-ink mt-1 text-lg font-semibold tabular-nums">
-                        {formatBuildDuration(usage.avg_build_seconds)}
-                      </p>
-                    </div>
-                    <div className="bg-surface2/60 rounded-lg p-3">
-                      <div className="text-muted flex items-center gap-1">
-                        <Layers className="h-3.5 w-3.5" aria-hidden="true" /> Builds
-                      </div>
-                      <p className="text-ink mt-1 text-lg font-semibold tabular-nums">
-                        {formatTokens(usage.runs_counted)}
-                      </p>
-                    </div>
-                  </div>
-                  {usage.by_model.map((row) => (
-                    <div key={row.model} className="border-line flex items-center justify-between gap-2 border-b py-2 last:border-b-0">
-                      <span className="text-ink2 flex items-center gap-1.5 font-mono break-all">
-                        <Cpu className="text-muted h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        {row.model}
-                      </span>
-                      <span className="text-ink shrink-0 tabular-nums">
-                        {formatTokens(row.total_tokens)} tokens
-                      </span>
-                    </div>
-                  ))}
-                  {usage.by_model_task.length > 0 ? (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs">
-                        <caption className="text-muted pb-1 text-left font-medium">
-                          Usage by model and task
-                        </caption>
-                        <thead>
-                          <tr className="text-muted border-line border-b">
-                            <th scope="col" className="py-1.5 pr-2 font-medium">
-                              Model
-                            </th>
-                            <th scope="col" className="py-1.5 pr-2 font-medium">
-                              Task
-                            </th>
-                            <th scope="col" className="py-1.5 text-right font-medium">
-                              Total tokens
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-line divide-y">
-                          {usage.by_model_task.map((row) => (
-                            <tr key={`${row.model}:${row.task}`}>
-                              <td className="text-ink2 py-1.5 pr-2 font-mono break-all">
-                                {row.model}
-                              </td>
-                              <td className="text-ink2 py-1.5 pr-2">{row.task}</td>
-                              <td className="text-ink py-1.5 text-right tabular-nums">
-                                {formatTokens(row.total_tokens)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  ) : null}
-                  {usage.runs_counted === 0 ? (
-                    <p className="text-muted">No builds recorded yet.</p>
-                  ) : null}
-                </>
-              ) : null}
-            </div>
-          </CollapsibleSection>
-          <details className="border-line border-t pt-2">
+          <details className="border-line border-b pb-2">
             <summary className="text-muted hover:text-ink cursor-pointer text-xs font-medium">
-              <span className="inline-flex items-center gap-1">
-                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" /> Advanced
-              </span>
+              Diagnostics
             </summary>
-            <div className="text-muted mt-2 space-y-2 text-xs leading-relaxed">
+            <div className="text-muted mt-2 space-y-1.5 text-xs leading-relaxed">
               <p>
-                Environment key fallback: {status.env_key ? "present" : "not set"}. Environment
-                model: {status.env_model || "not set"}.
+                AI configuration: {status.configured ? "configured" : "not configured"} · API key:{" "}
+                {status.key_configured
+                  ? "saved"
+                  : status.env_key
+                    ? "environment"
+                    : "not set"}{" "}
+                · Model: {initialModel || status.env_model || "not set"} · Thinking:{" "}
+                {initialThinking}
               </p>
+              <p>
+                Environment key: {status.env_key ? "present" : "not set"} · Environment model:{" "}
+                {status.env_model || "not set"}.
+              </p>
+              {storage ? (
+                <p className="break-all">
+                  Runtime paths: data {storage.paths.data_dir} · database {storage.paths.db_path} ·
+                  logs {storage.paths.logs_dir} · models {storage.paths.models_dir}
+                </p>
+              ) : (
+                <p>Runtime paths load with Storage.</p>
+              )}
             </div>
           </details>
         </div>

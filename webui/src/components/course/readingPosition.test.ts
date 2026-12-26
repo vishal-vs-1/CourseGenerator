@@ -15,6 +15,8 @@ import {
   readReadingPosition,
   readReadingPositions,
   scrollTopForSection,
+  TOPIC_READ_EVENT,
+  topicReadChange,
   writeReadingPosition,
   writeReadingPositionDetail,
 } from "./readingPosition";
@@ -136,6 +138,12 @@ describe("readingPosition helpers", () => {
     expect(located).toEqual({ sectionId: "note-section-1", sectionIndex: 1, sectionRatio: 0.6 });
     expect(scrollTopForSection({ top: 500, height: 200 }, 0.6, 999)).toBe(620);
     expect(scrollTopForSection(null, 0.5, 300)).toBe(300);
+  });
+
+  it("builds topic read-change event payloads", () => {
+    expect(TOPIC_READ_EVENT).toBe("cg:topic-read-changed");
+    expect(topicReadChange("t1", true)).toEqual({ topicId: "t1", read: true });
+    expect(topicReadChange("t1", false)).toEqual({ topicId: "t1", read: false });
   });
 
   it("omits the section anchor while scrolled above the first note section", () => {

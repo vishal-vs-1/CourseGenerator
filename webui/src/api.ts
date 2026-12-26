@@ -9,12 +9,16 @@ import type {
   CourseDetail,
   CourseProgress,
   CourseSummary,
+  DuplicateTopicGroup,
   MistakesPayload,
   PersonalNotePayload,
   CoveragePayload,
+  CoverageTopicDetail,
   Flashcard,
   FlashcardsPayload,
   Highlight,
+  MergePreview,
+  MergeTopicOptions,
   Note,
   NotesPayload,
   PdfInspectPayload,
@@ -30,6 +34,7 @@ import type {
   SessionResults,
   SettingsStatus,
   SourceItem,
+  StorageInfo,
   TopicReferencesPayload,
   UsageSummary,
   SetupItem,
@@ -72,6 +77,8 @@ export interface SessionCreateOptions {
   mode?: "all" | "missed" | "unseen";
   questionIds?: string[];
   timerSeconds?: number;
+  shuffleQuestions?: boolean;
+  shuffleAnswers?: boolean;
 }
 
 /**
@@ -163,6 +170,10 @@ export const api = {
       visual_enabled: visualEnabled,
     }),
   getCourse: (id: string) => request<CourseDetail>(`/api/courses/${id}`),
+  getDuplicateTopics: (courseId: string) =>
+    request<{ groups: DuplicateTopicGroup[] }>(
+      `/api/courses/${courseId}/duplicate-topics`,
+    ),
   updateCourse: (courseId: string, body: CourseUpdateInput) =>
     json<{
       course: {
@@ -376,6 +387,12 @@ export const api = {
     if (options?.mode && options.mode !== "all") body.mode = options.mode;
     if (options?.questionIds?.length) body.question_ids = options.questionIds;
     if (options?.timerSeconds) body.timer_seconds = options.timerSeconds;
+    if (options?.shuffleQuestions !== undefined) {
+      body.shuffle_questions = options.shuffleQuestions;
+    }
+    if (options?.shuffleAnswers !== undefined) {
+      body.shuffle_answers = options.shuffleAnswers;
+    }
     return json<{
       session_id: string;
       seed: number;
@@ -390,7 +407,7 @@ export const api = {
     answers: Record<string, string>,
     options?: DraftSaveOptions,
   ) =>
-    json<{ ok: boolean }>(`/api/sessions/${sessionId}/draft`, {
+    json<{ ok: boolean; locked?: boolean }>(`/api/sessions/${sessionId}/draft`, {
       answers,
       ...(options?.current_index !== undefined
         ? { current_index: options.current_index }
@@ -459,6 +476,10 @@ export const api = {
   /* Coverage + curation */
   getCoverage: (courseId: string) =>
     request<CoveragePayload>(`/api/courses/${courseId}/coverage`),
+  getCoverageTopic: (courseId: string, topicId: string) =>
+    request<CoverageTopicDetail>(
+      `/api/courses/${courseId}/coverage/topic/${topicId}`,
+    ),
   updateTopic: (courseId: string, topicId: string, body: TopicUpdateInput) =>
     json<{ topic: { id: string; title: string; summary: string } }>(
       `/api/courses/${courseId}/topics/${topicId}`,
@@ -470,11 +491,34 @@ export const api = {
       `/api/courses/${courseId}/topics/reorder`,
       { topic_ids: topicIds },
     ),
-  mergeTopics: (courseId: string, sourceTopicId: string, targetTopicId: string) =>
-    json<{ topic_id: string }>(`/api/courses/${courseId}/topics/merge`, {
+  previewTopicMerge: (
+    courseId: string,
+    sourceTopicId: string,
+    targetTopicId: string,
+  ) =>
+    json<MergePreview>(`/api/courses/${courseId}/topics/merge/preview`, {
       source_topic_id: sourceTopicId,
       target_topic_id: targetTopicId,
     }),
+  mergeTopics: (
+    courseId: string,
+    sourceTopicId: string,
+    targetTopicId: string,
+    options?: MergeTopicOptions,
+  ) =>
+    json<{ topic_id: string; merge_id?: string }>(
+      `/api/courses/${courseId}/topics/merge`,
+      {
+        source_topic_id: sourceTopicId,
+        target_topic_id: targetTopicId,
+        ...(options ?? {}),
+      },
+    ),
+  undoTopicMerge: (courseId: string, mergeId: string) =>
+    json<{ ok: boolean }>(
+      `/api/courses/${courseId}/topics/merge/${mergeId}/undo`,
+      {},
+    ),
   deleteTopic: (courseId: string, topicId: string) =>
     request<{ ok: boolean }>(`/api/courses/${courseId}/topics/${topicId}`, {
       method: "DELETE",
@@ -526,6 +570,25 @@ export const api = {
     if (opts?.limit) params.set("limit", String(opts.limit));
     return request<SearchResponse>(`/api/search?${params.toString()}`);
   },
+
+  /* Storage */
+  getStorage: () => request<StorageInfo>("/api/storage"),
+  openStorageFolder: (
+    target: "data" | "models" | "logs" | "course",
+    courseId?: string,
+  ) =>
+    json<{ ok: boolean; path: string }>("/api/storage/open", {
+      target,
+      ...(courseId !== undefined ? { course_id: courseId } : {}),
+    }),
+  cleanupStorage: (
+    target: "logs" | "media" | "artifacts",
+    courseId?: string,
+  ) =>
+    json<{ freed_bytes: number }>("/api/storage/cleanup", {
+      target,
+      ...(courseId !== undefined ? { course_id: courseId } : {}),
+    }),
 
   /* Settings */
   getSettings: () => request<SettingsStatus>("/api/settings"),

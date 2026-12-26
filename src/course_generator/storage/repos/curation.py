@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Sequence
 from typing import Any
 
 from ...domain.enums import QuestionType
 from ...domain.models import (
+    CourseTopic,
     Note,
     NoteExample,
     NoteSection,
@@ -17,12 +19,436 @@ from ...domain.models import (
 )
 from ...llm.prompts import PROMPT_VERSION
 from ..db import Database
-from .common import new_id, utcnow
+from .common import _citation_to_json, new_id, utcnow
 from .notes import NotesRepository
 from .questions import QuestionRepository
 from .topics import TopicRepository
 
 _UNSET: Any = object()
+_CONTENT_MODES = frozenset({"combine", "keep_source", "keep_target"})
+_PERSONAL_NOTES_MODES = frozenset({"preserve_both", "keep_source", "keep_target"})
+# Visible boundary between two preserved personal notes; never silently join text.
+_PERSONAL_NOTE_SEPARATOR = "\n\n---\n\n"
+
+
+def _normalize_key(text: str) -> str:
+    """Return a whitespace/case-insensitive identity for merge deduplication."""
+    return " ".join(str(text).split()).casefold()
+
+
+def _combine_summary(target: str, source: str) -> str:
+    """Combine two lesson summaries without discarding distinct user content."""
+    left = target.strip()
+    right = source.strip()
+    if not left:
+        return right
+    if not right:
+        return left
+    left_key = _normalize_key(left)
+    right_key = _normalize_key(right)
+    if left_key == right_key or right_key in left_key:
+        return left
+    if left_key in right_key:
+        return right
+    return f"{left}\n\n{right}"
+
+
+def _dedupe_texts(target: Sequence[str], source: Sequence[str]) -> list[str]:
+    """Preserve target order then append source strings not already present."""
+    result: list[str] = []
+    seen: set[str] = set()
+    for raw in (*target, *source):
+        text = str(raw).strip()
+        key = _normalize_key(text)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        result.append(text)
+    return result
+
+
+def _dedupe_sections(
+    target: Sequence[dict[str, str]], source: Sequence[dict[str, str]]
+) -> list[dict[str, str]]:
+    """Merge lesson sections, deduplicating on heading + body text."""
+    result: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in (*target, *source):
+        heading = str(item.get("heading", "")).strip()
+        body = str(item.get("body", ""))
+        key = (_normalize_key(heading), _normalize_key(body))
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append({"heading": heading, "body": body})
+    return result
+
+
+def _dedupe_examples(
+    target: Sequence[dict[str, str]], source: Sequence[dict[str, str]]
+) -> list[dict[str, str]]:
+    """Merge worked examples, deduplicating on title + body text."""
+    result: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in (*target, *source):
+        title = str(item.get("title", "")).strip()
+        body = str(item.get("body", ""))
+        key = (_normalize_key(title), _normalize_key(body))
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append({"title": title, "body": body})
+    return result
+
+
+def _merge_gaps(target: dict[str, list[str]], source: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Merge per-source gap lists while deduplicating identical entries."""
+    merged: dict[str, list[str]] = {}
+    for raw_key, values in (*target.items(), *source.items()):
+        key = str(raw_key)
+        existing = merged.setdefault(key, [])
+        for value in values or []:
+            text = str(value)
+            if _normalize_key(text) not in {_normalize_key(item) for item in existing}:
+                existing.append(text)
+    return merged
+
+
+def _dedupe_timestamps(target: Sequence[Any], source: Sequence[Any]) -> list[Any]:
+    """Merge timestamp dictionaries, keeping one copy of identical entries."""
+    result: list[Any] = []
+    seen: set[str] = set()
+    for item in (*target, *source):
+        marker = json.dumps(item, sort_keys=True, ensure_ascii=False)
+        if marker in seen:
+            continue
+        seen.add(marker)
+        result.append(item)
+    return result
+
+
+def _parse_note_row(row: sqlite3.Row) -> dict[str, Any]:
+    """Decode one raw ``notes`` row into merge-friendly payload fields."""
+    sections_raw = json.loads(row["sections_json"] or "[]")
+    examples_raw = json.loads(row["examples_json"] or "[]")
+    return {
+        "id": str(row["id"]),
+        "summary": str(row["summary"] or ""),
+        "key_points": [str(item) for item in json.loads(row["key_points_json"] or "[]")],
+        "diagram": json.loads(row["diagram_json"]) if row["diagram_json"] else None,
+        "gaps": json.loads(row["gaps_json"] or "{}") or {},
+        "timestamps": json.loads(row["timestamps_json"] or "[]") or [],
+        "sections": [
+            {"heading": str(item.get("heading", "")), "body": str(item.get("body", ""))}
+            for item in sections_raw
+            if isinstance(item, dict)
+        ],
+        "examples": [
+            {"title": str(item.get("title", "")), "body": str(item.get("body", ""))}
+            for item in examples_raw
+            if isinstance(item, dict)
+        ],
+        "prompt_version": str(row["prompt_version"]),
+        "created_at": str(row["created_at"]),
+        "edited_at": row["edited_at"],
+    }
+
+
+def _choose_note_payload(
+    target: dict[str, Any] | None,
+    source: dict[str, Any] | None,
+    mode: str,
+) -> dict[str, Any] | None:
+    """Resolve the surviving lesson note for combine/keep modes.
+
+    Chosen-side modes fall back to the other topic's note when the chosen
+    topic has no note, so a merge never drops the only authored lesson note.
+    """
+    if target is None and source is None:
+        return None
+    if mode == "keep_source":
+        selected = source if source is not None else target
+        return dict(selected) if selected is not None else None
+    if mode == "keep_target":
+        selected = target if target is not None else source
+        return dict(selected) if selected is not None else None
+    if target is None:
+        return dict(source) if source is not None else None
+    if source is None:
+        return dict(target)
+    merged = dict(target)
+    merged["summary"] = _combine_summary(str(target["summary"]), str(source["summary"]))
+    merged["key_points"] = _dedupe_texts(target["key_points"], source["key_points"])
+    merged["sections"] = _dedupe_sections(target["sections"], source["sections"])
+    merged["examples"] = _dedupe_examples(target["examples"], source["examples"])
+    merged["diagram"] = target["diagram"] if target["diagram"] is not None else source["diagram"]
+    merged["gaps"] = _merge_gaps(target["gaps"], source["gaps"])
+    merged["timestamps"] = _dedupe_timestamps(target["timestamps"], source["timestamps"])
+    # Any manual edit on either side keeps the merged note protected from
+    # incremental regeneration overwriting user-authored content.
+    merged["edited_at"] = utcnow() if (target["edited_at"] or source["edited_at"]) else None
+    return merged
+
+
+def _choose_personal_note(
+    target_row: sqlite3.Row | None,
+    source_row: sqlite3.Row | None,
+    mode: str,
+) -> tuple[str, str] | None:
+    """Resolve the merged personal note content and updated timestamp."""
+    target_content = str(target_row["content"]) if target_row is not None else ""
+    target_updated = str(target_row["updated_at"]) if target_row is not None else ""
+    source_content = str(source_row["content"]) if source_row is not None else ""
+    source_updated = str(source_row["updated_at"]) if source_row is not None else ""
+
+    if mode == "preserve_both":
+        if target_content.strip() and source_content.strip():
+            if _normalize_key(target_content) == _normalize_key(source_content):
+                return target_content, max(target_updated, source_updated)
+            combined = (
+                f"{target_content.rstrip()}{_PERSONAL_NOTE_SEPARATOR}{source_content.lstrip()}"
+            )
+            return combined, utcnow()
+        if target_content.strip():
+            return target_content, target_updated
+        if source_content.strip():
+            return source_content, source_updated
+        if target_row is not None:
+            return target_content, target_updated
+        if source_row is not None:
+            return source_content, source_updated
+        return None
+
+    chosen_row = source_row if mode == "keep_source" else target_row
+    chosen_content = source_content if mode == "keep_source" else target_content
+    chosen_updated = source_updated if mode == "keep_source" else target_updated
+    other_row = target_row if mode == "keep_source" else source_row
+    other_content = target_content if mode == "keep_source" else source_content
+    other_updated = target_updated if mode == "keep_source" else source_updated
+    if chosen_row is not None and chosen_content.strip():
+        return chosen_content, chosen_updated
+    if other_row is not None and other_content.strip():
+        return other_content, other_updated
+    if chosen_row is not None:
+        return chosen_content, chosen_updated
+    if other_row is not None:
+        return other_content, other_updated
+    return None
+
+
+def _insert_note_row(conn: sqlite3.Connection, topic_id: str, payload: dict[str, Any]) -> None:
+    """Insert one resolved lesson note row for the surviving target topic."""
+    conn.execute(
+        "INSERT INTO notes"
+        " (id, topic_id, summary, key_points_json, diagram_json, gaps_json,"
+        "  timestamps_json, sections_json, examples_json, prompt_version,"
+        "  created_at, edited_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            str(payload.get("id") or new_id("note")),
+            topic_id,
+            str(payload.get("summary") or ""),
+            json.dumps(list(payload.get("key_points") or [])),
+            json.dumps(payload["diagram"]) if payload.get("diagram") else None,
+            json.dumps(payload.get("gaps") or {}),
+            json.dumps(list(payload.get("timestamps") or [])),
+            json.dumps(list(payload.get("sections") or [])),
+            json.dumps(list(payload.get("examples") or [])),
+            str(payload.get("prompt_version") or PROMPT_VERSION),
+            str(payload.get("created_at") or utcnow()),
+            payload.get("edited_at"),
+        ),
+    )
+
+
+def _fetch_rows(
+    conn: sqlite3.Connection, sql: str, params: Sequence[Any] = ()
+) -> list[dict[str, Any]]:
+    """Fetch rows as plain dicts suitable for JSON snapshot storage."""
+    return [dict(row) for row in conn.execute(sql, params).fetchall()]
+
+
+def _insert_dict_row(conn: sqlite3.Connection, table: str, row: dict[str, Any]) -> None:
+    """Insert one snapshot row using its recorded column names."""
+    columns = list(row.keys())
+    placeholders = ", ".join("?" for _ in columns)
+    conn.execute(
+        f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders})",
+        [row[column] for column in columns],
+    )
+
+
+def _update_dict_row(
+    conn: sqlite3.Connection, table: str, row: dict[str, Any], key_column: str
+) -> None:
+    """Update one snapshot row by key using its recorded column names."""
+    columns = [column for column in row if column != key_column]
+    assignments = ", ".join(f"{column} = ?" for column in columns)
+    conn.execute(
+        f"UPDATE {table} SET {assignments} WHERE {key_column} = ?",
+        [row[column] for column in columns] + [row[key_column]],
+    )
+
+
+def _restore_row(
+    conn: sqlite3.Connection, table: str, row: dict[str, Any], key_column: str = "id"
+) -> None:
+    """Insert or update one snapshot row without REPLACE cascading deletes."""
+    exists = conn.execute(
+        f"SELECT 1 FROM {table} WHERE {key_column} = ?", (row[key_column],)
+    ).fetchone()
+    if exists is None:
+        _insert_dict_row(conn, table, row)
+    else:
+        _update_dict_row(conn, table, row, key_column)
+
+
+def _snapshot_merge_state(
+    conn: sqlite3.Connection, course_id: str, source_id: str, target_id: str
+) -> dict[str, Any]:
+    """Capture every row a topic merge can touch so undo can restore it."""
+    source_and_target = (source_id, target_id)
+    questions = _fetch_rows(
+        conn,
+        "SELECT * FROM questions"
+        " WHERE course_id = ? AND topic_id IN (?, ?) ORDER BY created_at, rowid",
+        (course_id, *source_and_target),
+    )
+    question_ids = [str(row["id"]) for row in questions]
+    question_stats: list[dict[str, Any]] = []
+    if question_ids:
+        placeholders = ", ".join("?" for _ in question_ids)
+        question_stats = _fetch_rows(
+            conn,
+            f"SELECT * FROM question_stats WHERE question_id IN ({placeholders})",
+            tuple(question_ids),
+        )
+    return {
+        "topics": _fetch_rows(
+            conn,
+            "SELECT * FROM topics WHERE course_id = ? AND id IN (?, ?) ORDER BY position, rowid",
+            (course_id, *source_and_target),
+        ),
+        "topic_positions": _fetch_rows(
+            conn,
+            "SELECT id, position FROM topics WHERE course_id = ? ORDER BY position, rowid",
+            (course_id,),
+        ),
+        "topic_subtopics": _fetch_rows(
+            conn,
+            "SELECT * FROM topic_subtopics WHERE topic_id IN (?, ?) ORDER BY topic_id, rowid",
+            source_and_target,
+        ),
+        "notes": _fetch_rows(
+            conn,
+            "SELECT * FROM notes WHERE topic_id IN (?, ?) ORDER BY topic_id, rowid",
+            source_and_target,
+        ),
+        "questions": questions,
+        "question_stats": question_stats,
+        "highlights": _fetch_rows(
+            conn,
+            "SELECT * FROM highlights WHERE course_id = ? AND topic_id IN (?, ?)"
+            " ORDER BY created_at, rowid",
+            (course_id, *source_and_target),
+        ),
+        "bookmarks": _fetch_rows(
+            conn,
+            "SELECT * FROM bookmarks WHERE course_id = ? AND topic_id IN (?, ?)",
+            (course_id, *source_and_target),
+        ),
+        "topic_views": _fetch_rows(
+            conn,
+            "SELECT * FROM topic_views WHERE topic_id IN (?, ?)",
+            source_and_target,
+        ),
+        "topic_completions": _fetch_rows(
+            conn,
+            "SELECT * FROM topic_completions WHERE topic_id IN (?, ?)",
+            source_and_target,
+        ),
+        "topic_personal_notes": _fetch_rows(
+            conn,
+            "SELECT * FROM topic_personal_notes WHERE topic_id IN (?, ?)",
+            source_and_target,
+        ),
+        "custom_flashcards": _fetch_rows(
+            conn,
+            "SELECT * FROM custom_flashcards WHERE course_id = ? AND topic_id IN (?, ?)"
+            " ORDER BY created_at, rowid",
+            (course_id, *source_and_target),
+        ),
+        "chat_threads": _fetch_rows(
+            conn,
+            "SELECT * FROM chat_threads WHERE course_id = ? AND topic_id IN (?, ?)"
+            " ORDER BY created_at, rowid",
+            (course_id, *source_and_target),
+        ),
+        "topic_pending_work": _fetch_rows(
+            conn,
+            "SELECT * FROM topic_pending_work WHERE topic_id IN (?, ?)",
+            source_and_target,
+        ),
+    }
+
+
+def _restore_merge_snapshot(
+    conn: sqlite3.Connection, course_id: str, snapshot: dict[str, Any]
+) -> None:
+    """Restore a pre-merge snapshot atomically inside the caller's transaction."""
+    topic_ids = tuple(str(row["id"]) for row in snapshot.get("topics", []) if isinstance(row, dict))
+    if not topic_ids:
+        return
+    # Topics must exist before dependent notes/subtopics are reinserted.
+    for row in snapshot.get("topics", []):
+        _restore_row(conn, "topics", row)
+    for topic_id in topic_ids:
+        conn.execute("DELETE FROM topic_subtopics WHERE topic_id = ?", (topic_id,))
+    for row in snapshot.get("topic_subtopics", []):
+        _insert_dict_row(conn, "topic_subtopics", row)
+
+    for topic_id in topic_ids:
+        conn.execute("DELETE FROM notes WHERE topic_id = ?", (topic_id,))
+    for row in snapshot.get("notes", []):
+        _insert_dict_row(conn, "notes", row)
+
+    for row in snapshot.get("questions", []):
+        _restore_row(conn, "questions", row)
+    for row in snapshot.get("question_stats", []):
+        _restore_row(conn, "question_stats", row, key_column="question_id")
+
+    for row in snapshot.get("highlights", []):
+        _restore_row(conn, "highlights", row)
+    for row in snapshot.get("custom_flashcards", []):
+        _restore_row(conn, "custom_flashcards", row)
+    for row in snapshot.get("chat_threads", []):
+        _restore_row(conn, "chat_threads", row)
+
+    for topic_id in topic_ids:
+        conn.execute(
+            "DELETE FROM bookmarks WHERE course_id = ? AND topic_id = ?",
+            (course_id, topic_id),
+        )
+        conn.execute("DELETE FROM topic_views WHERE topic_id = ?", (topic_id,))
+        conn.execute("DELETE FROM topic_completions WHERE topic_id = ?", (topic_id,))
+        conn.execute("DELETE FROM topic_personal_notes WHERE topic_id = ?", (topic_id,))
+        conn.execute("DELETE FROM topic_pending_work WHERE topic_id = ?", (topic_id,))
+    for row in snapshot.get("bookmarks", []):
+        _insert_dict_row(conn, "bookmarks", row)
+    for row in snapshot.get("topic_views", []):
+        _insert_dict_row(conn, "topic_views", row)
+    for row in snapshot.get("topic_completions", []):
+        _insert_dict_row(conn, "topic_completions", row)
+    for row in snapshot.get("topic_personal_notes", []):
+        _insert_dict_row(conn, "topic_personal_notes", row)
+    for row in snapshot.get("topic_pending_work", []):
+        _insert_dict_row(conn, "topic_pending_work", row)
+
+    for row in snapshot.get("topic_positions", []):
+        conn.execute(
+            "UPDATE topics SET position = ? WHERE id = ? AND course_id = ?",
+            (row["position"], row["id"], course_id),
+        )
 
 
 class CurationRepository:
@@ -40,6 +466,91 @@ class CurationRepository:
             if topic.id == topic_id:
                 return topic
         raise LookupError(f"topic not found in course: {topic_id}")
+
+    def _merge_pair(
+        self, course_id: str, source_topic_id: str, target_topic_id: str
+    ) -> tuple[list[CourseTopic], CourseTopic, CourseTopic]:
+        """Validate merge endpoints and return the outline, source, and target."""
+        if source_topic_id == target_topic_id:
+            raise ValueError("cannot merge a topic into itself")
+        topics = self._topics.course_topics(course_id)
+        by_id = {topic.id: topic for topic in topics}
+        source = by_id.get(source_topic_id)
+        target = by_id.get(target_topic_id)
+        if source is None:
+            raise LookupError(f"topic not found in course: {source_topic_id}")
+        if target is None:
+            raise LookupError(f"topic not found in course: {target_topic_id}")
+        return topics, source, target
+
+    def _merge_topic_summary(self, course_id: str, topic: CourseTopic) -> dict[str, Any]:
+        """Collect read-only merge preview counts and note metadata for one topic."""
+        note_row = self._db.query_one(
+            "SELECT summary, sections_json FROM notes WHERE topic_id = ?", (topic.id,)
+        )
+        note_summary: str | None = None
+        note_section_count = 0
+        if note_row is not None:
+            raw_summary = note_row["summary"]
+            note_summary = str(raw_summary) if raw_summary is not None else None
+            try:
+                sections = json.loads(note_row["sections_json"] or "[]")
+            except ValueError:
+                sections = []
+            note_section_count = len(sections) if isinstance(sections, list) else 0
+        personal_row = self._db.query_one(
+            "SELECT content FROM topic_personal_notes WHERE topic_id = ?", (topic.id,)
+        )
+        personal_note = str(personal_row["content"]) if personal_row is not None else ""
+        questions_row = self._db.query_one(
+            "SELECT COUNT(*) AS n FROM questions WHERE course_id = ? AND topic_id = ?",
+            (course_id, topic.id),
+        )
+        bookmarks_row = self._db.query_one(
+            "SELECT COUNT(*) AS n FROM bookmarks WHERE course_id = ? AND topic_id = ?",
+            (course_id, topic.id),
+        )
+        highlights_row = self._db.query_one(
+            "SELECT COUNT(*) AS n FROM highlights WHERE course_id = ? AND topic_id = ?",
+            (course_id, topic.id),
+        )
+        views_row = self._db.query_one(
+            "SELECT COUNT(*) AS n FROM topic_views WHERE topic_id = ?", (topic.id,)
+        )
+        return {
+            "id": topic.id,
+            "title": topic.title,
+            "note_summary": note_summary,
+            "note_section_count": note_section_count,
+            "personal_note": personal_note,
+            "questions_count": int(questions_row["n"]) if questions_row else 0,
+            "bookmarks_count": int(bookmarks_row["n"]) if bookmarks_row else 0,
+            "highlights_count": int(highlights_row["n"]) if highlights_row else 0,
+            "views_count": int(views_row["n"]) if views_row else 0,
+        }
+
+    def preview_merge(
+        self, course_id: str, source_topic_id: str, target_topic_id: str
+    ) -> dict[str, dict[str, Any]]:
+        """Return impact counts for both topics without writing anything.
+
+        Args:
+            course_id: Owning course id.
+            source_topic_id: Topic that would be folded into the target.
+            target_topic_id: Topic that would survive the merge.
+
+        Returns:
+            ``{"source": {...}, "target": {...}}`` preview payloads.
+
+        Raises:
+            ValueError: Source and target are the same topic.
+            LookupError: Either topic is not part of the course.
+        """
+        _, source, target = self._merge_pair(course_id, source_topic_id, target_topic_id)
+        return {
+            "source": self._merge_topic_summary(course_id, source),
+            "target": self._merge_topic_summary(course_id, target),
+        }
 
     def update_topic(
         self,
@@ -89,23 +600,88 @@ class CurationRepository:
                     (index, str(row["id"])),
                 )
 
-    def merge_topics(self, course_id: str, source_topic_id: str, target_topic_id: str) -> str:
-        """Fold source into target (subtopics, questions, note, history) and delete source.
+    def _replace_topic_subtopics(
+        self, conn: sqlite3.Connection, topic_id: str, subtopics: Sequence[Subtopic]
+    ) -> None:
+        """Replace target subtopics inside the caller's merge transaction."""
+        conn.execute("DELETE FROM topic_subtopics WHERE topic_id = ?", (topic_id,))
+        conn.executemany(
+            "INSERT INTO topic_subtopics"
+            " (id, topic_id, text, covered_by_json, refs_json)"
+            " VALUES (?, ?, ?, ?, ?)",
+            [
+                (
+                    new_id("sub"),
+                    topic_id,
+                    subtopic.text,
+                    json.dumps(list(subtopic.covered_by)),
+                    json.dumps([_citation_to_json(ref) for ref in subtopic.refs]),
+                )
+                for subtopic in subtopics
+            ],
+        )
 
-        Learner history attached to source topic ids (views, completions,
-        personal notes, custom flashcards) transfers to the target before the
-        source row is deleted; existing target rows are merged or preserved.
+    def merge_topics(
+        self,
+        course_id: str,
+        source_topic_id: str,
+        target_topic_id: str,
+        *,
+        content_mode: str = "combine",
+        personal_notes_mode: str = "preserve_both",
+    ) -> str:
+        """Fold source into target and return the surviving topic id.
+
+        Kept as a string-returning convenience wrapper for existing callers;
+        the API uses :meth:`merge_topics_with_snapshot` to also receive the
+        undo snapshot id.
         """
-        if source_topic_id == target_topic_id:
-            raise ValueError("cannot merge a topic into itself")
-        topics = self._topics.course_topics(course_id)
-        by_id = {topic.id: topic for topic in topics}
-        source = by_id.get(source_topic_id)
-        target = by_id.get(target_topic_id)
-        if source is None:
-            raise LookupError(f"topic not found in course: {source_topic_id}")
-        if target is None:
-            raise LookupError(f"topic not found in course: {target_topic_id}")
+        result = self.merge_topics_with_snapshot(
+            course_id,
+            source_topic_id,
+            target_topic_id,
+            content_mode=content_mode,
+            personal_notes_mode=personal_notes_mode,
+        )
+        return result["topic_id"]
+
+    def merge_topics_with_snapshot(
+        self,
+        course_id: str,
+        source_topic_id: str,
+        target_topic_id: str,
+        *,
+        content_mode: str = "combine",
+        personal_notes_mode: str = "preserve_both",
+    ) -> dict[str, str]:
+        """Merge source into target atomically and return topic + snapshot ids.
+
+        All reads for the snapshot and every write (questions, notes,
+        highlights, bookmarks, views, completions, personal notes, custom
+        flashcards, subtopics, deletion, positions) happen in one SQLite
+        transaction so any failure rolls the whole merge back.
+
+        Args:
+            course_id: Owning course id.
+            source_topic_id: Topic folded into the target and deleted.
+            target_topic_id: Surviving topic id.
+            content_mode: Lesson note strategy: combine, keep_source, or
+                keep_target.
+            personal_notes_mode: Personal note strategy: preserve_both,
+                keep_source, or keep_target.
+
+        Returns:
+            ``{"topic_id": <target>, "merge_id": <snapshot id>}``.
+
+        Raises:
+            ValueError: Self-merge or unknown content mode.
+            LookupError: Either topic is missing from the course.
+        """
+        if content_mode not in _CONTENT_MODES:
+            raise ValueError(f"invalid content_mode: {content_mode}")
+        if personal_notes_mode not in _PERSONAL_NOTES_MODES:
+            raise ValueError(f"invalid personal_notes_mode: {personal_notes_mode}")
+        topics, source, target = self._merge_pair(course_id, source_topic_id, target_topic_id)
 
         merged_order: list[str] = []
         merged_data: dict[str, tuple[list[str], list[str], list[SourceCitation]]] = {}
@@ -139,23 +715,72 @@ class CurationRepository:
         ]
 
         with self._db.transaction() as conn:
+            snapshot = _snapshot_merge_state(conn, course_id, source_topic_id, target_topic_id)
+            merge_id = new_id("merge")
+            conn.execute(
+                "INSERT INTO topic_merge_snapshots"
+                " (id, course_id, source_topic_id, target_topic_id, snapshot_json, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    merge_id,
+                    course_id,
+                    source_topic_id,
+                    target_topic_id,
+                    json.dumps(snapshot, ensure_ascii=False),
+                    utcnow(),
+                ),
+            )
             conn.execute(
                 "UPDATE questions SET topic_id = ? WHERE course_id = ? AND topic_id = ?",
                 (target_topic_id, course_id, source_topic_id),
             )
-            target_note = conn.execute(
-                "SELECT id FROM notes WHERE topic_id = ?", (target_topic_id,)
+            target_note_row = conn.execute(
+                "SELECT * FROM notes WHERE topic_id = ?", (target_topic_id,)
             ).fetchone()
-            if target_note is None:
-                conn.execute(
-                    "UPDATE notes SET topic_id = ? WHERE topic_id = ?",
-                    (target_topic_id, source_topic_id),
-                )
-            else:
-                conn.execute("DELETE FROM notes WHERE topic_id = ?", (source_topic_id,))
+            source_note_row = conn.execute(
+                "SELECT * FROM notes WHERE topic_id = ?", (source_topic_id,)
+            ).fetchone()
+            target_payload = (
+                _parse_note_row(target_note_row) if target_note_row is not None else None
+            )
+            source_payload = (
+                _parse_note_row(source_note_row) if source_note_row is not None else None
+            )
+            note_payload = _choose_note_payload(target_payload, source_payload, content_mode)
             conn.execute(
-                "UPDATE highlights SET topic_id = ? WHERE topic_id = ?",
-                (target_topic_id, source_topic_id),
+                "DELETE FROM notes WHERE topic_id IN (?, ?)",
+                (source_topic_id, target_topic_id),
+            )
+            if note_payload is not None:
+                _insert_note_row(conn, target_topic_id, note_payload)
+
+            target_personal = conn.execute(
+                "SELECT * FROM topic_personal_notes WHERE topic_id = ?", (target_topic_id,)
+            ).fetchone()
+            source_personal = conn.execute(
+                "SELECT * FROM topic_personal_notes WHERE topic_id = ?", (source_topic_id,)
+            ).fetchone()
+            resolved_personal = _choose_personal_note(
+                target_personal, source_personal, personal_notes_mode
+            )
+            conn.execute(
+                "DELETE FROM topic_personal_notes WHERE topic_id IN (?, ?)",
+                (source_topic_id, target_topic_id),
+            )
+            if resolved_personal is not None:
+                conn.execute(
+                    "INSERT INTO topic_personal_notes (topic_id, content, updated_at)"
+                    " VALUES (?, ?, ?)",
+                    (target_topic_id, resolved_personal[0], resolved_personal[1]),
+                )
+
+            conn.execute(
+                "UPDATE highlights SET topic_id = ? WHERE course_id = ? AND topic_id = ?",
+                (target_topic_id, course_id, source_topic_id),
+            )
+            conn.execute(
+                "UPDATE chat_threads SET topic_id = ? WHERE course_id = ? AND topic_id = ?",
+                (target_topic_id, course_id, source_topic_id),
             )
             conn.execute(
                 "INSERT OR IGNORE INTO bookmarks (course_id, topic_id, created_at)"
@@ -212,52 +837,50 @@ class CurationRepository:
                         "INSERT INTO topic_completions (topic_id, completed_at) VALUES (?, ?)",
                         (target_topic_id, str(source_completion["completed_at"])),
                     )
-            source_note = conn.execute(
-                "SELECT content, updated_at FROM topic_personal_notes WHERE topic_id = ?",
-                (source_topic_id,),
-            ).fetchone()
-            if source_note is not None:
-                target_note = conn.execute(
-                    "SELECT content FROM topic_personal_notes WHERE topic_id = ?",
-                    (target_topic_id,),
-                ).fetchone()
-                if target_note is None:
-                    conn.execute(
-                        "INSERT INTO topic_personal_notes (topic_id, content, updated_at)"
-                        " VALUES (?, ?, ?)",
-                        (
-                            target_topic_id,
-                            str(source_note["content"]),
-                            str(source_note["updated_at"]),
-                        ),
-                    )
-                elif (
-                    not str(target_note["content"]).strip() and str(source_note["content"]).strip()
-                ):
-                    conn.execute(
-                        "UPDATE topic_personal_notes SET content = ?, updated_at = ?"
-                        " WHERE topic_id = ?",
-                        (
-                            str(source_note["content"]),
-                            str(source_note["updated_at"]),
-                            target_topic_id,
-                        ),
-                    )
             conn.execute(
                 "UPDATE custom_flashcards SET topic_id = ? WHERE course_id = ? AND topic_id = ?",
                 (target_topic_id, course_id, source_topic_id),
             )
             conn.execute("DELETE FROM topic_views WHERE topic_id = ?", (source_topic_id,))
             conn.execute("DELETE FROM topic_completions WHERE topic_id = ?", (source_topic_id,))
-            conn.execute("DELETE FROM topic_personal_notes WHERE topic_id = ?", (source_topic_id,))
             conn.execute(
                 "DELETE FROM topics WHERE id = ? AND course_id = ?",
                 (source_topic_id, course_id),
             )
-        self._topics.replace_subtopics(target_topic_id, merged_subtopics)
-        remaining_ids = [topic.id for topic in topics if topic.id != source_topic_id]
-        self._topics.set_positions(remaining_ids)
-        return target_topic_id
+            self._replace_topic_subtopics(conn, target_topic_id, merged_subtopics)
+            remaining_ids = [topic.id for topic in topics if topic.id != source_topic_id]
+            for position, topic_id in enumerate(remaining_ids):
+                conn.execute(
+                    "UPDATE topics SET position = ? WHERE id = ? AND course_id = ?",
+                    (position, topic_id, course_id),
+                )
+        return {"topic_id": target_topic_id, "merge_id": merge_id}
+
+    def undo_topic_merge(self, course_id: str, merge_id: str) -> str:
+        """Restore the pre-merge snapshot for a merge.
+
+        Args:
+            course_id: Owning course id.
+            merge_id: Snapshot id returned by the merge endpoint.
+
+        Returns:
+            The restored source topic id.
+
+        Raises:
+            LookupError: No snapshot with that id belongs to the course.
+        """
+        row = self._db.query_one(
+            "SELECT source_topic_id, snapshot_json FROM topic_merge_snapshots"
+            " WHERE id = ? AND course_id = ?",
+            (merge_id, course_id),
+        )
+        if row is None:
+            raise LookupError(f"merge snapshot not found: {merge_id}")
+        snapshot = json.loads(str(row["snapshot_json"]))
+        source_id = str(row["source_topic_id"])
+        with self._db.transaction() as conn:
+            _restore_merge_snapshot(conn, course_id, snapshot)
+        return source_id
 
     def update_note(
         self,
@@ -368,12 +991,19 @@ class CurationRepository:
         )
         return self._questions.get(question_id)
 
-    def delete_question(self, question_id: str) -> None:
-        """Delete one question, its stats, and unsubmitted sessions freezing it.
+    def delete_question(self, question_id: str) -> int:
+        """Delete one question and its stats without deleting quiz sessions.
 
-        Submitted sessions keep their frozen results snapshot, so historical
-        results, scores, and progress survive question deletion; only
-        unsubmitted sessions/drafts referencing the question are removed.
+        Draft and submitted sessions are preserved and keep referencing the
+        question id; immutable session snapshots keep historical results
+        readable. Returns the count of active (unsubmitted) sessions that
+        referenced the deleted question so the UI can warn the learner.
+
+        Args:
+            question_id: Question to delete.
+
+        Returns:
+            Number of active unsubmitted sessions referencing the question.
 
         Raises:
             LookupError: No such question.
@@ -381,14 +1011,16 @@ class CurationRepository:
         self._questions.get(question_id)  # LookupError -> 404
         with self._db.transaction() as conn:
             # Unsubmitted = no submitted_at AND no legacy non-empty answers.
-            conn.execute(
-                "DELETE FROM quiz_sessions WHERE submitted_at IS NULL"
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM quiz_sessions WHERE submitted_at IS NULL"
                 " AND (answers_json IS NULL OR trim(answers_json) IN ('', '{}'))"
                 " AND EXISTS (SELECT 1 FROM json_each(quiz_sessions.question_ids_json)"
                 " WHERE value = ?)",
                 (question_id,),
-            )
+            ).fetchone()
+            affected = int(row["n"]) if row is not None else 0
             conn.execute("DELETE FROM questions WHERE id = ?", (question_id,))
+        return affected
 
     def report_question(self, question_id: str, reason: str = "") -> dict[str, Any]:
         """Record a learner report for one question and flag it for review.
@@ -432,9 +1064,9 @@ class CurationRepository:
     ) -> tuple[Note, list[Question]]:
         """Persist an accepted single-topic regeneration proposal.
 
-        Submitted sessions keep their frozen results snapshots; only
-        unsubmitted sessions referencing the topic's replaced questions are
-        removed.
+        Sessions are never deleted here: drafts and submitted results stay
+        intact even though their old question ids may no longer resolve, so
+        learner history and in-progress work are preserved.
         """
         from ...llm.prompts import PROMPT_VERSION
 
@@ -468,13 +1100,6 @@ class CurationRepository:
                 )
             )
         with self._db.transaction() as conn:
-            conn.execute(
-                "DELETE FROM quiz_sessions WHERE submitted_at IS NULL"
-                " AND (answers_json IS NULL OR trim(answers_json) IN ('', '{}'))"
-                " AND EXISTS (SELECT 1 FROM json_each(quiz_sessions.question_ids_json)"
-                " WHERE value IN (SELECT id FROM questions WHERE topic_id = ?))",
-                (topic_id,),
-            )
             conn.execute("DELETE FROM questions WHERE topic_id = ?", (topic_id,))
         self._notes.upsert(stored_note, overwrite_manual=True)
         if normalized:

@@ -30,6 +30,7 @@ import { MaterialCard } from "../components/course/MaterialCard";
 import { ModelFallbackModal } from "../components/course/ModelFallbackModal";
 import { QuickSetup } from "../components/course/QuickSetup";
 import { ReaderRail } from "../components/course/ReaderRail";
+import { TopicMergeDialog } from "../components/course/TopicMergeDialog";
 import { TopicMobileDisclosure, TopicSidebar } from "../components/course/TopicSidebar";
 import { TopicReader } from "../components/course/TopicReader";
 import { useCourseBuild } from "../components/course/useCourseBuild";
@@ -135,7 +136,10 @@ export default function CoursePage() {
   const [coverageOpen, setCoverageOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  const [mergingDuplicates, setMergingDuplicates] = useState(false);
+  const [duplicateGroups, setDuplicateGroups] = useState<DuplicateTopicGroup[]>([]);
+  const [duplicatesKey, setDuplicatesKey] = useState(0);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const duplicatesActive = view === "materials" || mergeOpen;
 
   const openCuration = useCallback(() => setCurationOpen(true), []);
   const closeCuration = useCallback(() => setCurationOpen(false), []);
@@ -193,29 +197,31 @@ export default function CoursePage() {
     }
   }, [courseId, detail, navigate, pushToast, refreshAll]);
 
-  async function mergeDuplicate(group: DuplicateTopicGroup) {
-    if (mergingDuplicates) return;
-    const [targetId, ...sourceIds] = group.topic_ids;
-    if (!targetId || sourceIds.length === 0) return;
-    setMergingDuplicates(true);
-    try {
-      // Groups can hold more than two topics; fold every source into the first.
-      for (const sourceId of sourceIds) {
-        await api.mergeTopics(courseId, sourceId, targetId);
-      }
-      pushToast({ message: "Topics merged.", tone: "success" });
-      await refreshAll();
-    } catch (err) {
-      pushToast({
-        message: err instanceof Error ? err.message : String(err),
-        tone: "error",
+  // Load duplicate-topic suggestions lazily when Materials is opened (or while
+  // the merge review dialog is open), keeping course-detail polling lightweight.
+  useEffect(() => {
+    if (!courseId || !duplicatesActive) return;
+    let cancelled = false;
+    api
+      .getDuplicateTopics(courseId)
+      .then((payload) => {
+        if (!cancelled) {
+          setDuplicateGroups(Array.isArray(payload?.groups) ? payload.groups : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setDuplicateGroups([]);
       });
-      // Earlier merges in the group may already have committed.
-      await refreshAll().catch(() => undefined);
-    } finally {
-      setMergingDuplicates(false);
-    }
-  }
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId, duplicatesActive, duplicatesKey]);
+
+  // Reload course content and duplicate suggestions after a merge or undo.
+  const onMergeChanged = useCallback(async () => {
+    setDuplicatesKey((key) => key + 1);
+    await Promise.resolve(refreshAll()).catch(() => undefined);
+  }, [refreshAll]);
 
   if (!detail && !error) {
     return (
@@ -403,36 +409,22 @@ export default function CoursePage() {
             onEnableVisualAndRetry={materials.onEnableVisualAndRetry}
           />
 
-          {detail.duplicate_topics && detail.duplicate_topics.length > 0 ? (
+          {duplicateGroups.length > 0 ? (
             <section
-              className="border-amberline bg-amberbg text-amberink space-y-1 rounded-lg border px-4 py-3 text-xs"
+              className="border-amberline bg-amberbg text-amberink flex flex-wrap items-center justify-between gap-2 rounded-lg border px-4 py-2.5 text-xs"
               aria-label="Possible duplicate topics"
             >
-              {detail.duplicate_topics.map((group) => (
-                <div key={group.topic_ids.join("-")} className="flex flex-wrap items-center gap-2 py-0.5">
-                  <span className="min-w-0 flex-1">
-                    Possibly duplicate:{" "}
-                    {group.titles.map((title, index) => (
-                      <span key={`${title}-${index}`}>
-                        {index > 0 ? (index === group.titles.length - 1 ? " and " : ", ") : null}
-                        <strong>{title}</strong>
-                      </span>
-                    ))}{" "}
-                    ({Math.round(group.similarity * 100)}% similar)
-                  </span>
-                  <button
-                    type="button"
-                    className="btn-ghost !py-1 text-xs"
-                    disabled={mergingDuplicates}
-                    onClick={() => void mergeDuplicate(group)}
-                  >
-                    Merge
-                  </button>
-                  <button type="button" className="btn-quiet !py-1 text-xs" onClick={openCuration}>
-                    Review
-                  </button>
-                </div>
-              ))}
+              <span className="font-medium">
+                {duplicateGroups.length} possible duplicate{" "}
+                {duplicateGroups.length === 1 ? "group" : "groups"}
+              </span>
+              <button
+                type="button"
+                className="btn-primary !h-8 !px-3 !py-0 text-xs"
+                onClick={() => setMergeOpen(true)}
+              >
+                Review →
+              </button>
             </section>
           ) : null}
 
@@ -589,6 +581,15 @@ export default function CoursePage() {
         open={curationOpen}
         onClose={closeCuration}
         onChanged={refreshCourseContent}
+        onToast={notify}
+      />
+
+      <TopicMergeDialog
+        courseId={courseId}
+        open={mergeOpen}
+        groups={duplicateGroups}
+        onClose={() => setMergeOpen(false)}
+        onChanged={onMergeChanged}
         onToast={notify}
       />
 

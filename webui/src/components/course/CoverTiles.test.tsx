@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { EmptyCourseState } from "./EmptyCourseState";
 import { QuickSetup } from "./QuickSetup";
 
-const PALETTE = { from: "#55657f", mid: "#62748f", to: "#7083a0" };
+const PALETTE = { from: "#7a4738", mid: "#8c5443", to: "#9c6350" };
 
 describe("course cover icon tiles", () => {
   it("renders a flat muted fill with a solid white glyph in EmptyCourseState", () => {

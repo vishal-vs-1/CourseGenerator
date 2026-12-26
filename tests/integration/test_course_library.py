@@ -527,7 +527,9 @@ def test_merge_topics_combines_existing_target_history(client: TestClient) -> No
     assert completion["completed_at"] == "2026-01-06T00:00:00+00:00"
     assert db.query_one("SELECT 1 FROM topic_completions WHERE topic_id = ?", (source,)) is None
     note = client.get(f"/api/courses/{course_id}/topics/{target}/personal-note").json()
-    assert note["content"] == "Target note"
+    # Default preserve_both keeps both non-empty personal notes with a separator.
+    assert "Target note" in note["content"]
+    assert "Source note" in note["content"]
 
 
 def test_personal_note_get_put_validation_and_404(client: TestClient) -> None:
@@ -620,11 +622,22 @@ def test_last_studied_at_reflects_topic_views_and_sessions(client: TestClient) -
     created = client.post(f"/api/courses/{course_id}/session", json={})
     assert created.status_code == 201
     session_id = created.json()["session_id"]
-    created_row = db.query_one("SELECT created_at FROM quiz_sessions WHERE id = ?", (session_id,))
-    created_at = str(created_row["created_at"])
-    expected_created = max(viewed_at, created_at)
+    # Creating an attempt alone does not count as study activity.
     after_create = client.get(f"/api/courses/{course_id}/progress").json()
-    assert after_create["last_studied_at"] == expected_created
+    assert after_create["last_studied_at"] == viewed_at
+
+    # Saving meaningful draft activity updates last_interacted_at.
+    draft = client.post(
+        f"/api/sessions/{session_id}/draft",
+        json={"answers": {}, "flags": [question_ids[0]]},
+    )
+    assert draft.status_code == 200
+    interacted_row = db.query_one(
+        "SELECT last_interacted_at FROM quiz_sessions WHERE id = ?", (session_id,)
+    )
+    interacted_at = str(interacted_row["last_interacted_at"])
+    after_interaction = client.get(f"/api/courses/{course_id}/progress").json()
+    assert after_interaction["last_studied_at"] == max(viewed_at, interacted_at)
 
     submitted = client.post(
         f"/api/sessions/{session_id}/results", json={"answers": {question_ids[0]: "a"}}
@@ -634,7 +647,7 @@ def test_last_studied_at_reflects_topic_views_and_sessions(client: TestClient) -
         "SELECT submitted_at FROM quiz_sessions WHERE id = ?", (session_id,)
     )
     submitted_at = str(submitted_row["submitted_at"])
-    expected_submitted = max(viewed_at, created_at, submitted_at)
+    expected_submitted = max(viewed_at, interacted_at, submitted_at)
     progress = client.get(f"/api/courses/{course_id}/progress").json()
     summary = client.get("/api/courses").json()["courses"][0]
     detail = client.get(f"/api/courses/{course_id}").json()

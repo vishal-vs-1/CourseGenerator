@@ -21,6 +21,8 @@ const EXTEND_COUNTS = [3, 5, 10] as const;
 
 /** Props for {@link TopicExtendQuestions}. */
 export interface TopicExtendQuestionsProps {
+  /** Optional anchor id so readers can open/scroll to this panel. */
+  id?: string;
   /** Owning course id. */
   courseId: string;
   /** Active topic id; switching topics resets the focus field. */
@@ -60,6 +62,7 @@ function isActionableConfigError(message: string): boolean {
  *   A `<details>` panel with focus/count controls and inline errors.
  */
 export function TopicExtendQuestions({
+  id,
   courseId,
   topicId,
   topicTitle,
@@ -105,7 +108,10 @@ export function TopicExtendQuestions({
   }
 
   return (
-    <details className="group border-line bg-surface2/40 mt-6 rounded-xl border px-4 py-3 sm:px-5">
+    <details
+      id={id}
+      className="group border-line bg-surface2/40 mt-6 scroll-mt-24 rounded-xl border px-4 py-3 sm:px-5"
+    >
       <summary className="text-ink flex cursor-pointer items-center gap-2 text-sm font-medium">
         <Sparkles
           className="text-accentink h-4 w-4 shrink-0"

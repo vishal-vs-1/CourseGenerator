@@ -79,6 +79,16 @@ describe("CourseHeader actions menu", () => {
     expect(document.querySelector('[role="menu"], [role="dialog"]')).toBeNull();
   });
 
+  it("shows one reading indicator (bar + count) without a duplicate percentage", () => {
+    renderHeader();
+    expect(screen.getByText("1 of 3 topics read")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Reading progress" })).toHaveAttribute(
+      "aria-valuenow",
+      "33",
+    );
+    expect(screen.queryByText(/33%/)).not.toBeInTheDocument();
+  });
+
   it("opens the menu, runs an action, and closes; Escape/outside click close too", () => {
     const props = makeProps();
     renderHeader(props);

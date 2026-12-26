@@ -54,6 +54,16 @@ class _SessionCreate(BaseModel):
     question_ids: list[str] = Field(default_factory=list)
     # Optional server-persisted timer duration in seconds (60 s/question in UI).
     timer_seconds: int | None = Field(default=None, ge=1, le=86400)
+    # Presentation options; defaults keep the historical shuffled behavior.
+    shuffle_questions: bool = True
+    shuffle_answers: bool = True
+
+
+def _identity_option_orders(picked: list[Any]) -> dict[str, list[int]]:
+    """Build identity option permutations for unshuffled answer mode."""
+    return {
+        question.id: list(range(len(question.options))) for question in picked if question.options
+    }
 
 
 def _create_session(
@@ -64,17 +74,24 @@ def _create_session(
     mode: str = "all",
     question_ids: list[str] | None = None,
     timer_seconds: int | None = None,
+    shuffle_questions: bool = True,
+    shuffle_answers: bool = True,
 ) -> Any:
     """Draw and persist a randomized session; returns the QuizSession.
 
     When ``topic_ids`` is non-empty, only questions from those topics are
-    eligible so a session stays within the learner's selection. Selecting
-    every course topic is normalized to the whole-course scope so checking all
-    boxes behaves exactly like leaving the filter empty. ``mode`` can restrict
-    to currently missed (seen and last answered wrong) or never-seen
-    questions; legacy ``due`` only draws explicitly scheduled reviews.
-    ``question_ids`` pins an exact retry pool (e.g. retry missed from results).
-    Omitting ``count`` includes every eligible question.
+    eligible so a session stays within the learner's selection. The special
+    pseudo-topic ``"__unassigned__"`` selects questions with ``topic_id=None``.
+    Selecting every course topic is normalized to the whole-course scope only
+    when no unassigned questions exist; with unassigned questions present an
+    explicit all-topics selection stays topic-restricted, and a sole topic
+    keeps its own scope so "Quiz this topic" never includes unassigned items.
+    ``mode`` can restrict to currently missed (seen and last answered wrong) or
+    never-seen questions; legacy ``due`` only draws explicitly scheduled
+    reviews. ``question_ids`` pins an exact retry pool (e.g. retry missed from
+    results). Omitting ``count`` includes every eligible question.
+    ``shuffle_questions=False`` keeps bank/pool order (capped by ``count``);
+    ``shuffle_answers=False`` stores identity option orders.
     """
     container.courses.get(course_id)
     selected = list(dict.fromkeys(topic_ids or []))
@@ -82,14 +99,21 @@ def _create_session(
     merged_topics = container.course_topics.course_topics(course_id)
     topic_titles = {topic.id: topic.title for topic in merged_topics}
     all_topic_ids = set(topic_titles)
-    if selected and set(selected) == all_topic_ids:
-        # No artificial topic scope when the learner picked the entire course.
-        selected = []
     all_questions = container.questions.list_for_course(course_id)
+    has_unassigned = any(question.topic_id is None for question in all_questions)
+    if selected and set(selected) == all_topic_ids and not has_unassigned:
+        # No artificial topic scope when the learner picked the entire course
+        # and there are no unassigned questions to accidentally add back.
+        selected = []
     pool = list(all_questions)
     if selected:
         allowed = set(selected)
-        pool = [question for question in pool if question.topic_id in allowed]
+        include_unassigned = "__unassigned__" in allowed
+        pool = [
+            question
+            for question in pool
+            if question.topic_id in allowed or (question.topic_id is None and include_unassigned)
+        ]
     if requested:
         wanted = set(requested)
         pool = [question for question in pool if question.id in wanted]
@@ -123,13 +147,30 @@ def _create_session(
             )
         raise ValueError("no questions yet; build the course first")
     seed = random.SystemRandom().randrange(2**31)
-    picked, orders = make_session(
-        pool,
-        len(pool) if count is None else count,
-        seed,
-        container.questions.stats_for_course(course_id),
-        recent_ids=container.sessions.recent_question_ids(container.settings.no_repeat_sessions),
-    )
+    if shuffle_questions:
+        picked, orders = make_session(
+            pool,
+            len(pool) if count is None else count,
+            seed,
+            container.questions.stats_for_course(course_id),
+            recent_ids=container.sessions.recent_question_ids(
+                container.settings.no_repeat_sessions
+            ),
+        )
+        if not shuffle_answers:
+            orders = _identity_option_orders(picked)
+    else:
+        limit = len(pool) if count is None else min(count, len(pool))
+        picked = pool[:limit]
+        if shuffle_answers:
+            rng = random.Random(seed)
+            orders = {
+                question.id: rng.sample(range(len(question.options)), len(question.options))
+                for question in picked
+                if question.options
+            }
+        else:
+            orders = _identity_option_orders(picked)
     scope: dict[str, Any] = {"course_id": course_id}
     if selected:
         scope["topic_ids"] = selected
@@ -139,13 +180,23 @@ def _create_session(
         scope["mode"] = mode
     picked_ids = [question.id for question in picked]
     # Freeze the original classification + bank size now so later question-bank
-    # additions/deletions cannot rewrite historical scope labels.
-    classification = classify_session_scope(scope, picked_ids, len(all_questions), topic_titles)
+    # additions/deletions cannot rewrite historical scope labels. Include the
+    # unassigned pseudo-topic when such questions exist so an explicit topic
+    # selection is not normalized into a whole-course scope.
+    classification_titles = dict(topic_titles)
+    if has_unassigned:
+        classification_titles["__unassigned__"] = "Unassigned"
+    classification = classify_session_scope(
+        scope, picked_ids, len(all_questions), classification_titles
+    )
     timer_expires_at = None
     if timer_seconds is not None:
         timer_expires_at = (datetime.now(UTC) + timedelta(seconds=int(timer_seconds))).isoformat(
             timespec="microseconds"
         )
+    # Freeze each picked question's canonical payload for immutable session
+    # display and grading even after the live bank is edited or deleted.
+    snapshots = {question.id: _question_json(question) for question in picked}
     return container.sessions.create(
         json.dumps(scope),
         seed,
@@ -155,6 +206,7 @@ def _create_session(
         scope_label=classification["scope_label"],
         question_bank_size=len(all_questions),
         timer_expires_at=timer_expires_at,
+        question_snapshots=snapshots,
     )
 
 
@@ -264,6 +316,8 @@ def build_quiz_router(container: AppContainer) -> APIRouter:
             body.mode,
             body.question_ids,
             body.timer_seconds,
+            body.shuffle_questions,
+            body.shuffle_answers,
         )
         expires = container.sessions.get_timer_expires_at(session.id)
         return {

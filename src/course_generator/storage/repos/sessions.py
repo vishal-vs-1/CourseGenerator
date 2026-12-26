@@ -1,14 +1,46 @@
-"""Frozen quiz session, answer, draft, navigator-state, and result-snapshot persistence."""
+"""Frozen quiz session, answer, draft, navigator-state, and result-snapshot persistence.
+
+Also owns immutable question snapshots captured at session creation and
+server-side timer/interaction enforcement used by session draft and submit
+routes.
+"""
 
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Sequence
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, Literal
 
 from ...domain.models import QuizSession
 from ..db import Database
 from .common import new_id, utcnow
+
+
+def is_timer_expired(expires_at: str | None, *, now: datetime | None = None) -> bool:
+    """Return True when a stored ISO-8601 timer deadline has been reached.
+
+    Args:
+        expires_at: Stored ``timer_expires_at`` value (or None for untimed).
+        now: Optional clock override for deterministic tests; defaults to UTC now.
+
+    Returns:
+        True when ``now`` is at or after the deadline; False for missing or
+        unparseable deadlines so malformed legacy data never locks a session.
+    """
+    if not expires_at:
+        return False
+    try:
+        deadline = datetime.fromisoformat(expires_at)
+    except ValueError:
+        return False
+    if deadline.tzinfo is None:
+        deadline = deadline.replace(tzinfo=UTC)
+    current = now or datetime.now(UTC)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
+    return current >= deadline
 
 
 class SessionRepository:
@@ -28,13 +60,19 @@ class SessionRepository:
         scope_label: str | None = None,
         question_bank_size: int | None = None,
         timer_expires_at: str | None = None,
+        question_snapshots: dict[str, dict[str, Any]] | None = None,
+        created_at: str | None = None,
+        last_interacted_at: str | None = None,
     ) -> QuizSession:
         """Persist a session so it can be replayed exactly from its seed.
 
         ``scope_kind``/``scope_label``/``question_bank_size`` freeze the
         original classification at creation time so later question-bank edits
         cannot reclassify history. ``timer_expires_at`` stores a server-side
-        deadline for timed sessions.
+        deadline for timed sessions. ``question_snapshots`` freezes each picked
+        question's canonical JSON so later edits/deletions never change an
+        active or submitted session. ``created_at``/``last_interacted_at`` let
+        backup import restore original timestamps exactly.
         """
         session = QuizSession(
             id=new_id("sess"),
@@ -45,19 +83,22 @@ class SessionRepository:
         self._db.execute(
             "INSERT INTO quiz_sessions"
             " (id, scope_json, seed, question_ids_json, option_orders_json, created_at,"
-            "  scope_kind, scope_label, question_bank_size, timer_expires_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  scope_kind, scope_label, question_bank_size, timer_expires_at,"
+            "  question_snapshots_json, last_interacted_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 session.id,
                 scope_json,
                 session.seed,
                 json.dumps(list(session.question_ids)),
                 json.dumps(session.option_orders),
-                utcnow(),
+                created_at or utcnow(),
                 scope_kind,
                 scope_label,
                 question_bank_size,
                 timer_expires_at,
+                json.dumps(question_snapshots) if question_snapshots is not None else None,
+                last_interacted_at,
             ),
         )
         return session
@@ -91,6 +132,109 @@ class SessionRepository:
             option_orders=json.loads(row["option_orders_json"]),
         )
 
+    @staticmethod
+    def _parse_question_snapshots(raw: str | None) -> dict[str, dict[str, Any]]:
+        """Parse a stored question-snapshots JSON map defensively."""
+        if not raw:
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return {}
+        if not isinstance(parsed, dict):
+            return {}
+        result: dict[str, dict[str, Any]] = {}
+        for key, value in parsed.items():
+            if isinstance(value, dict):
+                result[str(key)] = dict(value)
+        return result
+
+    def get_question_snapshots(self, session_id: str) -> dict[str, dict[str, Any]]:
+        """Frozen question payloads captured when a session was created.
+
+        Args:
+            session_id: Session to inspect.
+
+        Returns:
+            Mapping question id -> canonical question JSON. Legacy rows written
+            before migration 028 return an empty mapping so callers fall back to
+            the live question bank.
+
+        Raises:
+            LookupError: No such session.
+        """
+        row = self._db.query_one(
+            "SELECT question_snapshots_json FROM quiz_sessions WHERE id = ?", (session_id,)
+        )
+        if row is None:
+            raise LookupError(f"session not found: {session_id}")
+        return self._parse_question_snapshots(row["question_snapshots_json"])
+
+    def claim_submission(
+        self,
+        conn: sqlite3.Connection,
+        session_id: str,
+        now: str | None = None,
+    ) -> bool:
+        """Atomically claim the first-submit right inside an open transaction.
+
+        Legacy submitted rows (non-empty ``answers_json`` without
+        ``submitted_at``) are treated as already claimed, matching
+        :meth:`is_submitted`. The conditional UPDATE is the transactional lock:
+        only one caller can flip an unsubmitted row to submitted, and the row
+        stays uncommitted until the whole grade/stats/save transaction commits.
+
+        Args:
+            conn: Connection from ``Database.transaction()``.
+            session_id: Session being submitted.
+            now: Optional submission timestamp override.
+
+        Returns:
+            True when this transaction owns the submission; False when the row
+            is already submitted (or missing).
+        """
+        cursor = conn.execute(
+            "UPDATE quiz_sessions SET submitted_at = ?, last_interacted_at = ?"
+            " WHERE id = ? AND submitted_at IS NULL"
+            " AND (answers_json IS NULL OR trim(answers_json) IN ('', '{}'))",
+            (now or utcnow(), now or utcnow(), session_id),
+        )
+        return bool(cursor.rowcount)
+
+    def finalize_submission(
+        self,
+        conn: sqlite3.Connection,
+        session_id: str,
+        answers: dict[str, str],
+        results: list[dict[str, Any]],
+        newly_mastered_topic_ids: Sequence[str],
+        now: str | None = None,
+    ) -> None:
+        """Persist frozen answers/results inside the submit transaction.
+
+        Args:
+            conn: Connection from ``Database.transaction()``.
+            session_id: Session being completed.
+            answers: Final graded answers (draft answers for expired timers).
+            results: Frozen graded result snapshot using snapshot payloads.
+            newly_mastered_topic_ids: Mastery-transition ids for this submit.
+            now: Optional submission timestamp override.
+        """
+        stamp = now or utcnow()
+        conn.execute(
+            "UPDATE quiz_sessions SET answers_json = ?, results_json = ?,"
+            " draft_answers_json = '{}', submitted_at = ?, last_interacted_at = ?,"
+            " newly_mastered_topic_ids_json = ? WHERE id = ?",
+            (
+                json.dumps(answers),
+                json.dumps(results),
+                stamp,
+                stamp,
+                json.dumps([str(topic_id) for topic_id in newly_mastered_topic_ids]),
+                session_id,
+            ),
+        )
+
     def save_answers(
         self,
         session_id: str,
@@ -98,6 +242,8 @@ class SessionRepository:
         results: list[dict[str, Any]] | None = None,
         *,
         newly_mastered_topic_ids: Sequence[str] | None = None,
+        submitted_at: str | None = None,
+        last_interacted_at: str | None = None,
     ) -> None:
         """Persist submitted answers so results survive refresh/revisit.
 
@@ -106,7 +252,9 @@ class SessionRepository:
         alongside the answers so later question edits or deletions cannot
         rewrite historical results. ``newly_mastered_topic_ids`` stores the
         first-submit mastery celebration payload (None preserves existing).
-        Also clears any saved draft and marks the session submitted.
+        Also clears any saved draft, marks the session submitted, and updates
+        ``last_interacted_at`` (both timestamps default to now; backup import
+        may pass original values).
 
         Args:
             session_id: Session being submitted.
@@ -115,11 +263,14 @@ class SessionRepository:
                 snapshot untouched (legacy rows without snapshots).
             newly_mastered_topic_ids: Optional topic ids that transitioned to
                 full mastery on this submit; None preserves the stored value.
+            submitted_at: Optional original submission timestamp for imports.
+            last_interacted_at: Optional original interaction timestamp.
 
         Raises:
             LookupError: No such session.
         """
-        now = utcnow()
+        stamp = submitted_at or utcnow()
+        interacted = last_interacted_at or stamp
         encoded_newly = (
             json.dumps([str(topic_id) for topic_id in newly_mastered_topic_ids])
             if newly_mastered_topic_ids is not None
@@ -128,17 +279,24 @@ class SessionRepository:
         if results is None:
             cursor = self._db.execute(
                 "UPDATE quiz_sessions SET answers_json = ?, draft_answers_json = '{}',"
-                " submitted_at = ?, newly_mastered_topic_ids_json ="
+                " submitted_at = ?, last_interacted_at = ?, newly_mastered_topic_ids_json ="
                 " COALESCE(?, newly_mastered_topic_ids_json) WHERE id = ?",
-                (json.dumps(answers), now, encoded_newly, session_id),
+                (json.dumps(answers), stamp, interacted, encoded_newly, session_id),
             )
         else:
             cursor = self._db.execute(
                 "UPDATE quiz_sessions SET answers_json = ?, results_json = ?,"
-                " draft_answers_json = '{}', submitted_at = ?,"
+                " draft_answers_json = '{}', submitted_at = ?, last_interacted_at = ?,"
                 " newly_mastered_topic_ids_json ="
                 " COALESCE(?, newly_mastered_topic_ids_json) WHERE id = ?",
-                (json.dumps(answers), json.dumps(results), now, encoded_newly, session_id),
+                (
+                    json.dumps(answers),
+                    json.dumps(results),
+                    stamp,
+                    interacted,
+                    encoded_newly,
+                    session_id,
+                ),
             )
         if cursor.rowcount == 0:
             raise LookupError(f"session not found: {session_id}")
@@ -210,33 +368,74 @@ class SessionRepository:
         answers: dict[str, str],
         current_index: int | None = None,
         flags: list[str] | None = None,
-    ) -> None:
+        *,
+        last_interacted_at: str | None = None,
+    ) -> Literal["saved", "ignored", "locked"]:
         """Persist in-progress answers for resume (ignored after submission).
 
         Legacy submitted rows have non-empty ``answers_json`` with a NULL
         ``submitted_at``; treat those as submitted too so drafts can never
         overwrite submitted answers. ``current_index`` and ``flags`` update
         only when provided, preserving prior navigator state on partial saves.
+        An expired server-side timer freezes all draft/navigator state:
+        nothing is modified and ``"locked"`` is returned so the API can report
+        ``{ok: true, locked: true}``. Successful saves stamp
+        ``last_interacted_at``.
 
         Args:
             session_id: Session to save progress for.
             answers: Question id -> in-progress chosen answer text.
             current_index: Optional zero-based navigator position.
             flags: Optional flagged question ids; None keeps stored flags.
+            last_interacted_at: Optional original interaction timestamp for
+                backup imports; defaults to now.
+
+        Returns:
+            ``"saved"`` when progress was written, ``"ignored"`` when the
+            session is already submitted, or ``"locked"`` when the timer has
+            expired.
+
+        Raises:
+            LookupError: No such session.
         """
         encoded_flags = json.dumps([str(flag) for flag in flags]) if flags is not None else None
-        cursor = self._db.execute(
-            "UPDATE quiz_sessions SET draft_answers_json = ?,"
-            " current_index = COALESCE(?, current_index),"
-            " flags_json = COALESCE(?, flags_json)"
-            " WHERE id = ? AND submitted_at IS NULL"
-            " AND (answers_json IS NULL OR trim(answers_json) IN ('', '{}'))",
-            (json.dumps(answers), current_index, encoded_flags, session_id),
-        )
-        if cursor.rowcount == 0:
-            row = self._db.query_one("SELECT id FROM quiz_sessions WHERE id = ?", (session_id,))
+        # One transaction makes the timer/submission check and write atomic
+        # against a simultaneous submission claiming the same session.
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "SELECT timer_expires_at, submitted_at, answers_json"
+                " FROM quiz_sessions WHERE id = ?",
+                (session_id,),
+            ).fetchone()
             if row is None:
                 raise LookupError(f"session not found: {session_id}")
+            if is_timer_expired(row["timer_expires_at"]):
+                return "locked"
+            if bool(row["submitted_at"]) or bool(self._parse_answers(row["answers_json"])):
+                return "ignored"
+            stamp = last_interacted_at or utcnow()
+            cursor = conn.execute(
+                "UPDATE quiz_sessions SET draft_answers_json = ?,"
+                " current_index = COALESCE(?, current_index),"
+                " flags_json = COALESCE(?, flags_json), last_interacted_at = ?"
+                " WHERE id = ? AND submitted_at IS NULL"
+                " AND (answers_json IS NULL OR trim(answers_json) IN ('', '{}'))",
+                (json.dumps(answers), current_index, encoded_flags, stamp, session_id),
+            )
+            return "saved" if cursor.rowcount else "ignored"
+
+    def get_last_interacted_at(self, session_id: str) -> str | None:
+        """Last meaningful draft/submission interaction timestamp, or None.
+
+        Raises:
+            LookupError: No such session.
+        """
+        row = self._db.query_one(
+            "SELECT last_interacted_at FROM quiz_sessions WHERE id = ?", (session_id,)
+        )
+        if row is None:
+            raise LookupError(f"session not found: {session_id}")
+        return str(row["last_interacted_at"]) if row["last_interacted_at"] else None
 
     def get_draft(self, session_id: str) -> dict[str, str]:
         """Persisted in-progress answers for a session."""
@@ -392,6 +591,7 @@ class SessionRepository:
                     "submitted": bool(row["submitted_at"]) or bool(answers),
                     "submitted_at": row["submitted_at"],
                     "created_at": row["created_at"],
+                    "last_interacted_at": row["last_interacted_at"],
                     "scope_kind": row["scope_kind"],
                     "scope_label": row["scope_label"],
                     "question_bank_size": (

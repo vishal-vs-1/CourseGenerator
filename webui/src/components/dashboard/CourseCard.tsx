@@ -1,18 +1,19 @@
-/* Dashboard grid course card: small muted course icon, title, overflow menu,
- * reading progress, and Continue/Practice actions. Deliberately omits quiz
- * mastery/full-quiz/missed/unseen/reading-time statistics from the default
- * card (they stay available inside the course). */
+/* Dashboard grid course card: colored course identity icon, title, overflow
+ * menu, last-studied context, reading progress, unfinished-quiz indicator, and
+ * Continue/Practice actions. Deliberately omits quiz mastery/full-quiz/missed/
+ * unseen/reading-time statistics from the default card (they stay available
+ * inside the course). */
 
-import { AlertTriangle, LoaderCircle, Pin, Star } from "lucide-react";
+import { AlertTriangle, BookOpen, ClipboardList, LoaderCircle, Pin, Star } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import type { CourseUpdateInput } from "../../api";
 import { monogram, recordLastVisited } from "../../courseTheme";
 import type { CourseSummary } from "../../types";
-import { MetricProgress } from "../ui";
+import { ProgressBar } from "../ui";
 import { CourseMenu } from "./CourseMenu";
 import { coverSolidFor, coverPresetKey } from "./coverPresets";
-import { deriveCourseSignals } from "./librarySignals";
+import { deriveCourseSignals, formatLastStudied } from "./librarySignals";
 import type { CourseSignals } from "./librarySignals";
 
 /** Props for {@link CourseCard}. */
@@ -61,10 +62,14 @@ export function CourseCard({
     : 0;
   const recordVisit = () => recordLastVisited(course.id);
   const iconColor = coverSolidFor(course.title, course.cover_color);
+  const lastTopic = course.last_studied_topic_title?.trim() || null;
+  const lastStudied = course.last_studied_at ? formatLastStudied(course.last_studied_at) : null;
+  const readyToStart = course.topic_count > 0 && course.read_topics <= 0;
+  const hasAttention = state.processing || state.failedCount > 0 || course.has_draft_session;
 
   return (
     <article
-      className="panel panel-hover group flex h-full flex-col p-4"
+      className="panel panel-hover course-card group flex h-full flex-col p-4"
       data-view="grid"
       data-course-id={course.id}
       data-failed={state.failedCount > 0 ? "true" : undefined}
@@ -125,7 +130,23 @@ export function CourseCard({
         </div>
       </div>
 
-      {(state.processing || state.failedCount > 0) && (
+      {lastTopic || lastStudied ? (
+        <div className="mt-3 space-y-0.5">
+          {lastTopic ? (
+            <p className="text-ink2 flex items-center gap-1.5 truncate text-xs">
+              <BookOpen
+                className="text-faint h-3.5 w-3.5 shrink-0"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <span className="truncate">{lastTopic}</span>
+            </p>
+          ) : null}
+          {lastStudied ? <p className="text-faint text-[11px]">{lastStudied}</p> : null}
+        </div>
+      ) : null}
+
+      {hasAttention && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {state.processing ? (
             <span className="chip tint-neutral !px-2 !py-0 text-xs">
@@ -139,18 +160,28 @@ export function CourseCard({
               {state.failedCount} failed
             </span>
           ) : null}
+          {course.has_draft_session ? (
+            <span className="chip tint-amber !px-2 !py-0 text-xs">
+              <ClipboardList className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+              Unfinished quiz
+            </span>
+          ) : null}
         </div>
       )}
 
       <div className="mt-4">
         {course.topic_count === 0 ? (
-          <p className="text-muted mb-1 text-xs">No topics yet</p>
+          <p className="text-muted text-xs">No topics yet</p>
+        ) : readyToStart ? (
+          <p className="text-ink2 text-xs font-medium">Ready to start</p>
         ) : (
-          <MetricProgress
-            kind="reading"
-            value={readPct}
-            detail={`${course.read_topics} of ${course.topic_count} completed`}
-          />
+          <div>
+            <ProgressBar pct={readPct} />
+            <p className="text-muted mt-1.5 text-xs tabular-nums">
+              {course.read_topics} of {course.topic_count}{" "}
+              {course.topic_count === 1 ? "topic" : "topics"} read
+            </p>
+          </div>
         )}
       </div>
 
@@ -162,7 +193,7 @@ export function CourseCard({
           className="btn-primary !h-8 min-w-0 flex-1 !py-0 text-xs"
           onClick={recordVisit}
         >
-          Continue
+          {course.read_topics > 0 ? "Continue" : "Start"}
         </Link>
         {course.topic_count > 0 ? (
           <Link

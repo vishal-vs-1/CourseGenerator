@@ -28,11 +28,18 @@ class _ReorderBody(BaseModel):
     topic_ids: list[str]
 
 
-class _MergeBody(BaseModel):
-    """POST /api/courses/{id}/topics/merge body."""
+class _MergePreviewBody(BaseModel):
+    """POST /api/courses/{id}/topics/merge/preview body."""
 
     source_topic_id: str
     target_topic_id: str
+
+
+class _MergeBody(_MergePreviewBody):
+    """POST /api/courses/{id}/topics/merge body."""
+
+    content_mode: str = "combine"
+    personal_notes_mode: str = "preserve_both"
 
 
 class _NoteSectionBody(BaseModel):
@@ -190,12 +197,31 @@ def build_curation_router(container: AppContainer) -> APIRouter:
         positions = curation.reorder_topics(course_id, body.topic_ids)
         return {"topics": positions}
 
+    @router.post("/api/courses/{course_id}/topics/merge/preview")
+    def api_preview_merge(course_id: str, body: _MergePreviewBody) -> dict[str, Any]:
+        """Preview merge impact counts without mutating the database."""
+        container.courses.get(course_id)
+        return curation.preview_merge(course_id, body.source_topic_id, body.target_topic_id)
+
     @router.post("/api/courses/{course_id}/topics/merge")
     def api_merge_topics(course_id: str, body: _MergeBody) -> dict[str, Any]:
-        """Merge source topic into target and return the surviving topic id."""
+        """Merge source topic into target and return topic + undo snapshot ids."""
         container.courses.get(course_id)
-        target_id = curation.merge_topics(course_id, body.source_topic_id, body.target_topic_id)
-        return {"topic_id": target_id}
+        result = curation.merge_topics_with_snapshot(
+            course_id,
+            body.source_topic_id,
+            body.target_topic_id,
+            content_mode=body.content_mode,
+            personal_notes_mode=body.personal_notes_mode,
+        )
+        return {"topic_id": result["topic_id"], "merge_id": result["merge_id"]}
+
+    @router.post("/api/courses/{course_id}/topics/merge/{merge_id}/undo")
+    def api_undo_merge(course_id: str, merge_id: str) -> dict[str, Any]:
+        """Restore a previous topic merge from its pre-merge snapshot."""
+        container.courses.get(course_id)
+        source_id = curation.undo_topic_merge(course_id, merge_id)
+        return {"ok": True, "topic_id": source_id}
 
     @router.delete("/api/courses/{course_id}/topics/{topic_id}")
     def api_delete_topic(course_id: str, topic_id: str) -> dict[str, Any]:
@@ -248,9 +274,9 @@ def build_curation_router(container: AppContainer) -> APIRouter:
 
     @router.delete("/api/questions/{question_id}")
     def api_delete_question(question_id: str) -> dict[str, Any]:
-        """Delete a question and its stats; submitted sessions keep snapshots."""
-        curation.delete_question(question_id)
-        return {"ok": True}
+        """Delete a question and its stats; sessions/drafts are preserved."""
+        affected = curation.delete_question(question_id)
+        return {"ok": True, "affected_sessions": affected}
 
     @router.post("/api/questions/{question_id}/report")
     def api_report_question(

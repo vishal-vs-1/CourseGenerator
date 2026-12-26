@@ -151,10 +151,10 @@ def test_question_edit_after_submit_keeps_results_and_progress_score(
     assert after_progress["questions_missed"] == 1
 
 
-def test_question_delete_after_submit_keeps_history_and_drops_only_unsubmitted(
+def test_question_delete_after_submit_keeps_history_and_preserves_snapshots(
     client: TestClient,
 ) -> None:
-    """Deleting a question preserves submitted history/snapshots and removes drafts."""
+    """Deleting a question preserves submitted history and active snapshot access."""
     course_id = make_course(client)
     _topic_id, qids = add_topic_questions(client, course_id, 2)
     q0, q1 = qids
@@ -172,15 +172,23 @@ def test_question_delete_after_submit_keeps_history_and_drops_only_unsubmitted(
 
     # Submitted results/snapshot and history survive the question deletion.
     assert client.get(f"/api/sessions/{submitted_id}/results").json() == before_results
+    # The active draft survives too and still displays the deleted question
+    # from its immutable creation snapshot.
+    draft_fetched = client.get(f"/api/sessions/{draft_id}")
+    assert draft_fetched.status_code == 200
+    draft_body = draft_fetched.json()
+    assert draft_body["submitted"] is False
+    assert [item["question"]["id"] for item in draft_body["items"]] == [q0]
+    assert draft_body["draft_answers"] == {q0: "a"}
     progress = client.get(f"/api/courses/{course_id}/progress").json()
     entries = {item["id"]: item for item in progress["sessions"]}
-    assert draft_id not in entries
-    assert client.get(f"/api/sessions/{draft_id}").status_code == 404
+    assert draft_id in entries
+    assert entries[draft_id]["submitted"] is False
     assert entries[submitted_id]["score"] == 50
     assert entries[submitted_id]["total"] == 2
     assert entries[submitted_id]["submitted"] is True
     assert progress["sessions_submitted"] == 1
-    assert progress["has_draft_session"] is False
+    assert progress["has_draft_session"] is True
     quiz = client.get(f"/api/courses/{course_id}/quiz").json()["questions"]
     assert [question["id"] for question in quiz] == [q1]
 
@@ -217,7 +225,9 @@ def test_regenerate_replace_preserves_submitted_sessions_and_drops_unsubmitted(
     new_questions = accept.json()["questions"]
     assert len(new_questions) == 1 and new_questions[0]["id"] != q0
 
-    assert client.get(f"/api/sessions/{pending_id}").status_code == 404
+    assert client.get(f"/api/sessions/{pending_id}").status_code == 200
+    pending_body = client.get(f"/api/sessions/{pending_id}").json()
+    assert [item["question"]["id"] for item in pending_body["items"]] == [q0]
     assert client.get(f"/api/sessions/{submitted_id}/results").json() == before_results
     progress = client.get(f"/api/courses/{course_id}/progress").json()
     entries = {item["id"]: item for item in progress["sessions"]}

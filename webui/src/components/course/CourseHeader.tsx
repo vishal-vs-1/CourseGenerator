@@ -200,9 +200,25 @@ export function CourseHeader({
           ariaLabel="Course views"
         />
         {detail.topic_count > 0 ? (
-          <span className="text-muted pb-2 text-xs tabular-nums">
-            {detail.read_topics} of {detail.topic_count} read · {readingPct}%
-          </span>
+          <div className="flex items-center gap-2 pb-2" aria-label="Reading progress">
+            <div
+              className="bg-track h-1.5 w-24 overflow-hidden rounded-full"
+              role="progressbar"
+              aria-label="Reading progress"
+              aria-valuenow={Math.round(Math.max(0, Math.min(100, readingPct)))}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div
+                className="bg-accent h-full rounded-full"
+                style={{ width: `${Math.max(0, Math.min(100, readingPct))}%` }}
+              />
+            </div>
+            <span className="text-muted text-xs tabular-nums">
+              {detail.read_topics} of {detail.topic_count}{" "}
+              {detail.topic_count === 1 ? "topic" : "topics"} read
+            </span>
+          </div>
         ) : null}
       </div>
     </header>

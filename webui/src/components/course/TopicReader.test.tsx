@@ -3,7 +3,7 @@
  * and throttled save, and the focus-mode toggle. Child data hooks (`api`) are
  * mocked; ReactMarkdown/lucide and localStorage run in jsdom. */
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,6 +11,7 @@ import { api } from "../../api";
 import type { Note, TopicSummary } from "../../types";
 import { TopicReader } from "./TopicReader";
 import type { TopicReaderProps } from "./TopicReader";
+import { TOPIC_READ_EVENT } from "./readingPosition";
 
 vi.mock("../../api", () => ({
   api: {
@@ -24,8 +25,16 @@ vi.mock("../../api", () => ({
   },
 }));
 
+/** Topic summary plus the per-topic quiz history fields under test. */
+type TestTopic = TopicSummary & {
+  topic_quiz_latest_correct: number | null;
+  topic_quiz_latest_total: number | null;
+  topic_quiz_best_correct: number | null;
+  topic_quiz_best_total: number | null;
+};
+
 /** Build a topic summary with defaults suitable for the notes-error cases. */
-function makeTopic(overrides: Partial<TopicSummary> = {}): TopicSummary {
+function makeTopic(overrides: Partial<TestTopic> = {}): TestTopic {
   return {
     id: "t1",
     title: "Topic One",
@@ -42,6 +51,10 @@ function makeTopic(overrides: Partial<TopicSummary> = {}): TopicSummary {
     topic_quiz_best_score: null,
     topic_quiz_latest_score: null,
     topic_quiz_count: 0,
+    topic_quiz_latest_correct: null,
+    topic_quiz_latest_total: null,
+    topic_quiz_best_correct: null,
+    topic_quiz_best_total: null,
     manually_completed: false,
     reading_status: "not_started",
     coverage_pct: null,
@@ -191,7 +204,7 @@ describe("TopicReader notes states", () => {
 });
 
 describe("TopicReader mark complete", () => {
-  it("optimistically toggles completion and confirms through the API", async () => {
+  it("optimistically toggles completion, broadcasts the event, and confirms through the API", async () => {
     let resolveComplete: (value: { ok: boolean; topic_id: string; completed: boolean }) => void =
       () => undefined;
     vi.mocked(api.setTopicRead).mockReturnValueOnce(
@@ -199,6 +212,11 @@ describe("TopicReader mark complete", () => {
         resolveComplete = resolve;
       }),
     );
+    const events: Array<{ topicId: string; read: boolean }> = [];
+    const listener = (event: Event) => {
+      events.push((event as CustomEvent<{ topicId: string; read: boolean }>).detail);
+    };
+    window.addEventListener(TOPIC_READ_EVENT, listener);
     const props = makeProps({ topic: makeTopic({ manually_completed: false, read: false }) });
     renderReader(props);
 
@@ -206,20 +224,25 @@ describe("TopicReader mark complete", () => {
     expect(button).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(button);
 
-    // Optimistic state appears immediately while the request is in flight.
-    expect(screen.getByRole("button", { name: "Mark as read" })).toBeDisabled();
+    // Optimistic state and broadcast happen immediately while in flight.
+    expect(screen.getByRole("button", { name: "Read" })).toBeDisabled();
+    expect(document.querySelector(".tick-draw")).not.toBeNull();
     expect(api.setTopicRead).toHaveBeenCalledWith("course-1", "t1", true);
+    expect(events).toEqual([{ topicId: "t1", read: true }]);
 
     await act(async () => {
       resolveComplete({ ok: true, topic_id: "t1", completed: true });
     });
 
     await waitFor(() => expect(props.onTopicStatusChanged).toHaveBeenCalledTimes(1));
-    expect(props.onToast).toHaveBeenCalledWith("Marked as read", "success");
-    expect(screen.getByRole("button", { name: "Mark as read" })).not.toBeDisabled();
+    // Success relies on the animated check + Read label rather than a toast.
+    expect(props.onToast).not.toHaveBeenCalledWith("Marked as read", "success");
+    expect(screen.getByRole("button", { name: "Read" })).not.toBeDisabled();
+    expect(events).toEqual([{ topicId: "t1", read: true }]);
+    window.removeEventListener(TOPIC_READ_EVENT, listener);
   });
 
-  it("rolls back and reports an error toast when the API fails", async () => {
+  it("rolls back optimistic state and broadcasts the rollback when the API fails", async () => {
     let rejectComplete: (reason: Error) => void = () => undefined;
     vi.mocked(api.setTopicRead).mockReturnValueOnce(
       new Promise((_resolve, reject) => {
@@ -229,8 +252,13 @@ describe("TopicReader mark complete", () => {
     const props = makeProps({ topic: makeTopic({ manually_completed: false, read: false }) });
     renderReader(props);
 
+    const events: Array<{ topicId: string; read: boolean }> = [];
+    const listener = (event: Event) => {
+      events.push((event as CustomEvent<{ topicId: string; read: boolean }>).detail);
+    };
+    window.addEventListener(TOPIC_READ_EVENT, listener);
     fireEvent.click(screen.getByRole("button", { name: "Mark as read" }));
-    expect(screen.getByRole("button", { name: "Mark as read" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Read" })).toBeInTheDocument();
 
     await act(async () => {
       rejectComplete(new Error("server down"));
@@ -246,26 +274,31 @@ describe("TopicReader mark complete", () => {
       "aria-pressed",
       "false",
     );
+    expect(events).toEqual([
+      { topicId: "t1", read: true },
+      { topicId: "t1", read: false },
+    ]);
     expect(props.onTopicStatusChanged).not.toHaveBeenCalled();
+    window.removeEventListener(TOPIC_READ_EVENT, listener);
   });
 
-  it("shows the manually completed state from the topic and unmarks on click", async () => {
+  it("shows the manually completed state from the topic and toggles it back to unread", async () => {
     const props = makeProps({
       topic: makeTopic({ status: "complete", manually_completed: true, read: true }),
     });
     renderReader(props);
 
-    expect(screen.getByRole("button", { name: "Mark as read" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    const readButton = screen.getByRole("button", { name: "Read" });
+    expect(readButton).toHaveAttribute("aria-pressed", "true");
+    expect(readButton.querySelector(".tick-draw")).not.toBeNull();
+    expect(readButton).toHaveAttribute("title", "Mark as unread");
 
     vi.mocked(api.setTopicRead).mockResolvedValueOnce({
       ok: true,
       topic_id: "t1",
       completed: false,
     });
-    fireEvent.click(screen.getByRole("button", { name: "Mark as read" }));
+    fireEvent.click(readButton);
     await waitFor(() =>
       expect(api.setTopicRead).toHaveBeenCalledWith("course-1", "t1", false),
     );
@@ -472,6 +505,186 @@ describe("TopicReader reading position and focus mode", () => {
       },
       { timeout: 1500 },
     );
+  });
+});
+
+describe("TopicReader visible topic tests and navigation", () => {
+  it("shows visible Test yourself/Flashcards near the heading, capped count, and footer actions without duplicate counters", async () => {
+    const onQuizTopic = vi.fn();
+    renderReader(
+      makeProps({
+        note: makeNote(),
+        topic: makeTopic({ id: "t1" }),
+        topicIndex: 0,
+        topicsCount: 2,
+        topicQuizCount: 150,
+        onQuizTopic,
+        prevTopic: makeTopic({ id: "t0", title: "Previous topic" }),
+        nextTopic: makeTopic({ id: "t2", title: "Next topic" }),
+      }),
+    );
+
+    // Heading actions show the actual included count (capped at 100).
+    expect(screen.queryAllByRole("button", { name: "Test yourself · 150" })).toHaveLength(0);
+    const cappedButtons = screen.getAllByRole("button", { name: "Test yourself · 100" });
+    expect(cappedButtons.length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByTitle("Test yourself with 100 practice questions").length).toBeGreaterThanOrEqual(2);
+    const flashcardLinks = screen.getAllByRole("link", { name: "Flashcards" });
+    expect(flashcardLinks.length).toBeGreaterThan(0);
+    expect(flashcardLinks[0]).toHaveAttribute(
+      "href",
+      "/courses/course-1?tab=practice&area=flashcards&topic=t1",
+    );
+    fireEvent.click(cappedButtons[0]);
+    expect(onQuizTopic).toHaveBeenCalledTimes(1);
+
+    // Footer row contains Previous, Mark as read, Test yourself, Next.
+    const footer = screen.getByLabelText("Reading actions");
+    expect(within(footer).getByRole("button", { name: /Previous/ })).toBeInTheDocument();
+    expect(within(footer).getByRole("button", { name: "Mark as read" })).toBeInTheDocument();
+    expect(within(footer).getByRole("button", { name: "Test yourself · 100" })).toBeInTheDocument();
+    expect(within(footer).getByRole("button", { name: /Next/ })).toBeInTheDocument();
+
+    // Duplicate position counters and the "01" index before the title are gone.
+    expect(screen.queryByText("1 / 2")).not.toBeInTheDocument();
+    const heading = screen.getByRole("heading", { level: 2, name: "Topic One" });
+    expect(heading.previousElementSibling).toBeNull();
+
+    // More menu still exposes the capped action.
+    fireEvent.click(screen.getByLabelText("More reading actions"));
+    expect(
+      await screen.findByRole("menuitem", { name: "Quiz this topic (100)" }),
+    ).toBeInTheDocument();
+  });
+
+  it("offers Generate questions for a topic without questions and opens the extension panel", async () => {
+    renderReader(makeProps({ note: makeNote(), topicQuizCount: 0 }));
+
+    const generateButtons = screen.getAllByRole("button", { name: "Generate questions" });
+    expect(generateButtons.length).toBeGreaterThanOrEqual(2);
+    const panel = document.getElementById("topic-extend");
+    expect(panel).toBeInstanceOf(HTMLDetailsElement);
+    const scrollIntoView = vi.fn();
+    panel!.scrollIntoView = scrollIntoView;
+    expect((panel as HTMLDetailsElement).open).toBe(false);
+
+    fireEvent.click(generateButtons[0]);
+    await waitFor(() => {
+      expect((panel as HTMLDetailsElement).open).toBe(true);
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+    });
+    expect(screen.queryByRole("button", { name: /Test yourself/ })).not.toBeInTheDocument();
+  });
+
+  it("shows the previous topic quiz result with Retry test or Practice again", () => {
+    const onQuizTopic = vi.fn();
+    const { rerender } = renderReader(
+      makeProps({
+        note: makeNote(),
+        topic: makeTopic({
+          topic_quiz_count: 1,
+          topic_quiz_latest_correct: 2,
+          topic_quiz_latest_total: 3,
+        }),
+        topicQuizCount: 3,
+        onQuizTopic,
+      }),
+    );
+    expect(screen.getByText("✓ 2/3 correct")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry test" }));
+    expect(onQuizTopic).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MemoryRouter>
+        <TopicReader
+          {...makeProps({
+            note: makeNote(),
+            topic: makeTopic({
+              topic_quiz_count: 2,
+              topic_quiz_latest_correct: 3,
+              topic_quiz_latest_total: 3,
+            }),
+            topicQuizCount: 3,
+            onQuizTopic,
+          })}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("✓ 3/3 correct")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Practice again" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry test" })).not.toBeInTheDocument();
+  });
+
+  it("hides the previous result when the topic has not been attempted", () => {
+    renderReader(
+      makeProps({
+        note: makeNote(),
+        topic: makeTopic({
+          topic_quiz_count: 0,
+          topic_quiz_latest_correct: null,
+          topic_quiz_latest_total: null,
+        }),
+      }),
+    );
+    expect(screen.queryByText(/correct$/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry test" })).not.toBeInTheDocument();
+  });
+
+  it("shows a compact sticky quick-action bar only for long lessons", () => {
+    const nextTopic = makeTopic({ id: "t2", title: "Next topic" });
+    const shortNote = makeNote({
+      sections: [
+        { heading: "One", body: "Short body." },
+        { heading: "Two", body: "Short body." },
+      ],
+    });
+    const { rerender } = renderReader(
+      makeProps({ note: shortNote, topicQuizCount: 3, nextTopic }),
+    );
+    expect(screen.queryByRole("region", { name: "Lesson quick actions" })).not.toBeInTheDocument();
+
+    const longNote = makeNote({
+      sections: Array.from({ length: 5 }, (_, index) => ({
+        heading: `Section ${index + 1}`,
+        body: "Long lesson body.",
+      })),
+    });
+    rerender(
+      <MemoryRouter>
+        <TopicReader {...makeProps({ note: longNote, topicQuizCount: 3, nextTopic })} />
+      </MemoryRouter>,
+    );
+    const bar = screen.getByRole("region", { name: "Lesson quick actions" });
+    expect(within(bar).getByRole("button", { name: "Mark as read" })).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "Test yourself · 3" })).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: /Next/ })).toBeInTheDocument();
+
+    // Word-count-based long detection works even with few sections.
+    const wordyNote = makeNote({
+      sections: [
+        {
+          heading: "Only section",
+          body: Array.from({ length: 1300 }, () => "word").join(" "),
+        },
+      ],
+    });
+    rerender(
+      <MemoryRouter>
+        <TopicReader {...makeProps({ note: wordyNote, topicQuizCount: 3, nextTopic })} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("region", { name: "Lesson quick actions" })).toBeInTheDocument();
+  });
+
+  it("applies the wide reading width preference to the reader column", async () => {
+    renderReader(makeProps({ note: makeNote() }));
+    fireEvent.click(screen.getByRole("button", { name: "Reading display settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Wide reading width" }));
+    await waitFor(() => {
+      const column = document.querySelector(".reader-paper .mx-auto");
+      expect(column?.className).toContain("max-w-[58rem]");
+    });
+    expect(document.documentElement.dataset.readerWidth).toBe("wide");
   });
 });
 

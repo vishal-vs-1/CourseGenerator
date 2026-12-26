@@ -126,6 +126,42 @@ describe("BuildDock presentation", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("labels current-stage ETA with a short estimate and hides it when null", async () => {
+    vi.mocked(api.activeBuilds).mockResolvedValue({
+      builds: [makeBuild({ eta_seconds: 120 })],
+    });
+    const { unmount } = renderDock();
+    expect(
+      await screen.findByText("Current stage · ~2 minutes remaining"),
+    ).toBeInTheDocument();
+    unmount();
+
+    vi.mocked(api.activeBuilds).mockResolvedValue({
+      builds: [makeBuild({ eta_seconds: null })],
+    });
+    renderDock();
+    await screen.findByText("Building Test Course");
+    expect(screen.queryByText(/Current stage/)).not.toBeInTheDocument();
+  });
+
+  it("shows an animated completion check on complete cards", async () => {
+    vi.mocked(api.activeBuilds).mockResolvedValue({
+      builds: [
+        makeBuild({
+          status: "complete",
+          percent: 100,
+          message: "Build complete",
+          finished_at: "2026-12-24T10:03:00Z",
+        }),
+      ],
+    });
+    const { container } = renderDock();
+    await screen.findByRole("link", { name: "Build complete: Test Course" });
+    const check = container.querySelector(".tick-draw");
+    expect(check).not.toBeNull();
+    expect(check?.closest("span")).toHaveClass("animate-pop");
+  });
+
   it("shows separate failed and skipped item counts on terminal cards", async () => {
     vi.mocked(api.activeBuilds).mockResolvedValue({
       builds: [

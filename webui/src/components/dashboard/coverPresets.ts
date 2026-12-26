@@ -38,17 +38,17 @@ export interface CoverPreset {
   swatch: string;
 }
 
-/* Muted, desaturated identity presets (no bright gradients). From/mid/swatch
- * stay dark enough for AA white glyphs; keep values aligned with the fallback
- * palettes in courseTheme.ts. */
+/* Distinct muted-but-personal identity presets: indigo, sage, rose, amber,
+ * violet, teal, and slate. From/mid/to/swatch stay dark enough for AA white
+ * glyphs; keep values aligned with the fallback palettes in courseTheme.ts. */
 export const COVER_PRESETS: readonly CoverPreset[] = [
-  { key: "indigo", label: "Slate blue", from: "#55657f", mid: "#62748f", to: "#7083a0", swatch: "#62748f" },
-  { key: "emerald", label: "Sage", from: "#4f7268", mid: "#597b70", to: "#6c9083", swatch: "#597b70" },
-  { key: "rose", label: "Clay", from: "#7b625a", mid: "#8b7168", to: "#9a8076", swatch: "#8b7168" },
-  { key: "amber", label: "Sand", from: "#7c6a57", mid: "#83715d", to: "#9a8771", swatch: "#83715d" },
-  { key: "violet", label: "Mauve", from: "#74607a", mid: "#846f8a", to: "#947f9a", swatch: "#846f8a" },
-  { key: "teal", label: "Steel", from: "#576f7b", mid: "#617883", to: "#768e99", swatch: "#617883" },
-  { key: "slate", label: "Slate", from: "#5d6884", mid: "#687491", to: "#7c88a5", swatch: "#687491" },
+  { key: "indigo", label: "Indigo", from: "#41456f", mid: "#505584", to: "#5f6494", swatch: "#505584" },
+  { key: "emerald", label: "Sage", from: "#486450", mid: "#527659", to: "#587d5e", swatch: "#527659" },
+  { key: "rose", label: "Rose", from: "#7a3f4d", mid: "#8e4b5a", to: "#a15b6b", swatch: "#8e4b5a" },
+  { key: "amber", label: "Amber", from: "#7a5920", mid: "#876526", to: "#92702a", swatch: "#876526" },
+  { key: "violet", label: "Violet", from: "#5e4478", mid: "#70528c", to: "#8262a0", swatch: "#70528c" },
+  { key: "teal", label: "Teal", from: "#2f5559", mid: "#3c686d", to: "#4b7c82", swatch: "#3c686d" },
+  { key: "slate", label: "Slate", from: "#46536b", mid: "#55647e", to: "#64738d", swatch: "#55647e" },
 ];
 
 /** Lookup map kept private so callers use the validated helper below. */

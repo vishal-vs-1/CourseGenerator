@@ -24,19 +24,19 @@ export interface CoursePalette {
   to: string;
 }
 
-/* Desaturated identity colours shared by every course surface (library card,
- * row, continue banner, and course header). Kept muted so covers read as
- * small icons rather than decorative gradients. Mid stops stay dark enough
- * for AA white monogram glyphs (theme.test.ts checks every stop). */
+/* Distinct, desaturated-but-personal identity colours shared by every course
+ * surface (library card, row, continue banner, and course header). Each hue
+ * stays recognisable while every stop keeps AA white monogram glyphs
+ * (theme.test.ts checks every stop). */
 export const COURSE_PALETTES: readonly CoursePalette[] = [
-  { from: "#55657f", mid: "#62748f", to: "#7083a0" },
-  { from: "#4f7268", mid: "#597b70", to: "#6c9083" },
-  { from: "#7c6a57", mid: "#83715d", to: "#9a8771" },
-  { from: "#74607a", mid: "#846f8a", to: "#947f9a" },
-  { from: "#5d6884", mid: "#687491", to: "#7c88a5" },
-  { from: "#667058", mid: "#6e775f", to: "#868f77" },
-  { from: "#7b625a", mid: "#8b7168", to: "#9a8076" },
-  { from: "#576f7b", mid: "#617883", to: "#768e99" },
+  { from: "#41456f", mid: "#505584", to: "#5f6494" }, // indigo
+  { from: "#486450", mid: "#527659", to: "#587d5e" }, // sage
+  { from: "#7a4738", mid: "#8c5443", to: "#9c6350" }, // copper
+  { from: "#7a5920", mid: "#876526", to: "#92702a" }, // amber
+  { from: "#5e4478", mid: "#70528c", to: "#8262a0" }, // violet
+  { from: "#2f5559", mid: "#3c686d", to: "#4b7c82" }, // teal
+  { from: "#7a3f4d", mid: "#8e4b5a", to: "#a15b6b" }, // rose
+  { from: "#46536b", mid: "#55647e", to: "#64738d" }, // slate
 ];
 
 /** Deterministic non-negative hash so palette choices stay stable. */

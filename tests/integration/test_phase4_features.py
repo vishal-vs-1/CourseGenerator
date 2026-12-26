@@ -395,7 +395,7 @@ def test_highlights_crud_and_ask_grounded_citations(tmp_path: Path) -> None:
 def test_coverage_matrix_endpoint_reports_gaps_and_single_source_ideas(
     client: TestClient,
 ) -> None:
-    """Coverage payload maps subtopics to sources and flags single-source gaps."""
+    """Coverage summary is cheap; missing-source arrays load per topic on demand."""
     course_id = _create_course(client)
     db = client.app.state.db
     first = SourceRepository(db).add(course_id, SourceKind.PDF, "Book A", "upload:a")
@@ -411,11 +411,16 @@ def test_coverage_matrix_endpoint_reports_gaps_and_single_source_ideas(
     response = client.get(f"/api/courses/{course_id}/coverage")
     assert response.status_code == 200
     payload = response.json()
-    assert [source["title"] for source in payload["sources"]] == ["Book A", "Book B"]
-    subtopics = payload["topics"][0]["subtopics"]
+    assert payload["topic_count"] == 1
+    assert payload["subtopic_count"] == 2
+    assert payload["supported_subtopic_count"] == 2
+    assert payload["topics"][0]["source_count"] == 2
+    assert "sources" not in payload
+    detail = client.get(f"/api/courses/{course_id}/coverage/topic/{topic_id}").json()
+    assert [source["title"] for source in detail["sources"]] == ["Book A", "Book B"]
+    subtopics = detail["subtopics"]
     assert subtopics[0]["covered_by"] == [first.id, second.id]
     assert subtopics[1]["missing"] == [second.id]
-    assert payload["single_source_subtopics"][0]["subtopic"] == "Only A"
     assert client.get("/api/courses/c_missing/coverage").status_code == 404
 
 

@@ -16,7 +16,8 @@ import type {
   TopicSummary,
 } from "../../types";
 import { recordLastVisited } from "../../courseTheme";
-import { useCourseData } from "./useCourseData";
+import { TOPIC_READ_EVENT, topicReadChange } from "./readingPosition";
+import { applyOptimisticTopicRead, useCourseData } from "./useCourseData";
 
 vi.mock("../../api", () => ({
   api: {
@@ -37,8 +38,16 @@ vi.mock("../NoteBody", () => ({
 
 const COURSE_ID = "c1";
 
+/** Topic summary plus the per-topic quiz history fields under test. */
+type TestTopic = TopicSummary & {
+  topic_quiz_latest_correct: number | null;
+  topic_quiz_latest_total: number | null;
+  topic_quiz_best_correct: number | null;
+  topic_quiz_best_total: number | null;
+};
+
 /** Build a topic summary with explicit has_note/status. */
-function makeTopic(id: string, hasNote = false): TopicSummary {
+function makeTopic(id: string, hasNote = false, overrides: Partial<TestTopic> = {}): TestTopic {
   return {
     id,
     title: `Topic ${id}`,
@@ -55,6 +64,10 @@ function makeTopic(id: string, hasNote = false): TopicSummary {
     topic_quiz_best_score: null,
     topic_quiz_latest_score: null,
     topic_quiz_count: 0,
+    topic_quiz_latest_correct: null,
+    topic_quiz_latest_total: null,
+    topic_quiz_best_correct: null,
+    topic_quiz_best_total: null,
     manually_completed: false,
     reading_status: "not_started",
     coverage_pct: null,
@@ -65,6 +78,7 @@ function makeTopic(id: string, hasNote = false): TopicSummary {
     last_viewed_at: null,
     last_practiced_at: null,
     weak: false,
+    ...overrides,
   };
 }
 
@@ -142,6 +156,9 @@ function makeDetail(overrides: Partial<CourseDetail> = {}): CourseDetail {
     sessions_submitted: 0,
     has_draft_session: false,
     last_studied_at: null,
+    last_studied_topic_id: null,
+    last_studied_topic_title: null,
+    unassigned_questions: { total: 0, answered: 0, missed: 0 },
     remaining_read_minutes: 0,
     best_score: null,
     generation: {
@@ -477,6 +494,80 @@ describe("useCourseData", () => {
       expect(result.current.detail?.topics).toHaveLength(2),
     );
     expect(api.getNotes).not.toHaveBeenCalled();
+  });
+
+  it("optimistically applies and rolls back topic read changes on Learn only", async () => {
+    const topics = [
+      makeTopic("t1", false, { read: false, reading_status: "not_started" }),
+      makeTopic("t2", false, { read: false, reading_status: "not_started" }),
+    ];
+    vi.mocked(api.getCourse).mockResolvedValue(
+      makeDetail({ topics, topic_count: 2, read_topics: 0, reading_pct: 0 }),
+    );
+
+    const updated = applyOptimisticTopicRead(makeDetail({ topics, topic_count: 2 }), {
+      topicId: "t1",
+      read: true,
+    });
+    expect(updated?.topics[0].read).toBe(true);
+    expect(updated?.topics[0].manually_completed).toBe(true);
+    expect(updated?.topics[0].reading_status).toBe("read");
+    expect(updated?.read_topics).toBe(1);
+    expect(updated?.completed_topics).toBe(1);
+    expect(updated?.reading_pct).toBe(50);
+
+    const rolledBack = applyOptimisticTopicRead(updated, { topicId: "t1", read: false });
+    expect(rolledBack?.topics[0].read).toBe(false);
+    expect(rolledBack?.read_topics).toBe(0);
+    expect(rolledBack?.reading_pct).toBe(0);
+    // Unknown topics and no-op updates keep the original reference.
+    expect(applyOptimisticTopicRead(updated, { topicId: "missing", read: true })).toBe(updated);
+    expect(applyOptimisticTopicRead(updated, { topicId: "t1", read: true })).toBe(updated);
+
+    const { result } = renderHook(() => useCourseData(), {
+      wrapper: makeWrapper(`/courses/${COURSE_ID}`),
+    });
+    await waitFor(() => expect(result.current.detail?.read_topics).toBe(0));
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(TOPIC_READ_EVENT, { detail: topicReadChange("t1", true) }),
+      );
+    });
+    await waitFor(() => {
+      expect(result.current.detail?.topics[0].read).toBe(true);
+      expect(result.current.detail?.read_topics).toBe(1);
+      expect(result.current.detail?.reading_pct).toBe(50);
+    });
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(TOPIC_READ_EVENT, { detail: topicReadChange("t1", false) }),
+      );
+    });
+    await waitFor(() => {
+      expect(result.current.detail?.topics[0].read).toBe(false);
+      expect(result.current.detail?.read_topics).toBe(0);
+      expect(result.current.detail?.reading_pct).toBe(0);
+    });
+  });
+
+  it("ignores topic read events while Practice is showing", async () => {
+    const topics = [makeTopic("t1"), makeTopic("t2")];
+    vi.mocked(api.getCourse).mockResolvedValue(makeDetail({ topics, topic_count: 2 }));
+    const { result } = renderHook(() => useCourseData(), {
+      wrapper: makeWrapper(`/courses/${COURSE_ID}?tab=practice`),
+    });
+    await waitFor(() => expect(result.current.detail).not.toBeNull());
+    await waitFor(() => expect(result.current.view).toBe("practice"));
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(TOPIC_READ_EVENT, { detail: topicReadChange("t1", true) }),
+      );
+    });
+    expect(result.current.detail?.topics[0].read).toBe(false);
+    expect(result.current.detail?.read_topics).toBe(0);
   });
 
   it("cancels live notes refreshes after leaving Learn", async () => {

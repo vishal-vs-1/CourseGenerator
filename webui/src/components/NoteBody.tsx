@@ -14,7 +14,7 @@
 
 import { MermaidDiagram } from "./MermaidDiagram";
 import { NoteProse, readable } from "./NoteProse";
-import { useReaderPrefs } from "./ReaderControls";
+import { useReaderPrefs, useReaderWidth } from "./ReaderControls";
 import type { ReaderPrefs } from "./ReaderControls";
 import type { Note } from "../types";
 
@@ -28,16 +28,43 @@ export function isLegacyNote(note: Note | null | undefined): boolean {
   );
 }
 
-/** Rough reading time for a note at 200 words per minute. */
-export function noteReadingMinutes(note: Note): number {
+/**
+ * Count the words in a note's summary, sections, examples, and key points.
+ *
+ * Args:
+ *   note: Note to measure, or null/undefined.
+ *
+ * Returns:
+ *   Non-negative word count used for reading time and long-lesson detection.
+ */
+export function noteWordCount(note: Note | null | undefined): number {
+  if (!note) return 0;
   const text = [
-    note.summary,
-    ...(note.sections ?? []).map((section) => `${section.heading} ${section.body}`),
-    ...(note.examples ?? []).map((example) => `${example.title} ${example.body}`),
+    note.summary ?? "",
+    ...(note.sections ?? []).map((section) => `${section.heading ?? ""} ${section.body ?? ""}`),
+    ...(note.examples ?? []).map((example) => `${example.title ?? ""} ${example.body ?? ""}`),
     ...(note.key_points ?? []),
   ].join(" ");
-  const words = text.trim().split(/\s+/).filter(Boolean).length;
-  return Math.max(1, Math.round(words / 200));
+  return text.trim().split(/\s+/).filter(Boolean).length;
+}
+
+/** Rough reading time for a note at 200 words per minute. */
+export function noteReadingMinutes(note: Note): number {
+  return Math.max(1, Math.round(noteWordCount(note) / 200));
+}
+
+/** Accessible permalink anchor shown on heading hover/focus. */
+function SectionPermalink({ id, label }: { id: string; label: string }) {
+  return (
+    <a
+      href={`#${id}`}
+      aria-label={`Permalink to ${label}`}
+      title="Copy link to section"
+      className="text-faint hover:text-ink focus-visible:text-ink ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sm no-underline opacity-60 transition focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+    >
+      #
+    </a>
+  );
 }
 
 export function NoteBody({
@@ -49,6 +76,7 @@ export function NoteBody({
   prefs?: ReaderPrefs;
 }) {
   const [localPrefs] = useReaderPrefs();
+  const [readerWidth] = useReaderWidth();
   const prefs = controlledPrefs ?? localPrefs;
   const sections = note.sections ?? [];
   const examples = note.examples ?? [];
@@ -61,7 +89,12 @@ export function NoteBody({
   ].join(" ");
 
   return (
-    <div id="note-body" className={`${readerClass} mt-3 scroll-mt-24`}>
+    <div
+      id="note-body"
+      className={`${readerClass} mt-3 scroll-mt-24`}
+      // Wide mode relaxes the 68ch measure without requiring a CSS change.
+      style={readerWidth === "wide" ? { maxWidth: "82ch" } : undefined}
+    >
       {note.summary ? (
         <p
           id="note-summary"
@@ -79,13 +112,14 @@ export function NoteBody({
               id={`note-section-${index}`}
               className="scroll-mt-24"
             >
-              <div className="flex items-baseline gap-2.5">
+              <div className="group flex items-baseline gap-2.5">
                 <span className="text-accentink text-[0.6875em] font-semibold tabular-nums">
                   {String(index + 1).padStart(2, "0")}
                 </span>
                 <h3 className="text-ink text-[1.25em] leading-snug font-semibold tracking-tight">
                   {section.heading}
                 </h3>
+                <SectionPermalink id={`note-section-${index}`} label={section.heading} />
               </div>
               <div className="mt-3">
                 <NoteProse text={section.body} />
@@ -97,11 +131,12 @@ export function NoteBody({
 
       {examples.length > 0 ? (
         <section id="note-examples" className="mt-11 scroll-mt-24">
-          <div className="flex items-baseline gap-2.5">
+          <div className="group flex items-baseline gap-2.5">
             <span className="text-accentink text-[0.75em] font-bold">✦</span>
             <h3 className="text-ink text-[1.25em] leading-snug font-semibold tracking-tight">
               Worked examples
             </h3>
+            <SectionPermalink id="note-examples" label="Worked examples" />
           </div>
           <p className="text-muted mt-1 text-[0.875em]">
             Concrete illustrations to make the ideas stick.
@@ -131,11 +166,12 @@ export function NoteBody({
 
       {keyPoints.length > 0 ? (
         <section id="note-key-takeaways" className="bg-accentsoft mt-11 scroll-mt-24 rounded-xl px-5 py-5 sm:px-6">
-          <div className="flex items-center gap-2">
+          <div className="group flex items-center gap-2">
             <svg viewBox="0 0 20 20" className="text-accentink h-4 w-4" fill="currentColor" aria-hidden="true">
               <path d="M10 2.5 12.3 7.7l5.7.5-4.3 3.7 1.3 5.6L10 14.5 5 17.5l1.3-5.6L2 8.2l5.7-.5L10 2.5Z" />
             </svg>
             <h3 className="text-ink text-[0.9375em] font-semibold">Key takeaways</h3>
+            <SectionPermalink id="note-key-takeaways" label="Key takeaways" />
           </div>
           <ul className="mt-3.5 space-y-3">
             {keyPoints.map((point) => (

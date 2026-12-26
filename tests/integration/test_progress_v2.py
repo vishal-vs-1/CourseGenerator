@@ -133,15 +133,215 @@ def test_weak_topic_requires_a_current_miss_and_low_attempted_accuracy(
     assert topic["missed"] == 1
     assert topic["weak"] is True
 
-    # Correcting the missed question leaves 100% accuracy and clears weak.
+    # Correcting the missed question clears the current miss and weak flag, but
+    # cumulative attempt accuracy stays 1/2 = 50% while mastery becomes 100%.
     create_and_submit(client, course_id, {"question_ids": [qids[0]]}, {qids[0]: "a"})
     topic = client.get(f"/api/courses/{course_id}/progress").json()["topics"][0]
-    assert topic["accuracy"] == 100
+    assert topic["accuracy"] == 50
     assert topic["missed"] == 0
+    assert topic["mastered"] == 1
     assert topic["weak"] is False
     assert topic["answered"] == 1
     assert topic["coverage_pct"] == 33
     assert topic_id
+
+
+def test_accuracy_uses_cumulative_attempts_and_mastery_uses_latest_attempt(
+    client: TestClient,
+) -> None:
+    """Accuracy counts every submitted attempt; mastery tracks latest outcome."""
+    course_id = make_course(client)
+    topic_id, qids = add_topic_questions(client, course_id, "Ownership", 2)
+    qid = qids[0]
+    # Wrong, right, wrong: 1 correct of 3 attempts = 33%; latest attempt wrong.
+    create_and_submit(client, course_id, {"question_ids": [qid]}, {qid: "b"})
+    create_and_submit(client, course_id, {"question_ids": [qid]}, {qid: "a"})
+    create_and_submit(client, course_id, {"question_ids": [qid]}, {qid: "c"})
+    progress = client.get(f"/api/courses/{course_id}/progress").json()
+    topic = next(item for item in progress["topics"] if item["id"] == topic_id)
+    assert progress["accuracy_pct"] == 33
+    assert progress["coverage_pct"] == 50
+    assert progress["questions_seen"] == 1
+    assert progress["questions_mastered"] == 0
+    assert progress["questions_missed"] == 1
+    assert topic["accuracy"] == 33
+    assert topic["mastered"] == 0
+    assert topic["missed"] == 1
+    assert topic["weak"] is True
+
+    # A final correct attempt: 2/4 = 50% accuracy, latest-correct mastery 1/2.
+    create_and_submit(client, course_id, {"question_ids": [qid]}, {qid: "a"})
+    progress = client.get(f"/api/courses/{course_id}/progress").json()
+    topic = next(item for item in progress["topics"] if item["id"] == topic_id)
+    assert progress["accuracy_pct"] == 50
+    assert progress["questions_mastered"] == 1
+    assert progress["questions_missed"] == 0
+    assert topic["accuracy"] == 50
+    assert topic["weak"] is False
+
+
+def test_flag_navigation_and_timer_only_drafts_are_resumable(client: TestClient) -> None:
+    """Meaningful draft activity keeps zero-answer drafts in progress/resume."""
+    course_id = make_course(client)
+    _topic_id, qids = add_topic_questions(client, course_id, "Ownership", 3)
+
+    flag_created = client.post(f"/api/courses/{course_id}/session", json={})
+    assert flag_created.status_code == 201
+    flag_id = str(flag_created.json()["session_id"])
+    assert (
+        client.post(
+            f"/api/sessions/{flag_id}/draft",
+            json={"answers": {}, "flags": [qids[0]]},
+        ).status_code
+        == 200
+    )
+
+    nav_created = client.post(f"/api/courses/{course_id}/session", json={})
+    assert nav_created.status_code == 201
+    nav_id = str(nav_created.json()["session_id"])
+    assert (
+        client.post(
+            f"/api/sessions/{nav_id}/draft",
+            json={"answers": {}, "current_index": 2},
+        ).status_code
+        == 200
+    )
+
+    timed_created = client.post(
+        f"/api/courses/{course_id}/session",
+        json={"timer_seconds": 60},
+    )
+    assert timed_created.status_code == 201
+    timed_id = str(timed_created.json()["session_id"])
+
+    progress = client.get(f"/api/courses/{course_id}/progress").json()
+    assert progress["has_draft_session"] is True
+    by_id = {item["id"]: item for item in progress["sessions"]}
+    for session_id in (flag_id, nav_id, timed_id):
+        entry = by_id[session_id]
+        assert entry["submitted"] is False
+        assert entry["answered"] == 0
+        assert entry["score"] is None
+        assert entry["has_draft"] is True
+        assert "last_interacted_at" in entry
+    assert by_id[timed_id]["timer_expires_at"] is not None
+
+
+def test_flag_only_draft_stays_beyond_twelve_submitted_cap(client: TestClient) -> None:
+    """An older zero-answer flag-only draft is retained above submitted history."""
+    course_id = make_course(client)
+    _topic_id, qids = add_topic_questions(client, course_id, "Ownership", 1)
+    created = client.post(f"/api/courses/{course_id}/session", json={})
+    assert created.status_code == 201
+    draft_id = str(created.json()["session_id"])
+    assert (
+        client.post(
+            f"/api/sessions/{draft_id}/draft",
+            json={"answers": {}, "flags": [qids[0]]},
+        ).status_code
+        == 200
+    )
+    client.app.state.db.execute(
+        "UPDATE quiz_sessions SET created_at = ? WHERE id = ?",
+        ("2000-01-01T00:00:00+00:00", draft_id),
+    )
+    for _ in range(13):
+        create_and_submit(client, course_id, {}, {qids[0]: "a"})
+    progress = client.get(f"/api/courses/{course_id}/progress").json()
+    drafts = [item for item in progress["sessions"] if not item["submitted"]]
+    submitted = [item for item in progress["sessions"] if item["submitted"]]
+    assert len(submitted) == 12
+    assert len(drafts) == 1
+    assert drafts[0]["id"] == draft_id
+    assert drafts[0]["answered"] == 0
+    assert drafts[0]["score"] is None
+    assert drafts[0]["has_draft"] is True
+
+
+def test_last_studied_timestamps_and_last_topic_ignore_abandoned_creation(
+    client: TestClient,
+) -> None:
+    """last_studied_at uses meaningful interactions and exposes topic fields."""
+    course_id = make_course(client)
+    topic_id, qids = add_topic_questions(client, course_id, "Ownership", 2)
+    db = client.app.state.db
+    created = client.post(f"/api/courses/{course_id}/session", json={})
+    assert created.status_code == 201
+    session_id = str(created.json()["session_id"])
+    # Simulate an abandoned session whose only stamp is creation time.
+    db.execute(
+        "UPDATE quiz_sessions SET created_at = ?, last_interacted_at = NULL WHERE id = ?",
+        ("2035-01-01T00:00:00+00:00", session_id),
+    )
+    abandoned = client.get(f"/api/courses/{course_id}/progress").json()
+    assert abandoned["last_studied_at"] is None
+    assert abandoned["last_studied_topic_id"] is None
+    assert abandoned["last_studied_topic_title"] is None
+
+    assert client.post(f"/api/courses/{course_id}/topics/{topic_id}/view").status_code == 200
+    viewed = client.get(f"/api/courses/{course_id}/progress").json()
+    assert viewed["last_studied_topic_id"] == topic_id
+    assert viewed["last_studied_topic_title"] == "Ownership"
+    viewed_stamp = viewed["last_studied_at"]
+    assert viewed_stamp is not None
+
+    interaction = "2036-01-01T00:00:00+00:00"
+    db.execute(
+        "UPDATE quiz_sessions SET last_interacted_at = ? WHERE id = ?",
+        (interaction, session_id),
+    )
+    assert (
+        client.post(
+            f"/api/sessions/{session_id}/draft",
+            json={"answers": {}, "flags": [qids[0]]},
+        ).status_code
+        == 200
+    )
+    # Re-persist deterministic interaction after the draft update.
+    db.execute(
+        "UPDATE quiz_sessions SET last_interacted_at = ? WHERE id = ?",
+        (interaction, session_id),
+    )
+    interacted = client.get(f"/api/courses/{course_id}/progress").json()
+    entry = next(item for item in interacted["sessions"] if item["id"] == session_id)
+    assert interacted["last_studied_at"] == interaction
+    assert entry["last_interacted_at"] == interaction
+    assert entry["created_at"] == "2035-01-01T00:00:00+00:00"
+    assert entry["started_at"] == "2035-01-01T00:00:00+00:00"
+    assert entry["submitted_at"] is None
+
+    completion = "2037-01-01T00:00:00+00:00"
+    assert (
+        client.put(
+            f"/api/courses/{course_id}/topics/{topic_id}/complete",
+            json={"completed": True},
+        ).status_code
+        == 200
+    )
+    db.execute(
+        "UPDATE topic_completions SET completed_at = ? WHERE topic_id = ?",
+        (completion, topic_id),
+    )
+    completed = client.get(f"/api/courses/{course_id}/progress").json()
+    assert completed["last_studied_at"] == completion
+    assert completed["last_studied_topic_id"] == topic_id
+    assert completed["last_studied_topic_title"] == "Ownership"
+
+    submitted = client.post(f"/api/sessions/{session_id}/results", json={"answers": {qids[0]: "a"}})
+    assert submitted.status_code == 200
+    after_submit = client.get(f"/api/courses/{course_id}/progress").json()
+    entry = next(item for item in after_submit["sessions"] if item["id"] == session_id)
+    assert entry["submitted_at"] is not None
+    assert entry["last_interacted_at"] is not None
+    assert after_submit["last_studied_at"] >= entry["submitted_at"]
+    summary = next(
+        item for item in client.get("/api/courses").json()["courses"] if item["id"] == course_id
+    )
+    detail = client.get(f"/api/courses/{course_id}").json()
+    assert summary["last_studied_topic_id"] == topic_id
+    assert summary["last_studied_topic_title"] == "Ownership"
+    assert detail["last_studied_topic_id"] == topic_id
+    assert detail["last_studied_topic_title"] == "Ownership"
 
 
 def test_mistakes_report_actual_wrong_count_not_total_attempts(client: TestClient) -> None:
@@ -318,7 +518,8 @@ def test_course_detail_flags_similar_duplicate_topics(client: TestClient) -> Non
     )
     repo.create_topic(course_id, "Java Collections", "Lists, maps, sets.")
     detail = client.get(f"/api/courses/{course_id}").json()
-    groups = detail["duplicate_topics"]
+    assert "duplicate_topics" not in detail
+    groups = client.get(f"/api/courses/{course_id}/duplicate-topics").json()["groups"]
     assert len(groups) == 1
     pair = groups[0]
     assert set(pair["topic_ids"]) == {first, second, third}
@@ -399,8 +600,9 @@ def test_find_duplicate_topics_pure_helper() -> None:
     assert "title" in groups[0]["reason"].lower()
     assert json.dumps(groups)
 
-    # Identical content with unrelated titles must not be treated as duplicates.
-    false_positive = [
+    # Identical substantive content with unrelated titles is flagged as a
+    # content-only duplicate rather than silently ignored.
+    content_only = [
         _Topic(
             "own",
             "Ownership Rules",
@@ -414,7 +616,10 @@ def test_find_duplicate_topics_pure_helper() -> None:
             ["Spring beans dependency wiring"],
         ),
     ]
-    assert find_duplicate_topics(false_positive) == []
+    content_groups = find_duplicate_topics(content_only)
+    assert len(content_groups) == 1
+    assert content_groups[0]["topic_ids"] == ["own", "db"]
+    assert content_groups[0]["reason"] == "Similar content with different titles"
 
     # Three or more duplicate topics form one cluster with the same shape.
     trio = [
@@ -427,7 +632,13 @@ def test_find_duplicate_topics_pure_helper() -> None:
     group = clustered[0]
     assert group["topic_ids"] == ["a", "b", "c"]
     assert group["titles"] == [topic.title for topic in trio]
-    assert set(group) == {"topic_ids", "titles", "similarity", "content_similarity", "reason"}
+    assert set(group) == {
+        "topic_ids",
+        "titles",
+        "title_similarity",
+        "content_similarity",
+        "reason",
+    }
     assert group["reason"] == "Same normalized title"
 
 

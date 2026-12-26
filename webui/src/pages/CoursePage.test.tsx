@@ -1,8 +1,8 @@
-/* CoursePage behavior tests: duplicate-topic groups render in full and merge
- * every topic into the first sequentially, while reader focus mode mirrors on
- * <body> and hides the course header until exited. */
+/* CoursePage behavior tests: Materials lazily loads duplicate groups, shows a
+ * compact notice, and opens the merge review dialog for a single optioned
+ * merge request; reader focus mode mirrors on <body> and hides the header. */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,6 +19,9 @@ const state = vi.hoisted(() => ({
 vi.mock("../api", () => ({
   api: {
     mergeTopics: vi.fn(),
+    previewTopicMerge: vi.fn(),
+    undoTopicMerge: vi.fn(),
+    getDuplicateTopics: vi.fn(),
     updateCourse: vi.fn(),
   },
 }));
@@ -86,7 +89,20 @@ vi.mock("../components/course/TopicReader", () => ({
 }));
 
 vi.mock("../components/motion", () => ({
-  AnimatedModal: () => null,
+  AnimatedModal: ({
+    open,
+    children,
+    ariaLabel,
+  }: {
+    open: boolean;
+    children?: React.ReactNode;
+    ariaLabel?: string;
+  }) =>
+    open ? (
+      <div role="dialog" aria-label={ariaLabel}>
+        {children}
+      </div>
+    ) : null,
 }));
 
 vi.mock("../components/creation/AddMaterialModal", () => ({
@@ -275,37 +291,98 @@ function renderPage() {
   );
 }
 
+function makeGroups() {
+  return Array.from({ length: 3 }, (_, index) => ({
+    topic_ids: [`a${index}`, `b${index}`],
+    titles: [`Dup A ${index}`, `Dup B ${index}`],
+    similarity: 0.92,
+    title_similarity: 0.92,
+    content_similarity: 0.8,
+    reason: "Same normalized title",
+  }));
+}
+
+function makePreview() {
+  return {
+    source: {
+      id: "b0",
+      title: "Dup B 0",
+      note_summary: "Source lesson summary",
+      note_section_count: 2,
+      personal_note: "Source personal note",
+      questions_count: 4,
+      bookmarks_count: 1,
+      highlights_count: 2,
+      views_count: 3,
+    },
+    target: {
+      id: "a0",
+      title: "Dup A 0",
+      note_summary: "Target lesson summary",
+      note_section_count: 3,
+      personal_note: "Target personal note",
+      questions_count: 6,
+      bookmarks_count: 2,
+      highlights_count: 0,
+      views_count: 5,
+    },
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   state.data = makeData();
   state.build = makeBuild();
   state.materials = makeMaterials();
   document.body.classList.remove("reader-focus-mode");
-  vi.mocked(api.mergeTopics).mockResolvedValue({ topic_id: "a0" });
+  vi.mocked(api.mergeTopics).mockResolvedValue({ topic_id: "a0", merge_id: "merge-1" });
+  vi.mocked(api.previewTopicMerge).mockResolvedValue(makePreview());
+  vi.mocked(api.undoTopicMerge).mockResolvedValue({ ok: true });
+  vi.mocked(api.getDuplicateTopics).mockResolvedValue({ groups: makeGroups() });
 });
 
 describe("CoursePage", () => {
-  it("renders every duplicate group and merges all topic ids into the first", async () => {
-    const groups = Array.from({ length: 5 }, (_, index) => ({
-      topic_ids: [`a${index}`, `b${index}`, `c${index}`],
-      titles: [`Dup A ${index}`, `Dup B ${index}`, `Dup C ${index}`],
-      similarity: 0.92,
-      content_similarity: 0.8,
-      reason: "Same normalized title",
-    }));
-    state.data = makeData({ detail: makeDetail({ duplicate_topics: groups }) });
+  it("shows one compact duplicate notice and merges via the review dialog in one request", async () => {
     renderPage();
 
-    expect(screen.getAllByText(/Possibly duplicate:/)).toHaveLength(5);
+    expect(await screen.findByText("3 possible duplicate groups")).toBeInTheDocument();
+    expect(screen.queryByText(/Possibly duplicate:/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Merge" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Materials" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Sources" })).toBeInTheDocument();
+    expect(api.getDuplicateTopics).toHaveBeenCalledWith("c1");
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Merge" })[0]);
-    await waitFor(() => expect(api.mergeTopics).toHaveBeenCalledTimes(2));
-    expect(api.mergeTopics).toHaveBeenNthCalledWith(1, "c1", "b0", "a0");
-    expect(api.mergeTopics).toHaveBeenNthCalledWith(2, "c1", "c0", "a0");
-    expect(state.data.refreshAll).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Review →" }));
+    const dialog = await screen.findByRole("dialog", { name: "Review duplicate topics" });
+    expect(within(dialog).getByText("Dup A 0 ↔ Dup B 0")).toBeInTheDocument();
+    expect(within(dialog).getAllByText("Same normalized title").length).toBeGreaterThan(0);
+    expect(within(dialog).queryByText(/%/)).not.toBeInTheDocument();
+
+    await waitFor(() =>
+      expect(api.previewTopicMerge).toHaveBeenCalledWith("c1", "b0", "a0"),
+    );
+    expect(await within(dialog).findByText("Source lesson summary")).toBeInTheDocument();
+    expect(within(dialog).getByText("Target lesson summary")).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Merge topics" }));
+    await waitFor(() => expect(api.mergeTopics).toHaveBeenCalledTimes(1));
+    expect(api.mergeTopics).toHaveBeenCalledWith("c1", "b0", "a0", {
+      content_mode: "combine",
+      personal_notes_mode: "preserve_both",
+    });
+    await waitFor(() => expect(state.data.refreshAll).toHaveBeenCalled());
     expect(state.pushToast).toHaveBeenCalledWith({ message: "Topics merged.", tone: "success" });
+    // Duplicate groups reload after the merge succeeds.
+    await waitFor(() =>
+      expect(vi.mocked(api.getDuplicateTopics).mock.calls.length).toBeGreaterThan(1),
+    );
+  });
+
+  it("does not fetch duplicate suggestions outside Materials", async () => {
+    state.data = makeData({ view: "learn" });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("course-header")).toBeInTheDocument());
+    expect(api.getDuplicateTopics).not.toHaveBeenCalled();
   });
 
   it("mirrors focus mode on <body> and hides the course header until exited", () => {

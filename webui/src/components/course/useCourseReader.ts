@@ -202,11 +202,12 @@ export function useCourseReader({
     view === "learn" && !showQuickSetup && selectedNote !== null,
   );
 
-  // Remember the open course/topic for the dashboard's "Continue" card without
-  // re-writing storage on every 2s poll tick (deps are primitives only).
+  // Remember the open course/topic for the dashboard's "Continue" card only
+  // while the Learn reader is actually showing (never from Practice/Materials
+  // or the Quick Setup landing). Deps are primitives so poll ticks stay quiet.
   const hasDetail = detail !== null;
   useEffect(() => {
-    if (!hasDetail) return;
+    if (!hasDetail || view !== "learn" || showQuickSetup) return;
     if (selectedTopic) {
       recordLastVisited(courseId, {
         topicId: selectedTopic.id,
@@ -215,7 +216,7 @@ export function useCourseReader({
     } else {
       recordLastVisited(courseId);
     }
-  }, [courseId, hasDetail, selectedTopic?.id, selectedTopic?.title]);
+  }, [courseId, hasDetail, selectedTopic?.id, selectedTopic?.title, showQuickSetup, view]);
 
   // Every time a topic is opened on Learn (including returning to Learn or
   // revisiting the same topic after leaving), refresh first/last-viewed
@@ -242,12 +243,12 @@ export function useCourseReader({
   // a saved ratio start at the top here. Polled detail refreshes keep the same
   // topic id so readers are not interrupted.
   useEffect(() => {
-    if (view !== "learn" || !selectedTopic) return;
+    if (view !== "learn" || showQuickSetup || !selectedTopic) return;
     const saved = readReadingPositionDetail(courseId, selectedTopic.id);
     if (!saved || saved.ratio <= 0) {
       window.scrollTo({ top: 0, behavior: "auto" });
     }
-  }, [courseId, selectedTopic?.id, view]);
+  }, [courseId, selectedTopic?.id, showQuickSetup, view]);
 
   // Reader keyboard shortcuts: F toggles Focus Mode; [ / K previous topic,
   // ] / J next topic. Ignored while typing in form fields or a modal is open.
@@ -304,13 +305,14 @@ export function useCourseReader({
     setStartingQuiz(true);
     setError(null);
     try {
+      // Always send the explicit single-topic scope (never normalize it away,
+      // even in single-topic courses) and cap the request count at the API's
+      // 100-question maximum, matching the displayed label.
+      const includeCount =
+        topicQuizCount !== undefined ? Math.min(Math.max(topicQuizCount, 0), 100) : 0;
       const session = await api.createSession(courseId, {
         topicIds: [selectedTopic.id],
-        // Pass the known topic question count when available; otherwise the
-        // server includes every eligible question for the topic.
-        ...(topicQuizCount && topicQuizCount > 0
-          ? { count: Math.min(topicQuizCount, 100) }
-          : {}),
+        ...(includeCount > 0 ? { count: includeCount } : {}),
       });
       navigate(`/sessions/${session.session_id}`);
     } catch (err) {

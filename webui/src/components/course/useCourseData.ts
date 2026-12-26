@@ -25,7 +25,9 @@ import {
   notesBuildActivityKey,
   shouldReloadNotesDuringBuild,
 } from "./buildProgressFormat";
-import type { CourseDetail, Note } from "../../types";
+import { TOPIC_READ_EVENT } from "./readingPosition";
+import type { TopicReadChangeDetail } from "./readingPosition";
+import type { CourseDetail, Note, TopicSummary } from "../../types";
 
 /** Course workspace tabs; the active view is mirrored in `?tab=`. */
 export type { View } from "./courseTabs";
@@ -43,6 +45,56 @@ export type CourseNotify = (message: string, tone?: CourseToastTone) => void;
 export interface UseCourseDataOptions {
   /** Toast sink for route-state notices and build lifecycle messages. */
   notify?: CourseNotify;
+}
+
+/**
+ * Apply an optimistic topic read/unread change to course detail.
+ *
+ * Updates the topic's read flags, the course-wide read/completed counts, and
+ * reading percentage so the sidebar and header react before the API settles.
+ *
+ * Args:
+ *   detail: Latest course detail, or null.
+ *   change: Topic id and next read state from the reader event.
+ *
+ * Returns:
+ *   Updated detail (or the original reference when nothing matched/changed).
+ */
+export function applyOptimisticTopicRead(
+  detail: CourseDetail | null,
+  change: TopicReadChangeDetail,
+): CourseDetail | null {
+  if (!detail) return detail;
+  const target = detail.topics.find((topic) => topic.id === change.topicId);
+  if (!target) return detail;
+  const currentRead = Boolean(target.read ?? target.manually_completed);
+  if (currentRead === change.read) return detail;
+  const read = change.read;
+  const topics: TopicSummary[] = detail.topics.map((topic) =>
+    topic.id === change.topicId
+      ? {
+          ...topic,
+          read,
+          manually_completed: read,
+          reading_status: read
+            ? "read"
+            : topic.reading_status === "read"
+              ? topic.first_viewed_at
+                ? "reading"
+                : "not_started"
+              : topic.reading_status,
+        }
+      : topic,
+  );
+  const readTopics = topics.filter((topic) => Boolean(topic.read ?? topic.manually_completed)).length;
+  const readingPct = topics.length > 0 ? Math.round((100 * readTopics) / topics.length) : 0;
+  return {
+    ...detail,
+    topics,
+    read_topics: readTopics,
+    completed_topics: readTopics,
+    reading_pct: readingPct,
+  };
 }
 
 /* Job states that mean ingestion/processing is still under way. */
@@ -290,6 +342,20 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
   // view through a ref before issuing a background notes fetch.
   const viewRef = useRef(view);
   viewRef.current = view;
+  // Optimistically mirror reader read/unread toggles so the curriculum rail and
+  // header progress update immediately; failures arrive as a rollback event.
+  useEffect(() => {
+    function onTopicRead(event: Event) {
+      if (viewRef.current !== "learn") return;
+      const detail = (event as CustomEvent<TopicReadChangeDetail>).detail;
+      if (!detail || typeof detail.topicId !== "string" || typeof detail.read !== "boolean") {
+        return;
+      }
+      setDetail((prev) => applyOptimisticTopicRead(prev, detail));
+    }
+    window.addEventListener(TOPIC_READ_EVENT, onTopicRead);
+    return () => window.removeEventListener(TOPIC_READ_EVENT, onTopicRead);
+  }, []);
   const reloadNotesThrottled = useCallback(() => {
     if (viewRef.current !== "learn") return;
     const now = Date.now();

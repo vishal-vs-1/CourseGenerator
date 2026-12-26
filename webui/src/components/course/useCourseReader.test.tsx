@@ -5,12 +5,13 @@
  * started/complete topics or Settings. Uses a mocked `api` module plus
  * MemoryRouter; no network. */
 
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../../api";
+import { readLastVisited } from "../../courseTheme";
 import type { CourseDetail, TopicSummary } from "../../types";
 import { useCourseReader } from "./useCourseReader";
 import type { UseCourseReaderArgs } from "./useCourseReader";
@@ -27,8 +28,16 @@ vi.mock("../../api", () => ({
 
 const COURSE_ID = "course-1";
 
+/** Topic summary plus optional per-topic quiz history fields. */
+type TestTopic = TopicSummary & {
+  topic_quiz_latest_correct: number | null;
+  topic_quiz_latest_total: number | null;
+  topic_quiz_best_correct: number | null;
+  topic_quiz_best_total: number | null;
+};
+
 /** Build a topic summary with explicit status and zero quiz counts. */
-function makeTopic(id: string, status: TopicSummary["status"]): TopicSummary {
+function makeTopic(id: string, status: TopicSummary["status"]): TestTopic {
   return {
     id,
     title: `Topic ${id}`,
@@ -45,6 +54,10 @@ function makeTopic(id: string, status: TopicSummary["status"]): TopicSummary {
     topic_quiz_best_score: null,
     topic_quiz_latest_score: null,
     topic_quiz_count: 0,
+    topic_quiz_latest_correct: null,
+    topic_quiz_latest_total: null,
+    topic_quiz_best_correct: null,
+    topic_quiz_best_total: null,
     manually_completed: false,
     reading_status: "not_started",
     coverage_pct: null,
@@ -220,6 +233,109 @@ describe("useCourseReader reading-position scroll fallback", () => {
       initialProps: makeArgs(),
     });
     expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
+  });
+});
+
+describe("useCourseReader topic quiz launch", () => {
+  it("always passes explicit single-topic scope and caps the count at 100", async () => {
+    vi.mocked(api.createSession).mockResolvedValue({
+      session_id: "session-1",
+      seed: 1,
+      question_ids: [],
+    });
+    const args = makeArgs({ topicQuizCount: 150 });
+    const { result } = renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: args,
+    });
+    await act(async () => {
+      await result.current.onQuizTopic();
+    });
+    expect(api.createSession).toHaveBeenCalledWith(COURSE_ID, {
+      topicIds: ["t1"],
+      count: 100,
+    });
+    expect(args.setError).not.toHaveBeenCalledWith(expect.any(String));
+  });
+
+  it("keeps the explicit topic id for a single-topic course and passes smaller counts verbatim", async () => {
+    vi.mocked(api.createSession).mockResolvedValue({
+      session_id: "session-2",
+      seed: 2,
+      question_ids: [],
+    });
+    const { result } = renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: makeArgs({ topicQuizCount: 3 }),
+    });
+    await act(async () => {
+      await result.current.onQuizTopic();
+    });
+    expect(api.createSession).toHaveBeenCalledWith(COURSE_ID, {
+      topicIds: ["t1"],
+      count: 3,
+    });
+  });
+
+  it("omits count when no topic questions are known but still scopes the session", async () => {
+    vi.mocked(api.createSession).mockResolvedValue({
+      session_id: "session-3",
+      seed: 3,
+      question_ids: [],
+    });
+    const { result } = renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: makeArgs({ topicQuizCount: 0 }),
+    });
+    await act(async () => {
+      await result.current.onQuizTopic();
+    });
+    expect(api.createSession).toHaveBeenCalledWith(COURSE_ID, { topicIds: ["t1"] });
+  });
+});
+
+describe("useCourseReader reading state only on Learn", () => {
+  it("does not record last visited or scroll on Practice/Materials", () => {
+    const scrollTo = vi.mocked(window.scrollTo);
+    scrollTo.mockClear();
+    const practice = makeArgs({ view: "practice" });
+    renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: practice,
+    });
+    expect(readLastVisited(COURSE_ID)).toBeNull();
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    const materials = makeArgs({ view: "materials" });
+    renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: materials,
+    });
+    expect(readLastVisited(COURSE_ID)).toBeNull();
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("records last visited and scrolls when Learn is actually showing", () => {
+    const scrollTo = vi.mocked(window.scrollTo);
+    scrollTo.mockClear();
+    renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: makeArgs(),
+    });
+    expect(readLastVisited(COURSE_ID)?.topicId).toBe("t1");
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
+  });
+
+  it("does not update reading state from the Quick Setup landing", () => {
+    const scrollTo = vi.mocked(window.scrollTo);
+    scrollTo.mockClear();
+    renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: makeArgs({ showQuickSetup: true }),
+    });
+    expect(readLastVisited(COURSE_ID)).toBeNull();
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(api.markTopicViewed).not.toHaveBeenCalled();
   });
 });
 

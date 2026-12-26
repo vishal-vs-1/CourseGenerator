@@ -1,13 +1,17 @@
 /* Reading pane for one selected topic in the Learn view.
  *
- * Simplified 2026 reader layout: compact toolbar (Bookmark, Ask, text
- * appearance, More), lesson heading and note prose immediately near the top,
- * secondary tools (search, personal notes, highlights, source references,
- * extension questions) collapsed until requested, anchored section-relative
- * reading-position restore, and a bottom Mark as read + Next row. */
+ * 2026 reader layout: compact toolbar (Bookmark, Ask, text appearance, More),
+ * lesson heading with visible Test yourself/Flashcards actions and prior topic
+ * quiz result, note prose immediately near the top, collapsed secondary tools
+ * (search, personal notes, highlights, source references, extension
+ * questions), anchored section-relative reading-position restore, a long-lesson
+ * sticky quick-action bar, and a bottom Mark as read + Test yourself +
+ * Previous/Next row. Reading completion is optimistic via TOPIC_READ_EVENT
+ * with rollback on failure. */
 
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   Check,
@@ -17,6 +21,7 @@ import {
   MessageCircle,
   MoreHorizontal,
   RefreshCw,
+  Sparkles,
   Star,
 } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -25,17 +30,19 @@ import { api } from "../../api";
 import type { Note, TopicReference, TopicSummary } from "../../types";
 import { HighlightsPanel } from "../features/HighlightsPanel";
 import { SelectionPopover } from "../features/SelectionPopover";
-import { NoteBody } from "../NoteBody";
-import { ReaderControls, useReaderPrefs } from "../ReaderControls";
+import { NoteBody, noteWordCount } from "../NoteBody";
+import { ReaderControls, useReaderPrefs, useReaderWidth } from "../ReaderControls";
 import { Spinner } from "../ui";
 import { NoteSearch } from "./NoteSearch";
 import { PersonalNotesPanel } from "./PersonalNotesPanel";
 import {
+  TOPIC_READ_EVENT,
   computeScrollRatio,
   computeScrollTop,
   locateReadingSection,
   readReadingPositionDetail,
   scrollTopForSection,
+  topicReadChange,
   writeReadingPositionDetail,
 } from "./readingPosition";
 import type { ReadingPositionDetail } from "./readingPosition";
@@ -45,9 +52,42 @@ import type { CourseNotify } from "./useCourseData";
 import { useNoteSelection } from "./useNoteSelection";
 
 const SCROLL_SAVE_THROTTLE_MS = 300;
+/** Backend session API caps a requested quiz count at 100 questions. */
+const MAX_TOPIC_QUIZ_COUNT = 100;
+/** Sections above this count mark a lesson as long for sticky navigation. */
+const LONG_LESSON_SECTION_THRESHOLD = 4;
+/** Word count above this threshold marks a lesson as long. */
+const LONG_LESSON_WORD_THRESHOLD = 1200;
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Read optional per-topic latest quiz result fields defensively while older
+ * payloads or fixtures may omit them.
+ */
+function latestTopicQuizResult(topic: TopicSummary): {
+  correct: number;
+  total: number;
+} | null {
+  const fields = topic as TopicSummary & {
+    topic_quiz_latest_correct?: number | null;
+    topic_quiz_latest_total?: number | null;
+    topic_quiz_count?: number | null;
+  };
+  const attempts = fields.topic_quiz_count ?? 0;
+  const correct = fields.topic_quiz_latest_correct;
+  const total = fields.topic_quiz_latest_total;
+  if (
+    attempts <= 0 ||
+    typeof correct !== "number" ||
+    typeof total !== "number" ||
+    total <= 0
+  ) {
+    return null;
+  }
+  return { correct, total };
 }
 
 export interface TopicReaderProps {
@@ -122,8 +162,6 @@ function ReaderPanel({
 export function TopicReader({
   courseId,
   topic,
-  topicIndex,
-  topicsCount,
   note,
   notesLoaded,
   notesError = null,
@@ -152,10 +190,20 @@ export function TopicReader({
   const selection = useNoteSelection(topic.id);
   const isLoadingNotes = notesLoading ?? !notesLoaded;
   const [prefs, setPrefs] = useReaderPrefs();
-  const showFlashcards = Boolean(note) || (topicQuizCount ?? 0) > 0;
+  const [readerWidth] = useReaderWidth();
   const [moreOpen, setMoreOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const moreRef = useRef<HTMLDetailsElement | null>(null);
+  const footerRef = useRef<HTMLDivElement | null>(null);
+  const [footerVisible, setFooterVisible] = useState(false);
+  const quizCount = Math.min(Math.max(topicQuizCount ?? 0, 0), MAX_TOPIC_QUIZ_COUNT);
+  const hasQuiz = quizCount > 0;
+  const latestResult = latestTopicQuizResult(topic);
+  const isLongLesson =
+    note !== null &&
+    ((note.sections?.length ?? 0) > LONG_LESSON_SECTION_THRESHOLD ||
+      noteWordCount(note) > LONG_LESSON_WORD_THRESHOLD);
+  const columnWidthClass = readerWidth === "wide" ? "max-w-[58rem]" : "max-w-[46rem]";
 
   const [readOverride, setReadOverride] = useState<{
     topicId: string;
@@ -178,7 +226,27 @@ export function TopicReader({
     setSavingRead(false);
     setMoreOpen(false);
     setSearchOpen(false);
+    setFooterVisible(false);
   }, [topic.id]);
+
+  // Hide the long-lesson quick bar once the real bottom footer is in view so
+  // the same actions are never shown twice at the end of the lesson.
+  useEffect(() => {
+    if (!isLongLesson) {
+      setFooterVisible(false);
+      return;
+    }
+    const footer = footerRef.current;
+    if (!footer || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setFooterVisible(entries.some((entry) => entry.isIntersecting));
+      },
+      { threshold: 0.1 },
+    );
+    observer.observe(footer);
+    return () => observer.disconnect();
+  }, [isLongLesson, topic.id, note]);
 
   // Close the More menu on Escape/outside click so its mounted role="menu"
   // never keeps the global/reader shortcuts disabled.
@@ -306,21 +374,41 @@ export function TopicReader({
   async function toggleRead() {
     if (savingReadRef.current) return;
     const topicIdAtStart = topic.id;
+    const previous = read;
     const next = !read;
     const requestId = ++readRequestRef.current;
     savingReadRef.current = true;
     setSavingRead(true);
     setReadOverride({ topicId: topicIdAtStart, read: next });
+    // Optimistically update the curriculum rail/header before the API call.
+    window.dispatchEvent(
+      new CustomEvent(TOPIC_READ_EVENT, {
+        detail: topicReadChange(topicIdAtStart, next),
+      }),
+    );
     try {
       const result = await api.setTopicRead(courseId, topicIdAtStart, next);
       if (requestId !== readRequestRef.current) return;
       const confirmed = result && typeof result.completed === "boolean" ? result.completed : next;
       setReadOverride({ topicId: topicIdAtStart, read: confirmed });
+      if (confirmed !== next) {
+        window.dispatchEvent(
+          new CustomEvent(TOPIC_READ_EVENT, {
+            detail: topicReadChange(topicIdAtStart, confirmed),
+          }),
+        );
+      }
       onTopicStatusChanged?.();
-      onToast?.(confirmed ? "Marked as read" : "Marked as unread", "success");
+      // Intentionally no success toast: the animated check and Read label are
+      // the feedback; errors still surface a toast below.
     } catch (err: unknown) {
       if (requestId !== readRequestRef.current) return;
-      setReadOverride(null);
+      setReadOverride({ topicId: topicIdAtStart, read: previous });
+      window.dispatchEvent(
+        new CustomEvent(TOPIC_READ_EVENT, {
+          detail: topicReadChange(topicIdAtStart, previous),
+        }),
+      );
       onToast?.(`Couldn't update reading status: ${errorMessage(err)}`, "error");
     } finally {
       if (requestId === readRequestRef.current) {
@@ -328,6 +416,13 @@ export function TopicReader({
         setSavingRead(false);
       }
     }
+  }
+
+  function scrollBehavior(): ScrollBehavior {
+    return typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "auto"
+      : "smooth";
   }
 
   function scrollToId(id: string) {
@@ -341,8 +436,20 @@ export function TopicReader({
         // jsdom), so dispatch it once to start lazy panel loading.
         if (!wasOpen) element.dispatchEvent(new Event("toggle"));
       }
-      element?.scrollIntoView({ behavior: "smooth", block: "start" });
+      element?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
     }, 0);
+  }
+
+  /** Open and scroll to the generation panel synchronously from visible CTAs. */
+  function openExtendPanel() {
+    setMoreOpen(false);
+    const element = document.getElementById("topic-extend");
+    if (element instanceof HTMLDetailsElement) {
+      const wasOpen = element.open;
+      element.open = true;
+      if (!wasOpen) element.dispatchEvent(new Event("toggle"));
+    }
+    element?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
   }
 
   return (
@@ -351,9 +458,6 @@ export function TopicReader({
       key={topic.id}
     >
       <div className="border-line flex flex-wrap items-center gap-2 border-b px-4 py-2 sm:px-7">
-        <span className="text-muted text-xs tabular-nums">
-          {topicIndex + 1} / {topicsCount}
-        </span>
         <span className="ml-auto inline-flex flex-wrap items-center justify-end gap-1">
           <button
             type="button"
@@ -420,28 +524,26 @@ export function TopicReader({
                 >
                   {focusMode ? "Exit focus mode" : "Focus mode"}
                 </button>
-                {showFlashcards ? (
-                  <Link
-                    to={`/courses/${courseId}?tab=practice&area=flashcards&topic=${encodeURIComponent(topic.id)}`}
-                    role="menuitem"
-                    className="hover:bg-hover text-ink flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-xs"
-                    onClick={() => setMoreOpen(false)}
-                  >
-                    Flashcards
-                  </Link>
-                ) : null}
+                <Link
+                  to={`/courses/${courseId}?tab=practice&area=flashcards&topic=${encodeURIComponent(topic.id)}`}
+                  role="menuitem"
+                  className="hover:bg-hover text-ink flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-xs"
+                  onClick={() => setMoreOpen(false)}
+                >
+                  Flashcards
+                </Link>
                 <button
                   type="button"
                   role="menuitem"
                   className="hover:bg-hover text-ink flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-xs"
-                  disabled={startingQuiz || topicQuizCount === 0}
+                  disabled={startingQuiz || !hasQuiz}
                   onClick={() => {
                     setMoreOpen(false);
                     void onQuizTopic();
                   }}
                 >
                   {startingQuiz ? "Starting…" : "Quiz this topic"}
-                  {topicQuizCount !== undefined ? ` (${topicQuizCount})` : ""}
+                  {topicQuizCount !== undefined ? ` (${quizCount})` : ""}
                 </button>
                 <button
                   type="button"
@@ -481,17 +583,61 @@ export function TopicReader({
         </span>
       </div>
 
-      <div className="mx-auto w-full max-w-[46rem] px-4 py-5 sm:px-8 sm:py-7">
-        <div className="flex items-baseline gap-2.5">
-          <span className="text-accentink text-xs font-semibold tabular-nums">
-            {String(topicIndex + 1).padStart(2, "0")}
-          </span>
-          <h2 className="reader-title text-ink min-w-0 flex-1 text-2xl leading-tight font-semibold tracking-tight sm:text-[1.75rem]">
-            {topic.title}
-          </h2>
-        </div>
+      <div className={`mx-auto w-full ${columnWidthClass} px-4 py-5 sm:px-8 sm:py-7`}>
+        <h2 className="reader-title text-ink min-w-0 text-2xl leading-tight font-semibold tracking-tight sm:text-[1.75rem]">
+          {topic.title}
+        </h2>
         {minutes !== null ? (
           <p className="text-muted mt-1.5 text-xs tabular-nums">{minutes} min read</p>
+        ) : null}
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {hasQuiz ? (
+            <button
+              type="button"
+              className="border-accentline bg-accentsoft text-accentink hover:bg-hover inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50"
+              onClick={() => void onQuizTopic()}
+              disabled={startingQuiz}
+              title={`Test yourself with ${quizCount} practice question${quizCount === 1 ? "" : "s"}`}
+            >
+              {startingQuiz ? "Starting…" : `Test yourself · ${quizCount}`}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="border-accentline bg-accentsoft text-accentink hover:bg-hover inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition"
+              onClick={openExtendPanel}
+              title="Generate practice questions for this topic"
+            >
+              <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              Generate questions
+            </button>
+          )}
+          <Link
+            to={`/courses/${courseId}?tab=practice&area=flashcards&topic=${encodeURIComponent(topic.id)}`}
+            className="border-line text-ink2 hover:bg-hover inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition"
+          >
+            Flashcards
+          </Link>
+        </div>
+        {latestResult ? (
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-greenink inline-flex items-center gap-1 font-semibold">
+              {`✓ ${latestResult.correct}/${latestResult.total} correct`}
+            </span>
+            <button
+              type="button"
+              className="btn-quiet min-h-7 text-xs underline-offset-2 hover:underline"
+              onClick={() => void onQuizTopic()}
+              disabled={startingQuiz || !hasQuiz}
+            >
+              {startingQuiz
+                ? "Starting…"
+                : latestResult.correct >= latestResult.total
+                  ? "Practice again"
+                  : "Retry test"}
+            </button>
+          </div>
         ) : null}
 
         {searchOpen && note ? (
@@ -536,16 +682,6 @@ export function TopicReader({
                 topicId={topic.id}
                 onOpenReference={onOpenReference}
               />
-              <ReaderPanel id="topic-extend" title="Generate more questions">
-                <TopicExtendQuestions
-                  courseId={courseId}
-                  topicId={topic.id}
-                  topicTitle={topic.title}
-                  onExtended={onQuestionsExtended}
-                  onOpenSettings={onOpenSettings}
-                  onToast={onToast}
-                />
-              </ReaderPanel>
             </div>
           </>
         ) : notesError ? (
@@ -595,10 +731,33 @@ export function TopicReader({
           </div>
         )}
 
+        {/* Always reachable so "Generate questions" works before notes exist. */}
+        <TopicExtendQuestions
+          id="topic-extend"
+          courseId={courseId}
+          topicId={topic.id}
+          topicTitle={topic.title}
+          onExtended={onQuestionsExtended}
+          onOpenSettings={onOpenSettings}
+          onToast={onToast}
+        />
+
         <div
-          className="border-line mt-8 flex flex-wrap items-center gap-3 border-t pt-4"
+          ref={footerRef}
+          className="border-line mt-8 flex flex-wrap items-center gap-2 border-t pt-4"
           aria-label="Reading actions"
         >
+          {prevTopic ? (
+            <button
+              type="button"
+              className="btn-quiet min-h-9 px-2 text-xs"
+              onClick={() => onSelectTopic(prevTopic.id)}
+              title={`Previous: ${prevTopic.title}`}
+            >
+              <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              Previous
+            </button>
+          ) : null}
           <button
             type="button"
             className={`inline-flex min-h-9 items-center gap-2 rounded-lg border px-3 py-1.5 text-sm transition ${
@@ -609,37 +768,49 @@ export function TopicReader({
             onClick={() => void toggleRead()}
             disabled={savingRead}
             aria-pressed={read}
-            aria-label="Mark as read"
+            aria-label={read ? "Read" : "Mark as read"}
+            title={read ? "Mark as unread" : "Mark as read"}
           >
-            {savingRead ? (
+            {savingRead && !read ? (
               <Spinner className="h-3.5 w-3.5" />
             ) : (
               <span
                 className={`flex h-4 w-4 items-center justify-center rounded border ${
-                  read ? "border-greenline" : "border-linestrong"
+                  read ? "border-greenline animate-pop" : "border-linestrong"
                 }`}
                 aria-hidden="true"
               >
-                {read ? <Check className="h-3 w-3" strokeWidth={2.5} /> : null}
+                {read ? (
+                  <Check className="tick-draw h-3 w-3" strokeWidth={2.5} pathLength={1} />
+                ) : null}
               </span>
             )}
             {read ? "Read" : "Mark as read"}
           </button>
-          {prevTopic ? (
+          {hasQuiz ? (
             <button
               type="button"
-              className="btn-quiet ml-auto min-h-9 text-xs"
-              onClick={() => onSelectTopic(prevTopic.id)}
-              title={`Previous: ${prevTopic.title}`}
+              className="border-accentline bg-accentsoft text-accentink hover:bg-hover inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50"
+              onClick={() => void onQuizTopic()}
+              disabled={startingQuiz}
+              title={`Test yourself with ${quizCount} practice question${quizCount === 1 ? "" : "s"}`}
             >
-              <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-              Previous
+              {startingQuiz ? "Starting…" : `Test yourself · ${quizCount}`}
             </button>
-          ) : null}
+          ) : (
+            <button
+              type="button"
+              className="border-accentline bg-accentsoft text-accentink hover:bg-hover inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition"
+              onClick={openExtendPanel}
+            >
+              <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              Generate questions
+            </button>
+          )}
           {nextTopic ? (
             <button
               type="button"
-              className="btn-primary min-h-9 !py-1.5 text-xs"
+              className="btn-primary ml-auto min-h-9 !py-1.5 text-xs"
               onClick={() => onSelectTopic(nextTopic.id)}
               title={`Next: ${nextTopic.title}`}
             >
@@ -649,6 +820,66 @@ export function TopicReader({
           ) : null}
         </div>
       </div>
+
+      {isLongLesson && !footerVisible && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              role="region"
+              aria-label="Lesson quick actions"
+              className="border-line bg-surface/95 fixed bottom-3 left-1/2 z-20 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-full border px-2.5 py-2 shadow-[var(--shadow-pop)] backdrop-blur motion-safe:animate-pop"
+            >
+          <button
+            type="button"
+            className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+              read
+                ? "border-greenline bg-greenbg text-greenink"
+                : "border-line text-ink2 hover:bg-hover"
+            }`}
+            onClick={() => void toggleRead()}
+            disabled={savingRead}
+            aria-pressed={read}
+            aria-label={read ? "Read" : "Mark as read"}
+          >
+            {read ? (
+              <Check className="tick-draw h-3 w-3" strokeWidth={2.5} pathLength={1} aria-hidden="true" />
+            ) : savingRead ? (
+              <Spinner className="h-3.5 w-3.5" />
+            ) : null}
+            {read ? "Read" : "Mark as read"}
+          </button>
+          {hasQuiz ? (
+            <button
+              type="button"
+              className="border-accentline bg-accentsoft text-accentink inline-flex min-h-9 items-center rounded-full border px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+              onClick={() => void onQuizTopic()}
+              disabled={startingQuiz}
+            >
+              {startingQuiz ? "Starting…" : `Test yourself · ${quizCount}`}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="border-accentline bg-accentsoft text-accentink inline-flex min-h-9 items-center rounded-full border px-3 py-1.5 text-xs font-semibold"
+              onClick={openExtendPanel}
+            >
+              Generate questions
+            </button>
+          )}
+          {nextTopic ? (
+            <button
+              type="button"
+              className="btn-primary min-h-9 rounded-full !py-1.5 text-xs"
+              onClick={() => onSelectTopic(nextTopic.id)}
+              title={`Next: ${nextTopic.title}`}
+            >
+              Next
+              <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          ) : null}
+            </div>,
+            document.body,
+          )
+        : null}
     </article>
   );
 }

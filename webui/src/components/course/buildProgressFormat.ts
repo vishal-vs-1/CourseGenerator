@@ -2,7 +2,7 @@
  * ActiveBuildsStrip, GenerationCard, CourseStatusStrip, and live-notes detection.
  *
  * Responsibilities:
- * - Format elapsed/ETA durations as mm:ss from BuildProgress fields.
+ * - Format elapsed time locally from build timestamps and short ETA labels.
  * - Format overall percent or the indeterminate "Working…" label.
  * - Format separate failed/skipped item counts when positive.
  * - Resolve the active build stage/step for "Currently working on" copy.
@@ -43,14 +43,49 @@ export function formatMmSs(totalSeconds: number | null | undefined): string | nu
 }
 
 /**
+ * Format a short remaining-time estimate for build ETA labels.
+ *
+ * Uses human-friendly buckets instead of rounded minutes so very short waits
+ * never read as "~1 min": under 10 seconds, whole seconds under a minute,
+ * `Xm Ys` for shorter multi-minute waits, and rounded `~N minutes` once the
+ * estimate is at least three minutes or lands on an exact minute.
+ *
+ * Args:
+ *   totalSeconds: Remaining seconds; null/undefined/non-finite return null.
+ *
+ * Returns:
+ *   Short estimate label, or null when no finite duration is available.
+ */
+export function formatShortEstimate(totalSeconds: number | null | undefined): string | null {
+  if (totalSeconds === null || totalSeconds === undefined) return null;
+  if (!Number.isFinite(totalSeconds)) return null;
+  const rounded = Math.max(0, Math.round(totalSeconds));
+  if (rounded < 10) return "Less than 10 seconds";
+  if (rounded < 60) return `${rounded} seconds`;
+  const minuteLabel = (minutes: number): string =>
+    `~${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  // Longer waits are easier to scan as approximate whole minutes.
+  if (rounded >= 180 && rounded % 60 !== 0) {
+    return minuteLabel(Math.max(1, Math.round(rounded / 60)));
+  }
+  const minutes = Math.floor(rounded / 60);
+  const seconds = rounded % 60;
+  if (seconds === 0) return minuteLabel(minutes);
+  return `${minutes}m ${seconds}s`;
+}
+
+/**
  * Resolve elapsed seconds for a build snapshot.
  *
- * Prefers the server-provided `elapsed_seconds`; falls back to timestamps so
- * older payloads still show live elapsed time while the build runs.
+ * Running builds are timed locally from `started_at` to `nowMs` so the clock
+ * keeps advancing even during long operations without new snapshots; server
+ * `elapsed_seconds` is only a fallback when the start timestamp is unusable.
+ * Terminal builds use the fixed `finished_at` span, falling back to the
+ * server-reported elapsed value when timestamps are missing.
  *
  * Args:
  *   progress: Latest build snapshot, possibly null.
- *   nowMs: Current epoch milliseconds used only for the timestamp fallback.
+ *   nowMs: Current epoch milliseconds used for running builds.
  *
  * Returns:
  *   Non-negative elapsed seconds, or null when nothing usable exists.
@@ -60,14 +95,23 @@ export function buildElapsedSeconds(
   nowMs: number = Date.now(),
 ): number | null {
   if (!progress) return null;
+  const start = Date.parse(progress.started_at);
+  const finiteStart = !Number.isNaN(start);
+  if (progress.status === "running") {
+    if (finiteStart) return Math.max(0, (nowMs - start) / 1000);
+    if (typeof progress.elapsed_seconds === "number" && Number.isFinite(progress.elapsed_seconds)) {
+      return Math.max(0, progress.elapsed_seconds);
+    }
+    return null;
+  }
+  const finished = progress.finished_at ? Date.parse(progress.finished_at) : Number.NaN;
+  if (finiteStart && !Number.isNaN(finished)) {
+    return Math.max(0, (finished - start) / 1000);
+  }
   if (typeof progress.elapsed_seconds === "number" && Number.isFinite(progress.elapsed_seconds)) {
     return Math.max(0, progress.elapsed_seconds);
   }
-  const start = Date.parse(progress.started_at);
-  if (Number.isNaN(start)) return null;
-  const end = progress.finished_at ? Date.parse(progress.finished_at) : nowMs;
-  if (Number.isNaN(end)) return null;
-  return Math.max(0, (end - start) / 1000);
+  return null;
 }
 
 /**

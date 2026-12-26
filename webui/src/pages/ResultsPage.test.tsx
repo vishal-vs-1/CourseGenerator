@@ -1,6 +1,6 @@
-/* Behavior tests for simplified ResultsPage: compact score summary, review
- * ordering, expandable explanations, retry incorrect, and mastery badge based
- * only on backend newly_mastered_topic_ids. */
+/* Behavior tests for simplified ResultsPage: compact score summary with an
+ * animated CountUp indicator, review ordering, expandable explanations, retry
+ * incorrect, and mastery badge based only on backend newly_mastered_topic_ids. */
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -225,6 +225,16 @@ describe("ResultsPage", () => {
     renderResults();
     expect(await screen.findByText("2 / 4 correct")).toBeInTheDocument();
     expect(screen.queryByText("Topic mastered: Streams")).not.toBeInTheDocument();
+  });
+
+  it("keeps animated score values accessible in the compact summary without confetti", async () => {
+    renderResults();
+    await screen.findByText("2 / 4 correct");
+    expect(within(screen.getByTestId("summary-correct")).getByText("2")).toBeInTheDocument();
+    expect(within(screen.getByTestId("summary-incorrect")).getByText("1")).toBeInTheDocument();
+    expect(within(screen.getByTestId("summary-skipped")).getByText("1")).toBeInTheDocument();
+    expect(screen.getAllByText("50%").length).toBeGreaterThan(0);
+    expect(document.querySelector(".cg-confetti-layer")).toBeNull();
   });
 
   it("shows the all-correct clean-sweep summary without a Retry action or review toggle", async () => {

@@ -1,7 +1,7 @@
 /* Presentation tests for BuildStepper indeterminate, ETA, and count semantics. */
 
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BuildProgress } from "../types";
 import { BuildStepper } from "./BuildStepper";
@@ -39,7 +39,17 @@ function makeProgress(overrides: Partial<BuildProgress> = {}): BuildProgress {
 }
 
 describe("BuildStepper progress semantics", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-24T10:00:00Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("shows an indeterminate Working… state and hides ETA when null", () => {
+    vi.setSystemTime(new Date("2026-12-24T10:00:12Z"));
     render(
       <BuildStepper
         progress={makeProgress({
@@ -52,12 +62,13 @@ describe("BuildStepper progress semantics", () => {
     );
     expect(screen.getAllByText("Working…").length).toBeGreaterThan(0);
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Est\. remaining/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Current stage/)).not.toBeInTheDocument();
     expect(screen.getByText("Elapsed 00:12")).toBeInTheDocument();
     expect(screen.getByText("Writing notes 1/4")).toBeInTheDocument();
   });
 
   it("shows percent, progress bar, and current-stage ETA when available", () => {
+    vi.setSystemTime(new Date("2026-12-24T10:00:47Z"));
     render(
       <BuildStepper
         progress={makeProgress({ percent: 42, eta_seconds: 90, elapsed_seconds: 47 })}
@@ -65,7 +76,47 @@ describe("BuildStepper progress semantics", () => {
     );
     expect(screen.getByText("42%")).toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
-    expect(screen.getByText("Est. remaining 01:30")).toBeInTheDocument();
+    expect(
+      screen.getByText("Current stage · 1m 30s remaining"),
+    ).toBeInTheDocument();
+  });
+
+  it("ticks elapsed locally from started_at without new snapshots and cleans up", () => {
+    const clearSpy = vi.spyOn(window, "clearInterval");
+    const { unmount } = render(
+      <BuildStepper
+        progress={makeProgress({ started_at: "2026-12-24T10:00:00Z", elapsed_seconds: 1 })}
+      />,
+    );
+    expect(screen.getByText("Elapsed 00:00")).toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(125_000);
+    });
+    expect(screen.getByText("Elapsed 02:05")).toBeInTheDocument();
+
+    unmount();
+    expect(clearSpy).toHaveBeenCalled();
+    clearSpy.mockRestore();
+  });
+
+  it("uses finished_at for terminal elapsed and stops ticking", () => {
+    render(
+      <BuildStepper
+        progress={makeProgress({
+          status: "complete",
+          percent: 100,
+          started_at: "2026-12-24T10:00:00Z",
+          finished_at: "2026-12-24T10:01:30Z",
+          elapsed_seconds: 5,
+        })}
+      />,
+    );
+    expect(screen.getByText("Elapsed 01:30")).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(screen.getByText("Elapsed 01:30")).toBeInTheDocument();
   });
 
   it("shows failed and skipped item counts only when positive", () => {

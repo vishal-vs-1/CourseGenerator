@@ -166,7 +166,7 @@ export function ProgressBar({ pct }: { pct: number }) {
       aria-valuemax={100}
     >
       <div
-        className="bg-accent h-full rounded-full transition-[width] duration-500 ease-out"
+        className="bg-accent progress-fill h-full rounded-full"
         style={{ width: `${clamped}%` }}
       />
     </div>
@@ -350,7 +350,7 @@ export function MetricProgress({
         aria-valuemax={100}
       >
         <div
-          className={`${meta.fill} h-full rounded-full transition-[width] duration-500 ease-out`}
+          className={`${meta.fill} progress-fill h-full rounded-full`}
           style={{ width: `${clamped}%` }}
         />
       </div>
@@ -496,7 +496,9 @@ export function CheckboxRow({
     <label className={`flex items-start gap-2.5 py-1 text-sm ${disabled ? "opacity-60" : "cursor-pointer"}`}>
       <input
         type="checkbox"
-        className="accent-accent mt-0.5 h-4 w-4 shrink-0 rounded"
+        className={`accent-accent mt-0.5 h-4 w-4 shrink-0 rounded transition-transform ${
+          checked ? "check-pop" : ""
+        }`}
         checked={checked}
         disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
@@ -577,7 +579,7 @@ export function CollapsibleSection({
         {summary ? <span className="text-muted shrink-0 text-xs">{summary}</span> : null}
       </button>
       {isOpen ? (
-        <div id={bodyId} className="pt-2">
+        <div id={bodyId} className="section-expand pt-2">
           {children}
         </div>
       ) : null}

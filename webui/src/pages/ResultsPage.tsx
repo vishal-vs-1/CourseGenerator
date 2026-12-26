@@ -9,6 +9,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { Check, ChevronDown, RotateCcw } from "lucide-react";
 
 import { api } from "../api";
+import { CountUp } from "../components/motion";
 import { MasteryCelebration } from "../components/results/MasteryCelebration";
 import {
   ShortAnswerDiff,
@@ -206,7 +207,9 @@ export default function ResultsPage() {
         <h1 className="text-ink text-2xl font-semibold tracking-tight sm:text-3xl">
           {summary.correct} / {results.length} correct
         </h1>
-        <span className="text-muted text-xl font-semibold tabular-nums">{pct}%</span>
+        <span className="text-muted text-xl font-semibold tabular-nums">
+          <CountUp value={pct} suffix="%" />
+        </span>
         <MasteryCelebration
           sessionId={sessionId}
           newlyMasteredTopicIds={newlyMastered}
@@ -218,15 +221,21 @@ export default function ResultsPage() {
 
       <section aria-label="Session summary" className="grid grid-cols-3 gap-2.5">
         <div className="panel px-4 py-3" data-testid="summary-correct">
-          <p className="text-greenink text-xl font-semibold tabular-nums">{summary.correct}</p>
+          <p className="text-greenink text-xl font-semibold tabular-nums">
+            <CountUp value={summary.correct} />
+          </p>
           <p className="text-muted text-xs">Correct</p>
         </div>
         <div className="panel px-4 py-3" data-testid="summary-incorrect">
-          <p className="text-roseink text-xl font-semibold tabular-nums">{summary.incorrect}</p>
+          <p className="text-roseink text-xl font-semibold tabular-nums">
+            <CountUp value={summary.incorrect} />
+          </p>
           <p className="text-muted text-xs">Incorrect</p>
         </div>
         <div className="panel px-4 py-3" data-testid="summary-skipped">
-          <p className="text-amberink text-xl font-semibold tabular-nums">{summary.skipped}</p>
+          <p className="text-amberink text-xl font-semibold tabular-nums">
+            <CountUp value={summary.skipped} />
+          </p>
           <p className="text-muted text-xs">Skipped</p>
         </div>
       </section>

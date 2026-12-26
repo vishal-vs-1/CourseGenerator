@@ -91,6 +91,9 @@ const BASE_COURSE: CourseSummary = {
   sessions_submitted: 1,
   has_draft_session: false,
   last_studied_at: null,
+  last_studied_topic_id: null,
+  last_studied_topic_title: null,
+  unassigned_questions: { total: 0, answered: 0, missed: 0 },
   remaining_read_minutes: 18,
   best_score: 100,
 };
@@ -146,6 +149,9 @@ function makeProgress(
     sessions_submitted: course.sessions_submitted,
     has_draft_session: course.has_draft_session,
     last_studied_at: course.last_studied_at,
+    last_studied_topic_id: course.last_studied_topic_id,
+    last_studied_topic_title: course.last_studied_topic_title,
+    unassigned_questions: course.unassigned_questions,
     remaining_read_minutes: course.remaining_read_minutes,
     best_score: course.best_score,
     ...overrides,
@@ -188,6 +194,10 @@ function makeTopic(
     topic_quiz_best_score: null,
     topic_quiz_latest_score: null,
     topic_quiz_count: 0,
+    topic_quiz_latest_correct: null,
+    topic_quiz_latest_total: null,
+    topic_quiz_best_correct: null,
+    topic_quiz_best_total: null,
     manually_completed: false,
     read: false,
     completed_at: null,
@@ -291,43 +301,45 @@ describe("Dashboard", () => {
     await renderCourses([makeCourse()]);
     expect(screen.getByRole("heading", { name: "Library" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New course" })).toBeInTheDocument();
-    expect(screen.getByText(/12 of 55 completed/)).toBeInTheDocument();
+    expect(screen.getByText("12 of 55 topics read")).toBeInTheDocument();
+    // Reading progress shows one bar + count, never a duplicated percent.
+    expect(screen.queryByText("22%")).not.toBeInTheDocument();
     expect(screen.queryByText(/Full quiz/)).not.toBeInTheDocument();
     expect(screen.queryByText(/mastered/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Missed:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Unseen:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/~18 min left/)).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: /Due|Streak/i })).not.toBeInTheDocument();
-    // Small library keeps the local search field hidden until requested.
-    expect(screen.queryByPlaceholderText("Search courses\u2026")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Search courses" }));
-    expect(screen.getByLabelText("Search courses")).toBeInTheDocument();
+    // Library search is visible immediately whenever courses exist.
+    expect(screen.getByPlaceholderText("Search library…")).toBeInTheDocument();
+    expect(screen.getByLabelText("Search library")).toBeInTheDocument();
   });
 
-  it("shows only primary tabs plus attention tabs, and moves Completed/Archived into the filter dropdown", async () => {
+  it("shows simplified primary tabs plus attention tabs only when relevant", async () => {
     await renderCourses([
       makeCourse(),
       makeCourse({ id: "c2", title: "Rust", status: "not_started", read_topics: 0 }),
-      makeCourse({ id: "c3", title: "Go", folder: "Backend", favorite: true }),
+      makeCourse({ id: "c3", title: "Go", folder: "Backend", status: "complete" }),
       makeCourse({ id: "c4", title: "Archived Course", archived: true }),
     ]);
-    expect(screen.getByRole("tab", { name: "All" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "All courses" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "In progress" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Favorites" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Completed" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Archived" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Favorites" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Processing" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Failed" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "Archived" })).not.toBeInTheDocument();
+    // No secondary Active/Completed/Archived dropdown duplicates the tabs.
+    expect(screen.queryByLabelText("Filter library")).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Filter library"), {
-      target: { value: "archived" },
-    });
+    fireEvent.click(screen.getByRole("tab", { name: "Archived" }));
     expect(courseTitles()).toEqual(["Archived Course"]);
-    fireEvent.change(screen.getByLabelText("Filter library"), {
-      target: { value: "completed" },
-    });
-    expect(screen.queryByRole("article")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Favorites" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Completed" }));
     expect(courseTitles()).toEqual(["Go"]);
+    fireEvent.click(screen.getByRole("tab", { name: "In progress" }));
+    expect(courseTitles()).toEqual(["Java Fundamentals"]);
+    fireEvent.click(screen.getByRole("tab", { name: "All courses" }));
+    expect(courseTitles()).toEqual(["Java Fundamentals", "Rust", "Go"]);
   });
 
   it("shows Processing and Failed tabs only when needed and marks failed cards", async () => {
@@ -384,13 +396,45 @@ describe("Dashboard", () => {
     await waitFor(() => expect(screen.queryByText("Java Core")).not.toBeInTheDocument());
   });
 
-  it("toggles favorite from the menu, updates locally, and filters the Favorites tab", async () => {
+  it("toggles favorite from the menu and updates the card marker", async () => {
     await renderCourses([makeCourse(), makeCourse({ id: "c2", title: "Rust" })]);
     const menu = await openCourseMenu("Java Fundamentals");
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Favorite" }));
     await waitFor(() => expect(api.updateCourse).toHaveBeenCalledWith("c1", { favorite: true }));
-    fireEvent.click(screen.getByRole("tab", { name: "Favorites" }));
-    expect(courseTitles()).toEqual(["Java Fundamentals"]);
+    const card = findCard("c1");
+    expect(within(card).getByRole("img", { name: "Favorite" })).toBeInTheDocument();
+  });
+
+  it("shows last studied topic/date, unfinished quiz indicator, and ready-to-start state", async () => {
+    const started = makeCourse({
+      last_studied_topic_id: "t1",
+      last_studied_topic_title: "Classes and Objects",
+      last_studied_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+      has_draft_session: true,
+      read_topics: 18,
+      topic_count: 55,
+    });
+    const fresh = makeCourse({
+      id: "c2",
+      title: "Python Basics",
+      read_topics: 0,
+      topic_count: 12,
+      status: "not_started",
+    });
+    await renderCourses([started, fresh]);
+    const startedCard = findCard("c1");
+    expect(startedCard).toHaveClass("course-card");
+    expect(within(startedCard).getByText("Classes and Objects")).toBeInTheDocument();
+    expect(within(startedCard).getByText(/Last studied \d+m ago/)).toBeInTheDocument();
+    expect(within(startedCard).getByText("18 of 55 topics read")).toBeInTheDocument();
+    expect(within(startedCard).getByText("Unfinished quiz")).toBeInTheDocument();
+    expect(within(startedCard).queryByText(/%/)).not.toBeInTheDocument();
+
+    const freshCard = findCard("c2");
+    expect(within(freshCard).getByText("Ready to start")).toBeInTheDocument();
+    expect(within(freshCard).getByText("12 topics")).toBeInTheDocument();
+    expect(within(freshCard).queryByText(/0 of 12/)).not.toBeInTheDocument();
+    expect(within(freshCard).queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
   it("hosts backup import in the Library actions menu and opens the imported course", async () => {
@@ -452,35 +496,9 @@ describe("Dashboard", () => {
     expect(screen.queryByText(/build running/i)).not.toBeInTheDocument();
   });
 
-  it("shows a compact Continue row for the last visited topic and resumes in one click", async () => {
+  it("shows Continue learning with a reading row and resumes in one click", async () => {
     vi.mocked(api.getProgress).mockResolvedValue(
-      makeProgress(makeCourse(), {
-        topics: [
-          {
-            id: "t1",
-            title: "Classes and Objects",
-            status: "started",
-            reading_status: "reading",
-            accuracy: null,
-            coverage_pct: 0,
-            answered: 0,
-            total: 3,
-            mastered: 0,
-            missed: 0,
-            wrong_count: 0,
-            topic_quiz_best_score: null,
-            topic_quiz_latest_score: null,
-            topic_quiz_count: 0,
-            manually_completed: false,
-            read: false,
-            completed_at: null,
-            first_viewed_at: null,
-            last_viewed_at: null,
-            last_practiced_at: null,
-            weak: false,
-          },
-        ],
-      }),
+      makeProgress(makeCourse(), { topics: [makeTopic()] }),
     );
     window.localStorage.setItem(
       "cg-last-visited:c1",
@@ -492,30 +510,32 @@ describe("Dashboard", () => {
       }),
     );
     await renderCourses([makeCourse()]);
-    const section = await screen.findByRole("region", { name: "Continue" });
+    const section = await screen.findByRole("region", { name: "Continue learning" });
+    expect(within(section).getByRole("heading", { name: "Continue learning" })).toBeInTheDocument();
     expect(within(section).getByText("Classes and Objects")).toBeInTheDocument();
-    expect(within(section).getByRole("link", { name: "Resume →" })).toHaveAttribute(
-      "href",
-      "/courses/c1?topic=t1",
-    );
+    const resume = within(section).getByRole("link", { name: "Resume reading →" });
+    expect(resume).toHaveAttribute("href", "/courses/c1?topic=t1");
+    expect(resume.className).toMatch(/btn-primary/);
     expect(api.getProgress).toHaveBeenCalledWith("c1");
   });
 
-  it("resumes an active draft from the Continue row when no topic pointer exists", async () => {
+  it("resumes active drafts as quiz rows when no topic pointer exists", async () => {
     const draftCourse = makeCourse({ has_draft_session: true });
     vi.mocked(api.getProgress).mockResolvedValue(
       makeProgress(draftCourse, { sessions: [makeDraftSession()] }),
     );
     await renderCourses([draftCourse]);
-    const section = await screen.findByRole("region", { name: "Continue" });
-    expect(within(section).getByText("Saved quiz · 3 of 10 answered")).toBeInTheDocument();
-    expect(within(section).getByRole("link", { name: "Resume →" })).toHaveAttribute(
-      "href",
-      "/sessions/sess-1",
-    );
+    const section = await screen.findByRole("region", { name: "Continue learning" });
+    expect(
+      within(section).getByText("Practice quiz · 3 of 10 answered"),
+    ).toBeInTheDocument();
+    const resumeQuiz = within(section).getByRole("link", { name: "Resume quiz →" });
+    expect(resumeQuiz).toHaveAttribute("href", "/sessions/sess-1");
+    expect(resumeQuiz.className).toMatch(/btn-ghost/);
+    expect(within(section).queryByRole("link", { name: "Resume reading →" })).not.toBeInTheDocument();
   });
 
-  it("shows a visible Resume quiz action when both a topic and draft exist", async () => {
+  it("shows distinct reading and quiz actions with aligned explicit labels when both exist", async () => {
     const draftCourse = makeCourse({ has_draft_session: true });
     vi.mocked(api.getProgress).mockResolvedValue(
       makeProgress(draftCourse, {
@@ -533,24 +553,92 @@ describe("Dashboard", () => {
       }),
     );
     await renderCourses([draftCourse]);
-    const section = await screen.findByRole("region", { name: "Continue" });
-    const resumeQuiz = within(section).getByRole("link", { name: "Resume quiz" });
+    const section = await screen.findByRole("region", { name: "Continue learning" });
+    const resumeQuiz = within(section).getByRole("link", { name: "Resume quiz →" });
+    const resumeReading = within(section).getByRole("link", { name: "Resume reading →" });
     expect(resumeQuiz).toHaveAttribute("href", "/sessions/sess-1");
-    expect(resumeQuiz.className).not.toMatch(/\bhidden\b/);
-    expect(within(section).getByRole("link", { name: "Resume →" })).toHaveAttribute(
+    expect(resumeReading).toHaveAttribute("href", "/courses/c1?topic=t1");
+    // The two actions must not look like identical blue buttons.
+    expect(resumeQuiz.className).not.toEqual(resumeReading.className);
+    expect(resumeReading.className).toMatch(/btn-primary/);
+    expect(resumeQuiz.className).toMatch(/btn-ghost/);
+    // Rows stack cleanly on mobile with full-width actions there.
+    expect(resumeQuiz.className).toMatch(/\bw-full\b/);
+    expect(resumeQuiz.className).toMatch(/\bsm:w-auto\b/);
+  });
+
+  it("renders multiple unfinished quiz rows and fetches progress only for candidates", async () => {
+    const c1 = makeCourse({ id: "c1", title: "Java", has_draft_session: true });
+    const c2 = makeCourse({ id: "c2", title: "Python", has_draft_session: true });
+    const c3 = makeCourse({ id: "c3", title: "Rust" });
+    const c4 = makeCourse({ id: "c4", title: "Go" });
+    vi.mocked(api.getProgress).mockImplementation(async (courseId: string) => {
+      const course = [c1, c2, c3, c4].find((item) => item.id === courseId)!;
+      return makeProgress(course, {
+        sessions: [
+          makeDraftSession({
+            id: `sess-${courseId}`,
+            answered: courseId === "c1" ? 4 : 7,
+            total: 10,
+          }),
+        ],
+      });
+    });
+    await renderCourses([c1, c2, c3, c4]);
+    const section = await screen.findByRole("region", { name: "Continue learning" });
+    expect(within(section).getByText("Practice quiz · 4 of 10 answered")).toBeInTheDocument();
+    expect(within(section).getByText("Practice quiz · 7 of 10 answered")).toBeInTheDocument();
+    expect(within(section).getAllByRole("link", { name: "Resume quiz →" })).toHaveLength(2);
+    // Courses without drafts are never fetched (no N+1 across the library).
+    expect(api.getProgress).toHaveBeenCalledTimes(2);
+    expect(api.getProgress).toHaveBeenCalledWith("c1");
+    expect(api.getProgress).toHaveBeenCalledWith("c2");
+    expect(api.getProgress).not.toHaveBeenCalledWith("c3");
+    expect(api.getProgress).not.toHaveBeenCalledWith("c4");
+  });
+
+  it("resolves the reading row from summary last-studied fields without fetching progress", async () => {
+    const course = makeCourse({
+      last_studied_topic_id: "t9",
+      last_studied_topic_title: "Inheritance",
+      last_studied_at: new Date().toISOString(),
+    });
+    await renderCourses([course]);
+    const section = await screen.findByRole("region", { name: "Continue learning" });
+    expect(within(section).getByText("Inheritance")).toBeInTheDocument();
+    expect(within(section).getByRole("link", { name: "Resume reading →" })).toHaveAttribute(
       "href",
-      "/courses/c1?topic=t1",
+      "/courses/c1?topic=t9",
     );
+    expect(api.getProgress).not.toHaveBeenCalled();
   });
 
   it("switches between Grid and List views, persists cg-library-view, and shows compact row metadata", async () => {
-    const view = await renderCourses([makeCourse()]);
+    const course = makeCourse({
+      last_studied_topic_id: "t1",
+      last_studied_topic_title: "Classes and Objects",
+      last_studied_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+      has_draft_session: true,
+    });
+    const view = await renderCourses([course]);
     fireEvent.click(screen.getByLabelText("List view"));
     expect(window.localStorage.getItem("cg-library-view")).toBe("list");
     await waitFor(() => expect(allCards()[0]).toHaveAttribute("data-view", "list"));
-    expect(screen.getByText(/12 of 55 completed/)).toBeInTheDocument();
+    const row = findCard("c1");
+    expect(row).toHaveClass("course-card");
+    expect(within(row).getByText(/12 of 55 topics read/)).toBeInTheDocument();
+    expect(within(row).getByText(/Classes and Objects/)).toBeInTheDocument();
+    expect(within(row).getByText(/Last studied \d+m ago/)).toBeInTheDocument();
+    expect(within(row).getByText("Unfinished quiz")).toBeInTheDocument();
+    expect(within(row).queryByText(/%/)).not.toBeInTheDocument();
+
+    // List rows expose the same cover-color customization as grid cards.
+    const menu = await openCourseMenu("Java Fundamentals");
+    fireEvent.click(within(menu).getByLabelText("Cover color: Sage"));
+    await waitFor(() => expect(mockLibrary[0].cover_color).toBe("emerald"));
+
     view.unmount();
-    await renderCourses([makeCourse()]);
+    await renderCourses([course]);
     expect(allCards()[0]).toHaveAttribute("data-view", "list");
     fireEvent.click(screen.getByLabelText("Grid view"));
     expect(window.localStorage.getItem("cg-library-view")).toBe("grid");

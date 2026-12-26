@@ -1,12 +1,12 @@
 /* Materials-tab Sources list: search/status filters, compact paginated rows
  * (25 per page for large courses), checkboxes for bulk operations, type icon,
  * one controlled row overflow menu at a time (outside-click/Escape close),
- * Retry only on failed sources, and hidden completed progress once everything
- * is ready. Adding material lives in the top action bar / AddMaterialModal,
- * not below the list. */
+ * quiet ready check icons instead of repeated Done badges, Retry only on failed
+ * sources, and hidden completed progress once everything is ready. Adding
+ * material lives in the top action bar / AddMaterialModal, not below the list. */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ExternalLink, MoreHorizontal, RotateCcw, Trash2 } from "lucide-react";
+import { Check, ExternalLink, MoreHorizontal, RotateCcw, Trash2 } from "lucide-react";
 
 import type { SourceItem } from "../../types";
 import {
@@ -233,7 +233,9 @@ export function MaterialCard({
           <ul className="divide-line divide-y">
             {pageRows.map((source) => {
               const openHref = sourceOpenUrl(source);
-              const failed = source.job?.state === "dead";
+              const jobState = source.job?.state;
+              const failed = jobState === "dead";
+              const ready = jobState === "topics_done";
               const meta = formatSourceMeta(source);
               const menuOpen = openMenu === source.id;
               return (
@@ -258,7 +260,18 @@ export function MaterialCard({
                       </p>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs">
                         {meta ? <span className="text-muted">{meta}</span> : null}
-                        {source.job ? <JobBadge state={source.job.state} /> : null}
+                        {ready ? (
+                          <span
+                            role="img"
+                            aria-label="Ready"
+                            title="Ready"
+                            className="text-greenink inline-flex items-center"
+                          >
+                            <Check className="h-3.5 w-3.5" strokeWidth={2.25} aria-hidden="true" />
+                          </span>
+                        ) : source.job ? (
+                          <JobBadge state={source.job.state} />
+                        ) : null}
                         {source.job && source.job.retry_count > 0 && !failed ? (
                           <span className="text-muted tabular-nums">retried {source.job.retry_count}×</span>
                         ) : null}

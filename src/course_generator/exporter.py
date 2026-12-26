@@ -3,9 +3,10 @@
 Unlike Markdown exports (notes/quiz only), a dump carries everything the
 database knows for a course — sources with segments, topics/subtopics, notes,
 questions with prompt versions and stats, practice sessions with drafts,
-answers, frozen result snapshots, and navigator state — so backup/restore
-never needs the Markdown files. LLM cache rows are excluded (there is no
-response cache).
+answers, frozen result snapshots, immutable question snapshots, original
+started/submitted/interaction timestamps, and navigator state — so
+backup/restore never needs the Markdown files. LLM cache rows are excluded
+(there is no response cache).
 """
 
 from __future__ import annotations
@@ -256,6 +257,9 @@ def dump_course(db: Database, course_id: str) -> dict[str, Any]:
         if not isinstance(parsed_flags, list):
             parsed_flags = []
         parsed_newly_mastered = _parse_json(row["newly_mastered_topic_ids_json"], [])
+        parsed_snapshots = _parse_json(row["question_snapshots_json"], {})
+        if not isinstance(parsed_snapshots, dict):
+            parsed_snapshots = {}
         session_rows.append(
             {
                 "id": row["id"],
@@ -271,11 +275,16 @@ def dump_course(db: Database, course_id: str) -> dict[str, Any]:
                 "submitted": bool(row["submitted_at"]) or bool(stored_answers),
                 "submitted_at": row["submitted_at"],
                 "created_at": row["created_at"],
+                "last_interacted_at": row["last_interacted_at"],
                 "scope_kind": row["scope_kind"],
                 "scope_label": row["scope_label"],
                 "question_bank_size": row["question_bank_size"],
                 "timer_expires_at": row["timer_expires_at"],
                 "newly_mastered_topic_ids": [str(tid) for tid in parsed_newly_mastered],
+                "question_snapshots": parsed_snapshots,
+                # Keep the column-named alias so older consumers and exact
+                # round-trip checks can read the snapshot map without renaming.
+                "question_snapshots_json": parsed_snapshots,
             }
         )
 
@@ -636,6 +645,51 @@ def _import_questions(
     return question_map
 
 
+def _map_snapshot_questions(
+    raw: dict[str, Any],
+    course_id: str,
+    question_map: dict[str, str],
+    topic_map: dict[str, str],
+) -> dict[str, dict[str, Any]]:
+    """Remap a dumped session's question snapshots onto restored ids.
+
+    Args:
+        raw: Dumped session row.
+        course_id: New course id.
+        question_map: Old question id -> new question id.
+        topic_map: Old topic id -> new topic id.
+
+    Returns:
+        Mapping new question id -> snapshot payload with remapped ids. Legacy
+        dumps without snapshots, or snapshots for deleted questions, yield an
+        empty mapping so the session falls back to legacy live-bank behavior.
+    """
+    raw_snapshots = raw.get("question_snapshots")
+    if not isinstance(raw_snapshots, dict):
+        raw_snapshots = raw.get("question_snapshots_json")
+    if not isinstance(raw_snapshots, dict):
+        return {}
+    mapped: dict[str, dict[str, Any]] = {}
+    for key, value in raw_snapshots.items():
+        if not isinstance(value, dict):
+            continue
+        old_qid = str(key)
+        new_qid = question_map.get(old_qid)
+        if new_qid is None:
+            payload_id = value.get("id")
+            if payload_id is not None:
+                new_qid = question_map.get(str(payload_id))
+        if new_qid is None:
+            continue
+        payload = dict(value)
+        payload["id"] = new_qid
+        payload["course_id"] = course_id
+        old_topic = payload.get("topic_id")
+        payload["topic_id"] = topic_map.get(str(old_topic)) if old_topic is not None else None
+        mapped[new_qid] = payload
+    return mapped
+
+
 def _import_sessions(
     db: Database,
     course_id: str,
@@ -643,7 +697,7 @@ def _import_sessions(
     question_map: dict[str, str],
     topic_map: dict[str, str],
 ) -> None:
-    """Restore practice sessions (papers, drafts, answers) with mapped ids."""
+    """Restore practice sessions (snapshots, drafts, answers, timestamps)."""
     if raw_sessions is None:
         return
     if not isinstance(raw_sessions, list):
@@ -659,9 +713,13 @@ def _import_sessions(
         old_scope = _as_dict(raw.get("scope"))
         scope: dict[str, Any] = {"course_id": course_id}
         if isinstance(old_scope.get("topic_ids"), list):
-            mapped_topics = [
-                topic_map[str(tid)] for tid in old_scope["topic_ids"] if str(tid) in topic_map
-            ]
+            mapped_topics: list[str] = []
+            for tid in old_scope["topic_ids"]:
+                raw_tid = str(tid)
+                if raw_tid == "__unassigned__":
+                    mapped_topics.append(raw_tid)
+                elif raw_tid in topic_map:
+                    mapped_topics.append(topic_map[raw_tid])
             if mapped_topics:
                 scope["topic_ids"] = mapped_topics
         if isinstance(old_scope.get("question_ids"), list):
@@ -679,6 +737,15 @@ def _import_sessions(
         for old_qid, order in raw_orders.items():
             if old_qid in question_map and isinstance(order, list):
                 orders[question_map[str(old_qid)]] = [int(i) for i in order]
+        mapped_snapshots = _map_snapshot_questions(raw, course_id, question_map, topic_map)
+        raw_created_value = raw.get("created_at")
+        original_created_at = str(raw_created_value) if raw_created_value else utcnow()
+        raw_submitted_value = raw.get("submitted_at")
+        original_submitted_at = str(raw_submitted_value) if raw_submitted_value else None
+        raw_interacted_value = raw.get("last_interacted_at")
+        original_last_interacted_at = str(raw_interacted_value) if raw_interacted_value else None
+        raw_timer_value = raw.get("timer_expires_at")
+        original_timer_expires_at = str(raw_timer_value) if raw_timer_value else None
         raw_bank_size = raw.get("question_bank_size")
         session = sessions.create(
             json.dumps(scope),
@@ -690,9 +757,12 @@ def _import_sessions(
             question_bank_size=(
                 int(raw_bank_size) if isinstance(raw_bank_size, (int, float)) else None
             ),
-            timer_expires_at=(
-                str(raw["timer_expires_at"]) if raw.get("timer_expires_at") else None
-            ),
+            # Restore the original deadline in the final timestamp update so an
+            # expired timed draft still imports without being locked out.
+            timer_expires_at=None,
+            question_snapshots=mapped_snapshots or None,
+            created_at=original_created_at,
+            last_interacted_at=original_last_interacted_at,
         )
         raw_answers = _as_dict(raw.get("answers"))
         mapped_answers = {
@@ -757,6 +827,8 @@ def _import_sessions(
                 mapped_answers,
                 mapped_results,
                 newly_mastered_topic_ids=mapped_newly_mastered,
+                submitted_at=original_submitted_at,
+                last_interacted_at=original_last_interacted_at,
             )
             if current_index is not None or flags is not None:
                 db.execute(
@@ -774,7 +846,21 @@ def _import_sessions(
                 mapped_draft,
                 current_index=current_index,
                 flags=flags,
+                last_interacted_at=original_last_interacted_at,
             )
+        # Exact restoration preserves original NULL/legacy timestamps too (the
+        # repository helpers otherwise stamp "now" for normal live writes).
+        db.execute(
+            "UPDATE quiz_sessions SET created_at = ?, submitted_at = ?,"
+            " last_interacted_at = ?, timer_expires_at = ? WHERE id = ?",
+            (
+                original_created_at,
+                original_submitted_at,
+                original_last_interacted_at,
+                original_timer_expires_at,
+                session.id,
+            ),
+        )
 
 
 def _import_bookmarks(

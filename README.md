@@ -24,83 +24,109 @@ using the API key you configure; local ASR and OCR stay on this machine.
   (long blocks collapse after 12 lines), callouts, and strict-mode Mermaid with
   zoom, native fullscreen, reset, and SVG download using bundled offline fonts.
   The calm reading layout keeps the lesson heading, "N min read" estimate,
-  Bookmark, Ask, text appearance, and More near the top with the prose, and a
-  bottom **Mark as read** / **Previous** / **Next** row. More opens in-note
-  search, focus mode, topic quiz, Flashcards, personal notes, highlights, one
-  lazily loaded **Sources & references** disclosure, and extension questions;
-  the right rail is the only table of contents. Reading position is stored as
-  section + relative offset (whole-document ratio fallback; no anchor above the
-  first section), so expanding content or changing fonts does not lose your
-  place. **Mark as read** at the bottom records reading completion independently
-  of quiz mastery. Notes stay citation-free; timestamps, PDF pages, and local
-  source links live in the collapsible **Sources & references** panel and source
-  player.
+  visible **Test yourself** / **Flashcards** actions and the previous topic quiz
+  result (**Retry test** / **Practice again**) near the top, Bookmark, Ask, text
+  appearance (size, typeface, Normal/Wide width), and More, with the prose
+  immediately below and a bottom **Previous** / **Mark as read** / **Test
+  yourself** / **Next** row. Zero-question topics offer **Generate questions**;
+  headings carry permalink anchors; long lessons show a sticky quick-action bar
+  that hides when the footer is visible; marking read is optimistic with an
+  animated check and rollback on failure. More opens in-note search, focus mode,
+  personal notes, highlights, one lazily loaded **Sources & references**
+  disclosure, and extension questions; the right rail is the only table of
+  contents. Reading position is stored as section + relative offset
+  (whole-document ratio fallback; no anchor above the first section), so
+  expanding content or changing fonts does not lose your place. **Mark as read**
+  records reading completion independently of quiz mastery. Notes stay
+  citation-free; timestamps, PDF pages, and local source links live in the
+  collapsible **Sources & references** panel and source player.
 - **Progress model**: four independent readings — **Reading** (topics marked
   read / total), **Coverage** (unique attempted questions / total), **Accuracy**
-  (latest correct / attempted; unseen questions never lower it), and **Mastery**
+  (cumulative correct attempts / total submitted attempts), and **Mastery**
   (currently mastered / total). Opening a topic records first/last-viewed times
   and a Reading state without marking the course in progress; manual reading
   completion never grants quiz mastery. Weak topics require at least one
-  currently missed question and attempted accuracy below the configurable
-  threshold (90% by default). Course cards show Reading only; detailed
-  Coverage/Accuracy/Mastery live inside Practice and course details.
+  currently missed question and attempt accuracy below the configurable
+  threshold (90% by default). Course cards show Reading progress (plus Ready to
+  start, last studied topic/time, and unfinished-quiz state), not quiz/mastery
+  clutter; detailed Coverage/Accuracy/Mastery and unassigned-question counts
+  live inside Practice and course details.
 - **Self-paced practice**: one unified **Practice** tab — no separate quiz page,
   forced daily due queue, study streak, or confidence ratings. An active draft
-  appears first with one-click **Resume**. The compact builder combines **All /
-  Missed / Unseen** pools with **10 / 20 / All / Custom** counts, a collapsed
-  searchable topic selector (**Select all** vs **Select shown**), **Weak topics**
-  auto-selection, one **Instant feedback** checkbox, and an optional server-timed
-  **1 minute/question** countdown (absolute expiry persists across refresh and
-  background throttling). The Start button shows the actual count. Sessions have
-  a collapsible mobile / sticky desktop question navigator, one question
-  position indicator with a separate answered count and progress bar, clear-answer
-  and report actions in an overflow menu, autosaved drafts with navigator state
-  and flags, and a pre-submit summary. Submitted sessions keep an immutable
-  results snapshot, and GET results replays persisted first-submit mastery
-  transitions. Results shows a compact score, review questions (incorrect/skipped
-  first, explanations expanded on demand), hides the review toggle when all are
-  correct, omits "Why was I wrong?" for correct answers, shows a typed-answer
-  diff only for wrong short answers, and offers Retry incorrect & skipped.
-  Only genuine new mastery transitions are celebrated once (no automatic
-  confetti). Recent attempts and lazy-loaded missed questions live in collapsed
+  appears first with one-click **Resume**. The two-column desktop builder
+  combines **All / Mistakes / Unseen / Weak topics** pools with **10 / 20 / 30 /
+  50 / All / Custom** blank-safe counts, a collapsed searchable topic selector
+  (including an **Unassigned** pseudo-topic, **Select all** vs **Select shown**),
+  **Shuffle questions** / **Shuffle answers** (default on), **Instant feedback**
+  and **Timed test** options with info tooltips, and a full-width **Start quiz ·
+  N** button showing the actual count. Timed sessions use a server-enforced
+  **1 minute/question** countdown: drafts lock after expiry and a late submit
+  grades the persisted draft. Sessions freeze immutable question snapshots at
+  creation (display/grading survive later question edits/deletes), have a
+  collapsible mobile / sticky desktop question navigator, one question position
+  indicator with a separate answered count and progress bar, clear-answer and
+  report actions in an overflow menu, autosaved drafts with navigator state and
+  flags, and a pre-submit summary. First submit is atomic/idempotent (concurrent
+  submits count stats once), keeps an immutable results snapshot, and GET results
+  replays persisted first-submit mastery transitions. Results shows an animated
+  CountUp score, review questions (incorrect/skipped first, explanations expanded
+  on demand), hides the review toggle when all are correct, omits "Why was I
+  wrong?" for correct answers, shows a typed-answer diff only for wrong short
+  answers, and offers Retry incorrect & skipped. Only genuine new mastery
+  transitions are celebrated once (no automatic confetti). Unfinished attempts,
+  submitted recent attempts, and lazy-loaded missed questions live in collapsed
   sections. **Flashcards** are part of Practice too (All cards / Needs review /
   Unseen with topic-scoped counts preserved across the Quiz/Flashcards toggle).
 - **Library, creation & design**: **Library** header with favorites, pins,
-  archive, folders, search/sort (hidden for small libraries until requested),
-  Grid/List views, muted course identity icons, processing/failed signals only
-  when attention is needed, and a compact **Continue** row. Course cards show
-  reading progress and Continue/Practice, not quiz/mastery clutter. **New
-  course** is a simple modal with name + material picker (URL auto-detection,
-  file drop type detection, explicit paste-text option uploaded as Markdown,
-  PDF page range, optional captions, title suggestions, local previews,
-  Add another material), material list only after adding, visible **Extract
-  slide text** checkbox above collapsed Advanced options, and YouTube playlist
-  handoff to selection. Backup import lives in the Library actions menu. The
-  course workspace uses **Learn / Practice / Materials** tabs with an overflow
-  menu (Edit course, Generation settings, Edit content, Coverage, Build history,
-  Export, Backup, Archive). The cool slate palette uses `#F7F8FA` light /
-  `#101214` dark with a restrained blue accent and `--color-accent-contrast`
-  button labels; Inter drives the UI while Newsreader is reserved for reading
-  content. One global BuildDock (plus the Generate dialog's detailed progress)
-  is the only AI-generation indicator. Settings is one screen: Model & API
-  (single form, model picker + manual Refresh, Save disabled until changed),
-  Speech recognition, Reading, and System (missing tools shown prominently with
-  healthy dependencies collapsed behind "All installed", collapsible storage,
-  and Usage loaded lazily on open with Refresh and model+task rows), with
-  accurate local-storage vs external-processing wording; no misleading footer.
+  archive, folders, always-visible search/sort, Grid/List views, distinct muted
+  course identity palettes/cover presets, processing/failed signals only when
+  attention is needed, and a **Continue learning** section with explicit
+  **Resume reading** and per-draft **Resume quiz** rows. Course cards show Ready
+  to start, last studied topic/time, unfinished-quiz indicator, and reading
+  progress without duplicate percentages. **New course** is a simple modal with
+  name + material picker (URL auto-detection, file drop type detection, explicit
+  paste-text option uploaded as Markdown, PDF page range, optional captions,
+  title suggestions, local previews, Add another material), material list only
+  after adding, visible **Extract slide text** checkbox above collapsed Advanced
+  options, and YouTube playlist handoff to selection. Backup import lives in the
+  Library actions menu. The course workspace uses **Learn / Practice /
+  Materials** tabs with an overflow menu (Edit course, Generation settings, Edit
+  content, Coverage, Build history, Export, Backup, Archive). The light palette
+  is cool slate; the dark palette is warm charcoal (`#121212`/`#1c1c1c`/
+  `#252525`/`#2b2b2b`/`#363636`) with a warm amber accent (`#f4ba65`) and dark
+  button text; Inter drives the UI while Newsreader is reserved for reading
+  content. Motion is purposeful (button press, menus, progress fill, details,
+  check pop, course-card hover) with OS and in-app reduced-motion support and no
+  whole-page navigation animation. One global BuildDock (plus the Generate
+  dialog's detailed progress) is the only AI-generation indicator. Settings is
+  one screen: Appearance (System/Light/Dark theme, reading size/typeface/width,
+  reduce motion), AI configuration (single form, model picker + manual Refresh
+  preserving pending edits, Save disabled until changed), Speech recognition,
+  Storage (real runtime paths with copy/open, size breakdown, per-course usage,
+  Manage storage cleanup confirmations), and System (missing tools shown
+  prominently with healthy dependencies collapsed behind "All installed",
+  Diagnostics details), with accurate local-storage vs external-processing
+  wording; no misleading footer. The user-facing Usage section was removed
+  (backend token tracking remains for diagnostics/build history).
 - **Personal layer**: SQLite bookmarks, five-color highlights with notes,
   per-topic personal notes, grounded **Ask this course** chat with verified
   citations, and global `Ctrl+K` full-text search across courses, topics/notes,
   questions, and transcripts.
-- **Curation & coverage**: compact coverage summary with a topic picker showing
-  relevant subtopics, supporting/missing sources, single-source ideas, and an
-  optional windowed detailed matrix (contained horizontal scroll) so large
-  courses stay responsive; gap-fill and extension generators sit in a collapsed
-  section. Duplicate-topic clusters (title-guarded content similarity, 3+
-  matches grouped) are flagged with one-click merge preserving references and
-  learner history (views, completions, personal notes, custom flashcards) or
-  Edit content review. Curation slide-over handles topic edits/reorder/merge/
-  delete, manual note
+- **Curation & coverage**: compact coverage summary (topic/subtopic/supported/
+  unsupported counts, unsupported-topic filter, per-topic rows) with an
+  on-demand per-topic detailed matrix (windowed source columns inside a
+  contained horizontal scroll) so large courses stay responsive; gap-fill and
+  extension generators sit in a collapsed section. Duplicate-topic clusters are
+  detected on demand from Unicode-aware titles (preserving `C`/`C++`/`C#`) and
+  actual lesson/note content, with title/content similarity reasons and
+  conservative cluster scores (3+ matches grouped). Materials shows a compact
+  duplicate notice opening a review/preview/confirm/undo dialog; merges are
+  atomic, support combine/keep-source/keep-target lesson content and
+  preserve-both/keep-source/keep-target personal notes, preserve/combine notes,
+  history, custom flashcards, and chat threads, and can be undone from a
+  pre-merge snapshot. Deleting or replacing questions preserves active drafts
+  and submitted history from immutable snapshots and reports affected sessions.
+  Curation slide-over handles topic edits/reorder/merge/delete, manual note
   editing, question edit/flag/report/delete, and preview-then-accept single-topic
   regeneration. Manual note edits and flagged/edited/answered questions survive
   incremental rebuilds, and edited notes are skipped before note-generation LLM
@@ -124,14 +150,17 @@ using the API key you configure; local ASR and OCR stay on this machine.
   total is unknown, computes current-stage ETA only after enough observations
   (samples reset when a stage resumes), and shows tracked failed/skipped item
   counts when positive (failed extraction lessons, failed per-topic notes,
-  skipped manually edited notes). JSON backup
+  skipped manually edited notes). Elapsed time ticks locally from `started_at`,
+  ETA is labeled as the current stage in short human wording, and completed
+  builds show an animated tick. JSON backup
   (`course-generator-dump/2`) restores course content, bookmarks, session result
-  snapshots/navigator state, frozen session scope and timer deadline, persisted
-  newly-mastered ids, and learner
+  snapshots, immutable question snapshots, exact created/submitted/interacted
+  timestamps, navigator state, frozen session scope and timer deadline,
+  persisted newly-mastered ids, and learner
   data (highlights, personal notes, reading completions, first/last views, custom
   flashcards, ratings, saved playlists, library settings),
-  while `/1` backups remain importable (preserving remapped retry question ids).
-  It works alongside printable HTML, Word
+  while `/1` backups remain importable (preserving remapped retry question ids
+  and `__unassigned__` scope). It works alongside printable HTML, Word
   `.docx`, Anki TSV/CSV, Obsidian ZIP, and Markdown exports.
 - **LLM**: **OpenCode Zen is the only supported AI provider right now** — bring
   one OpenCode Zen API key and pick a model from its catalog. Direct OpenAI,
@@ -160,7 +189,10 @@ using the API key you configure; local ASR and OCR stay on this machine.
 
 Settings → **System** → **Dependencies** shows which optional tools are missing
 on your computer and the command that installs each one (a healthy list stays
-collapsed behind "All installed").
+collapsed behind "All installed"). Settings → **Storage** shows the real data,
+database, settings, logs, and models paths with copy/open actions, a size
+breakdown, per-course usage, and safe cleanup for regenerable logs/artifacts
+(never the database, settings, models, or learner data).
 
 Python extras in `pyproject.toml`:
 
@@ -182,9 +214,9 @@ paste direct OpenAI, Anthropic, Google, OpenRouter, or other provider keys.
    OpenCode Console at <https://opencode.ai/console>).
 2. Add billing/credits to your account and create a personal API key. Copy it
    immediately — the key starts with `oc_sk_...` and is only shown once.
-3. Start the app and open <http://127.0.0.1:8081/app/settings> → **Model &
-   API**. Set the key, refresh the model list if needed, choose the model you
-   want, and save.
+3. Start the app and open <http://127.0.0.1:8081/app/settings> → **AI
+   configuration**. Set the key, refresh the model list if needed, choose the
+   model you want, and save.
 4. Alternatively, set the key in your environment before starting the app:
 
    ```powershell

@@ -61,6 +61,7 @@ from .routers import sessions as sessions_routes
 from .routers import settings as settings_routes
 from .routers import sources as sources_routes
 from .routers import spa as spa_routes
+from .routers import storage as storage_routes
 from .routers.spa import is_api_request, spa_index_response
 
 logger = logging.getLogger(__name__)
@@ -450,4 +451,5 @@ def create_app(
     app.include_router(bookmarks_routes.build_bookmarks_router(container))
     app.include_router(search_routes.build_search_router(container))
     app.include_router(curation_routes.build_curation_router(container))
+    app.include_router(storage_routes.build_storage_router(container))
     return app

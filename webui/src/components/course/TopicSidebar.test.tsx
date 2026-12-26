@@ -7,11 +7,19 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TopicSummary } from "../../types";
-import { TopicSidebar } from "./TopicSidebar";
+import { TopicMobileDisclosure, TopicSidebar } from "./TopicSidebar";
 import type { TopicSidebarProps } from "./TopicSidebar";
 
+/** Topic summary plus the per-topic quiz history fields in payloads. */
+type TestTopic = TopicSummary & {
+  topic_quiz_latest_correct: number | null;
+  topic_quiz_latest_total: number | null;
+  topic_quiz_best_correct: number | null;
+  topic_quiz_best_total: number | null;
+};
+
 /** Build one topic summary with sensible defaults. */
-function makeTopic(index: number, overrides: Partial<TopicSummary> = {}): TopicSummary {
+function makeTopic(index: number, overrides: Partial<TestTopic> = {}): TestTopic {
   return {
     id: `t${index}`,
     title: `Topic ${index}`,
@@ -28,6 +36,10 @@ function makeTopic(index: number, overrides: Partial<TopicSummary> = {}): TopicS
     topic_quiz_best_score: null,
     topic_quiz_latest_score: null,
     topic_quiz_count: 0,
+    topic_quiz_latest_correct: null,
+    topic_quiz_latest_total: null,
+    topic_quiz_best_correct: null,
+    topic_quiz_best_total: null,
     manually_completed: false,
     reading_status: "not_started",
     coverage_pct: null,
@@ -177,5 +189,66 @@ describe("TopicSidebar chapter groups", () => {
 
     fireEvent.click(secondRow);
     expect(onSelectTopic).toHaveBeenCalledWith("t2");
+  });
+
+  it("distinguishes read, selected, and unread status icons and omits duplicate counters", () => {
+    const topics = [
+      makeTopic(1, { read: true, reading_status: "read", manually_completed: true }),
+      makeTopic(2, { read: false, reading_status: "not_started" }),
+      makeTopic(3, { read: false, reading_status: "not_started" }),
+    ];
+    render(
+      <TopicSidebar
+        {...makeProps(topics, {
+          activeTopicId: "t2",
+          bookmarks: new Set(["t2"]),
+          completedTopics: 1,
+          totalTopics: 3,
+        })}
+      />,
+    );
+
+    // Read topic: green check with Read label, no duplicate completed counter text.
+    const readRow = rowButton("Topic 1");
+    const readIcon = within(readRow).getByTitle("Read");
+    expect(readIcon).toHaveClass("bg-greenbg");
+    expect(readIcon.querySelector("svg")).not.toBeNull();
+    expect(screen.queryByText(/complete/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/1\s*\/\s*3/)).not.toBeInTheDocument();
+
+    // Selected unread topic: accent dot distinct from the green read check.
+    const activeRow = rowButton("Topic 2");
+    expect(activeRow).toHaveAttribute("aria-current", "true");
+    const activeIcon = within(activeRow).getByTitle("Current topic");
+    expect(activeIcon).toHaveClass("bg-accent");
+    expect(within(activeRow).getByRole("img", { name: "Bookmarked" })).toBeInTheDocument();
+
+    // Unread inactive topic: neutral outline and no bookmark.
+    const unreadRow = rowButton("Topic 3");
+    const unreadIcon = within(unreadRow).getByTitle("Not started");
+    expect(unreadIcon).toHaveClass("border-line");
+    expect(within(unreadRow).queryByRole("img", { name: "Bookmarked" })).not.toBeInTheDocument();
+
+    // Numeric practice badge carries an accessible label and tooltip.
+    expect(within(activeRow).getByTitle("3 practice questions")).toBeInTheDocument();
+    expect(within(activeRow).getByLabelText("3 practice questions")).toBeInTheDocument();
+  });
+
+  it("removes mobile disclosure counters while keeping the curriculum summary", () => {
+    const topics = [makeTopic(1), makeTopic(2), makeTopic(3)];
+    render(
+      <TopicMobileDisclosure
+        {...makeProps(topics, { activeTopicId: "t2" })}
+        selectedIndex={1}
+        topicsCount={3}
+        completedTopics={0}
+        filteredCount={2}
+      />,
+    );
+    const disclosure = screen.getByText("Curriculum").closest("details");
+    expect(disclosure).not.toBeNull();
+    expect(screen.queryByText(/of 3/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/complete/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/shown/i)).not.toBeInTheDocument();
   });
 });

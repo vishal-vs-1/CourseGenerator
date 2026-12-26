@@ -6,7 +6,13 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { CollapsibleSection, InfoHint } from "./ui";
+import {
+  CheckboxRow,
+  CollapsibleSection,
+  InfoHint,
+  MetricProgress,
+  ProgressBar,
+} from "./ui";
 
 describe("CollapsibleSection", () => {
   it("toggles uncontrolled content and notifies onToggle", () => {
@@ -24,6 +30,7 @@ describe("CollapsibleSection", () => {
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Section body")).toBeInTheDocument();
+    expect(screen.getByText("Section body").closest("div")).toHaveClass("section-expand");
     expect(onToggle).toHaveBeenLastCalledWith(true);
 
     fireEvent.click(trigger);
@@ -112,5 +119,81 @@ describe("InfoHint", () => {
     expect(screen.getByRole("tooltip")).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+});
+
+describe("ProgressBar", () => {
+  it("renders an accessible bar with a smooth progress-fill child", () => {
+    const { container } = render(<ProgressBar pct={140} />);
+    const bar = screen.getByRole("progressbar");
+    expect(bar).toHaveAttribute("aria-valuenow", "100");
+    expect(bar).toHaveAttribute("aria-valuemin", "0");
+    expect(bar).toHaveAttribute("aria-valuemax", "100");
+    const fill = container.querySelector(".progress-fill");
+    expect(fill).not.toBeNull();
+    expect(fill).toHaveStyle({ width: "100%" });
+  });
+
+  it("clamps negative values to zero width", () => {
+    const { container } = render(<ProgressBar pct={-12} />);
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
+    expect(container.querySelector(".progress-fill")).toHaveStyle({ width: "0%" });
+  });
+});
+
+describe("MetricProgress", () => {
+  it("shows the metric label, rounded value, detail, and smooth fill kind", () => {
+    const { container } = render(
+      <MetricProgress kind="accuracy" value={83.4} detail="10 of 12" />,
+    );
+    expect(screen.getByText("Accuracy")).toBeInTheDocument();
+    expect(screen.getByText(/83%/)).toBeInTheDocument();
+    expect(screen.getByText(/10 of 12/)).toBeInTheDocument();
+    const bar = screen.getByRole("progressbar", { name: "Accuracy" });
+    expect(bar).toHaveAttribute("aria-valuenow", "83");
+    const fill = container.querySelector(".progress-fill");
+    expect(fill).not.toBeNull();
+    expect(fill).toHaveClass("bg-greenink");
+    expect(fill).toHaveStyle({ width: "83.4%" });
+  });
+
+  it("renders an empty state when the value is unavailable", () => {
+    render(<MetricProgress kind="mastery" value={null} label="Mastery" />);
+    expect(screen.getByRole("progressbar", { name: "Mastery" })).not.toHaveAttribute(
+      "aria-valuenow",
+    );
+    expect(screen.getByText("—")).toBeInTheDocument();
+  });
+});
+
+describe("CheckboxRow", () => {
+  it("reports changes and applies accent plus pop feedback when checked", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <CheckboxRow
+        checked={false}
+        onChange={onChange}
+        label="Shuffle answers"
+        description="Randomize question order."
+      />,
+    );
+    const checkbox = screen.getByRole("checkbox", { name: /Shuffle answers/ });
+    expect(checkbox).toHaveClass("accent-accent");
+    expect(checkbox).not.toHaveClass("check-pop");
+
+    fireEvent.click(checkbox);
+    expect(onChange).toHaveBeenCalledWith(true);
+
+    rerender(
+      <CheckboxRow
+        checked
+        onChange={onChange}
+        label="Shuffle answers"
+        description="Randomize question order."
+      />,
+    );
+    expect(screen.getByRole("checkbox", { name: /Shuffle answers/ })).toHaveClass(
+      "check-pop",
+    );
   });
 });

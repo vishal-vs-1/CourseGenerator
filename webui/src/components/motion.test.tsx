@@ -9,6 +9,7 @@ import {
   AnimatedModal,
   DURATION_PANEL,
   EASE_OUT_EXPO,
+  PageTransition,
   panelTransition,
   SlidingPill,
   SlidingUnderline,
@@ -23,6 +24,24 @@ describe("panelTransition", () => {
 
   it("collapses to zero duration when reduced motion is requested", () => {
     expect(panelTransition(true)).toEqual({ duration: 0 });
+  });
+});
+
+describe("PageTransition", () => {
+  it("renders route content immediately in a plain, non-animated wrapper", () => {
+    const { container } = render(
+      <PageTransition className="route-shell">
+        <p>Route body</p>
+      </PageTransition>,
+    );
+    const wrapper = container.firstElementChild as HTMLElement;
+    expect(wrapper.tagName).toBe("DIV");
+    expect(wrapper).toHaveClass("route-shell");
+    expect(wrapper).toHaveTextContent("Route body");
+    // No whole-page entrance opacity/transform should be left inline.
+    expect(wrapper.style.opacity).toBe("");
+    expect(wrapper.style.transform).toBe("");
+    expect(wrapper).not.toHaveClass("animate-rise");
   });
 });
 

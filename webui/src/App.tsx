@@ -36,6 +36,103 @@ const NAV_PILL_TRANSITION = {
   damping: 34,
 } as const;
 
+/* Appearance preferences are stored in localStorage under shallow string keys
+ * so the pre-paint theme bootstrap and Settings page share one contract. */
+type ThemeMode = "system" | "light" | "dark";
+const THEME_MODE_KEY = "cg-theme-mode";
+const LEGACY_THEME_KEY = "cg-theme";
+const REDUCE_MOTION_KEY = "cg-reduce-motion";
+const READER_WIDTH_KEY = "cg-reader-width";
+const THEME_CHANGE_EVENT = "cg-theme-change";
+const REDUCE_MOTION_CHANGE_EVENT = "cg-reduce-motion-change";
+const READER_WIDTH_CHANGE_EVENT = "cg-reader-width-change";
+
+type ReaderWidth = "normal" | "wide";
+
+/** Read a localStorage value without throwing when storage is blocked. */
+function safeGetItem(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/** Read the persisted theme mode, falling back to the legacy explicit theme. */
+function readStoredThemeMode(): ThemeMode {
+  const stored = safeGetItem(THEME_MODE_KEY);
+  if (stored === "system" || stored === "light" || stored === "dark") return stored;
+  const legacy = safeGetItem(LEGACY_THEME_KEY);
+  if (legacy === "light" || legacy === "dark") return legacy;
+  return "system";
+}
+
+/** Whether the operating system currently prefers a dark color scheme. */
+function systemPrefersDark(): boolean {
+  try {
+    return (
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches
+    );
+  } catch {
+    // Non-browser or restricted environments default to light.
+    return false;
+  }
+}
+
+/** Resolve a theme mode into the concrete light/dark value applied to the DOM. */
+function resolveTheme(mode: ThemeMode): "light" | "dark" {
+  return mode === "system" ? (systemPrefersDark() ? "dark" : "light") : mode;
+}
+
+/**
+ * Apply a theme mode to the document and optionally persist the user's choice.
+ *
+ * Args:
+ *   mode: Stored preference (system follows the OS color scheme).
+ *   persist: When true, write `cg-theme-mode` and the legacy `cg-theme` key.
+ */
+function applyThemeMode(mode: ThemeMode, persist: boolean): void {
+  document.documentElement.dataset.theme = resolveTheme(mode);
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_MODE_KEY, mode);
+      if (mode === "system") localStorage.removeItem(LEGACY_THEME_KEY);
+      else localStorage.setItem(LEGACY_THEME_KEY, mode);
+    } catch {
+      /* private mode: theme still applies for this session */
+    }
+  }
+  window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
+}
+
+/** Read the persisted reduce-motion preference (defaults to OS/user setting). */
+function readReduceMotionPreference(): boolean {
+  return safeGetItem(REDUCE_MOTION_KEY) === "true";
+}
+
+/** Apply the reduce-motion preference to the root dataset attribute. */
+function applyReduceMotionPreference(value: boolean): void {
+  document.documentElement.dataset.reduceMotion = value ? "true" : "false";
+}
+
+/** Read the persisted reading-width preference. */
+function readReaderWidthPreference(): ReaderWidth {
+  return safeGetItem(READER_WIDTH_KEY) === "wide" ? "wide" : "normal";
+}
+
+/** Apply the reading-width preference to the root dataset attribute. */
+function applyReaderWidthPreference(width: ReaderWidth): void {
+  document.documentElement.dataset.readerWidth = width;
+}
+
+/** Effective theme currently shown, preferring the dataset applied to the DOM. */
+function currentEffectiveTheme(): "light" | "dark" {
+  const applied = document.documentElement.dataset.theme;
+  if (applied === "light" || applied === "dark") return applied;
+  return resolveTheme(readStoredThemeMode());
+}
+
 /* Navigation is supporting content: muted by default, one raised active pill
    whose shared layoutId slides between courses and settings. */
 function navLinkClass(active: boolean): string {
@@ -118,47 +215,47 @@ function RoutedContent() {
   );
 }
 
-/** Apply a light/dark theme choice and persist it for next launch. */
-function applyTheme(next: boolean): void {
-  const theme = next ? "dark" : "light";
-  document.documentElement.dataset.theme = theme;
-  try {
-    localStorage.setItem("cg-theme", theme);
-  } catch {
-    /* private mode: theme still applies for this session */
-  }
-}
-
-/** Light/dark switch: persists to localStorage, flips CSS variables. */
+/**
+ * Light/dark switch: honors the stored System/Light/Dark preference and makes
+ * an explicit Light or Dark choice when clicked manually.
+ */
 function ThemeToggle() {
-  const [dark, setDark] = useState(
-    () => document.documentElement.dataset.theme !== "light",
-  );
+  const [theme, setTheme] = useState<"light" | "dark">(currentEffectiveTheme);
   useEffect(() => {
+    const sync = () => setTheme(currentEffectiveTheme());
     const onToggle = () => {
-      setDark((prev) => {
-        const next = !prev;
-        applyTheme(next);
-        return next;
-      });
+      const next = currentEffectiveTheme() === "dark" ? "light" : "dark";
+      applyThemeMode(next, true);
+      setTheme(next);
     };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== THEME_MODE_KEY && event.key !== LEGACY_THEME_KEY) return;
+      applyThemeMode(readStoredThemeMode(), false);
+      setTheme(currentEffectiveTheme());
+    };
+    window.addEventListener(THEME_CHANGE_EVENT, sync);
     window.addEventListener("cg-toggle-theme", onToggle);
-    return () => window.removeEventListener("cg-toggle-theme", onToggle);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(THEME_CHANGE_EVENT, sync);
+      window.removeEventListener("cg-toggle-theme", onToggle);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
   function toggle() {
-    const next = !dark;
-    setDark(next);
-    applyTheme(next);
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    applyThemeMode(next, true);
   }
   return (
     <button
       type="button"
       onClick={toggle}
-      aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
-      title={dark ? "Light mode" : "Dark mode"}
+      aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+      title={theme === "dark" ? "Light mode" : "Dark mode"}
       className="text-muted hover:border-linestrong hover:bg-hover hover:text-ink touch-target flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface transition-colors"
     >
-      {dark ? (
+      {theme === "dark" ? (
         <Sun className="h-[17px] w-[17px]" strokeWidth={1.75} aria-hidden="true" />
       ) : (
         <Moon className="h-[17px] w-[17px]" strokeWidth={1.75} aria-hidden="true" />
@@ -185,14 +282,14 @@ function HeaderSearchTrigger() {
     <button
       type="button"
       onClick={() => window.dispatchEvent(new Event(OPEN_COMMAND_EVENT))}
-      aria-label="Search courses, notes, questions, and transcripts"
+      aria-label="Search course content: notes, questions, transcripts, and courses"
       aria-keyshortcuts="Control+K Meta+K"
-      title="Search courses & notes (Ctrl+K)"
+      title="Search course content (Ctrl+K)"
       className="text-muted hover:border-linestrong hover:bg-hover hover:text-ink touch-target inline-flex h-8 w-8 shrink-0 items-center justify-center gap-2 rounded-lg border border-line bg-surface px-0 transition-colors md:w-64 md:justify-start md:px-2.5 lg:w-72"
     >
       <Search className="h-[15px] w-[15px] shrink-0" strokeWidth={1.9} aria-hidden="true" />
       <span className="hidden min-w-0 flex-1 truncate text-left text-[13px] md:block">
-        Search courses &amp; notes…
+        Search course content…
       </span>
       <kbd className="kbd hidden shrink-0 md:inline-flex">Ctrl K</kbd>
     </button>
@@ -273,6 +370,7 @@ function PrimaryNav({ onOpenHelp }: { onOpenHelp: () => void }) {
 
 export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(readReduceMotionPreference);
   const openHelp = useCallback(() => setHelpOpen(true), []);
   const closeHelp = useCallback(() => setHelpOpen(false), []);
 
@@ -280,6 +378,53 @@ export default function App() {
   // failure keeps the persisted list untouched.
   useEffect(() => {
     void api.refreshModels().catch(() => undefined);
+  }, []);
+
+  // Apply the stored appearance preferences before first interaction and keep
+  // System theme mode synchronized with OS color-scheme changes.
+  useEffect(() => {
+    applyThemeMode(readStoredThemeMode(), false);
+    const media =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-color-scheme: dark)")
+        : null;
+    const onSystemThemeChange = () => {
+      if (readStoredThemeMode() === "system") applyThemeMode("system", false);
+    };
+    media?.addEventListener?.("change", onSystemThemeChange);
+    return () => {
+      media?.removeEventListener?.("change", onSystemThemeChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    applyReaderWidthPreference(readReaderWidthPreference());
+    const syncWidth = () => applyReaderWidthPreference(readReaderWidthPreference());
+    window.addEventListener(READER_WIDTH_CHANGE_EVENT, syncWidth);
+    return () => window.removeEventListener(READER_WIDTH_CHANGE_EVENT, syncWidth);
+  }, []);
+
+  useEffect(() => {
+    applyReduceMotionPreference(reduceMotion);
+  }, [reduceMotion]);
+
+  // Keep Appearance settings changed elsewhere (Settings page or another tab)
+  // reflected in MotionConfig and root data attributes without a reload.
+  useEffect(() => {
+    const syncMotion = () => setReduceMotion(readReduceMotionPreference());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === REDUCE_MOTION_KEY) syncMotion();
+      if (event.key === READER_WIDTH_KEY) applyReaderWidthPreference(readReaderWidthPreference());
+      if (event.key === THEME_MODE_KEY || event.key === LEGACY_THEME_KEY) {
+        applyThemeMode(readStoredThemeMode(), false);
+      }
+    };
+    window.addEventListener(REDUCE_MOTION_CHANGE_EVENT, syncMotion);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(REDUCE_MOTION_CHANGE_EVENT, syncMotion);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   // The course workspace is wider than other pages; the header follows it.
@@ -301,7 +446,7 @@ export default function App() {
   }, [helpOpen]);
 
   return (
-    <MotionConfig reducedMotion="user">
+    <MotionConfig reducedMotion={reduceMotion ? "always" : "user"}>
       <ToastProvider>
         <div className="flex min-h-screen flex-col">
           <a

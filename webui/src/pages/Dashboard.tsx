@@ -27,7 +27,7 @@ import type { CourseUpdateInput } from "../api";
 import { parseSnapshot, upsertSnapshot } from "../components/BuildDock";
 import { CompactCourseRow } from "../components/dashboard/CompactCourseRow";
 import { ContinueCard } from "../components/dashboard/ContinueCard";
-import type { ContinueDraftInfo, ContinueTarget } from "../components/dashboard/ContinueCard";
+import type { ContinueState } from "../components/dashboard/ContinueCard";
 import { CourseCard } from "../components/dashboard/CourseCard";
 import { CreateCourseModal } from "../components/dashboard/CreateCourseModal";
 import { EmptyLibraryOnboarding } from "../components/dashboard/EmptyLibraryOnboarding";
@@ -65,7 +65,7 @@ function readStoredView(): LibraryView {
  * Decide whether one course belongs in the given filter tab.
  *
  * Archived courses are only visible in the Archived tab and are excluded from
- * every other tab (including Favorites, Processing, Failed, and Continue).
+ * every other tab (including Processing, Failed, and Continue).
  */
 function matchesTab(
   course: CourseSummary,
@@ -81,8 +81,6 @@ function matchesTab(
       return course.status === "started";
     case "completed":
       return course.status === "complete";
-    case "favorites":
-      return course.favorite;
     case "processing":
       return signals.processing;
     case "failed":
@@ -130,7 +128,7 @@ export default function Dashboard() {
   const [folderFilter, setFolderFilter] = useState<string | null>(null);
   const [settingsConfigured, setSettingsConfigured] = useState<boolean | null>(null);
   const [builds, setBuilds] = useState<BuildProgress[]>([]);
-  const [continueTarget, setContinueTarget] = useState<ContinueTarget | null>(null);
+  const [continueState, setContinueState] = useState<ContinueState | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [libraryMenuOpen, setLibraryMenuOpen] = useState(false);
   const libraryMenuRef = useRef<HTMLDivElement | null>(null);
@@ -240,7 +238,7 @@ export default function Dashboard() {
 
   // Stable signature of the fields that affect Continue resolution so toggling
   // favorite/pin/folder does not refetch progress, while archive/title/progress
-  // changes (or switching to the Archived tab) re-resolve the banner.
+  // changes (or switching to the Archived tab) re-resolve the section.
   const continueInputKey = useMemo(() => {
     if (!courses) return "loading";
     const rows = courses.map((course) =>
@@ -249,6 +247,9 @@ export default function Dashboard() {
         course.title,
         course.archived ? "1" : "0",
         course.has_draft_session ? "1" : "0",
+        course.last_studied_topic_id ?? "",
+        course.last_studied_topic_title ?? "",
+        course.last_studied_at ?? "",
         course.completed_topics,
         course.topic_count,
         course.mastery_pct ?? "",
@@ -275,7 +276,6 @@ export default function Dashboard() {
         ? (list.find((course) => course.id === lastVisited.courseId) ?? null)
         : null;
       const lastTopicId = lastVisited?.topicId ?? null;
-      const hasLastTopic = Boolean(lastCourse && lastTopicId);
 
       const candidates: CourseSummary[] = [];
       const consider = (course: CourseSummary | null) => {
@@ -283,13 +283,9 @@ export default function Dashboard() {
         if (candidates.some((entry) => entry.id === course.id)) return;
         candidates.push(course);
       };
-      if (lastCourse && (hasLastTopic || lastCourse.has_draft_session)) consider(lastCourse);
+      if (lastCourse && (lastTopicId || lastCourse.has_draft_session)) consider(lastCourse);
       for (const course of list) {
         if (course.has_draft_session) consider(course);
-      }
-      if (candidates.length === 0) {
-        if (!cancelled) setContinueTarget(null);
-        return;
       }
 
       const entries = await Promise.all(
@@ -304,78 +300,85 @@ export default function Dashboard() {
         entries.map((entry) => [entry.course.id, entry.progress]),
       );
 
-      /** Find the first unsubmitted draft session for one course, if loaded. */
-      function findDraft(course: CourseSummary): ContinueDraftInfo | null {
-        const progress = progressById.get(course.id);
-        if (!progress) return null;
-        const session = progress.sessions.find((item) => !item.submitted && item.has_draft);
-        if (!session) return null;
-        return {
-          courseId: course.id,
-          courseTitle: course.title,
-          sessionId: session.id,
-          answered: session.answered,
-          total: session.total,
-        };
-      }
-
-      let primaryCourse: CourseSummary | null = null;
-      let topicId: string | null = null;
-      let topicTitle: string | null = null;
-      let lastVisitedAt: number | null = null;
-
+      let reading: ContinueState["reading"] = null;
       if (lastCourse && lastTopicId) {
         const progress = progressById.get(lastCourse.id) ?? null;
-        const matched = progress?.topics.find((topic) => topic.id === lastTopicId);
         if (progress) {
+          const matched = progress.topics.find((topic) => topic.id === lastTopicId);
           // The stored pointer is only "real" while the topic still exists.
           if (matched) {
-            primaryCourse = lastCourse;
-            topicId = matched.id;
-            topicTitle = matched.title || lastVisited?.topicTitle || null;
-            lastVisitedAt = lastVisited?.at ?? null;
+            reading = {
+              courseId: lastCourse.id,
+              courseTitle: lastCourse.title,
+              topicId: matched.id,
+              topicTitle: matched.title || lastVisited?.topicTitle || null,
+              coverColor: lastCourse.cover_color,
+            };
           }
         } else {
           // Progress lookup failed: trust the local pointer so Continue still works.
-          primaryCourse = lastCourse;
-          topicId = lastTopicId;
-          topicTitle = lastVisited?.topicTitle ?? null;
-          lastVisitedAt = lastVisited?.at ?? null;
+          reading = {
+            courseId: lastCourse.id,
+            courseTitle: lastCourse.title,
+            topicId: lastTopicId,
+            topicTitle: lastVisited?.topicTitle ?? null,
+            coverColor: lastCourse.cover_color,
+          };
+        }
+      }
+      // Fall back to the summary's last-studied topic when no local pointer is
+      // available, preferring the most recent activity across visible courses.
+      if (!reading) {
+        const withLastTopic = list
+          .filter((course) => Boolean(course.last_studied_topic_id))
+          .sort((a, b) => {
+            const aAt = a.last_studied_at ? Date.parse(a.last_studied_at) || 0 : 0;
+            const bAt = b.last_studied_at ? Date.parse(b.last_studied_at) || 0 : 0;
+            return bAt - aAt;
+          });
+        const chosen = withLastTopic[0];
+        if (chosen?.last_studied_topic_id) {
+          reading = {
+            courseId: chosen.id,
+            courseTitle: chosen.title,
+            topicId: chosen.last_studied_topic_id,
+            topicTitle: chosen.last_studied_topic_title,
+            coverColor: chosen.cover_color,
+          };
         }
       }
 
-      let draft: ContinueDraftInfo | null = null;
-      if (lastCourse) draft = findDraft(lastCourse);
-      if (!draft) {
-        for (const entry of entries) {
-          if (entry.course.id === lastCourse?.id) continue;
-          const found = findDraft(entry.course);
-          if (found) {
-            draft = found;
-            break;
-          }
+      const drafts: ContinueState["drafts"] = [];
+      const seenSessions = new Set<string>();
+      for (const entry of entries) {
+        const progress = progressById.get(entry.course.id);
+        if (!progress) continue;
+        const unfinished = progress.sessions
+          .filter((session) => !session.submitted && session.has_draft)
+          .sort((a, b) => {
+            const aAt = Date.parse(a.last_interacted_at ?? a.created_at) || 0;
+            const bAt = Date.parse(b.last_interacted_at ?? b.created_at) || 0;
+            return bAt - aAt;
+          });
+        for (const session of unfinished) {
+          if (seenSessions.has(session.id)) continue;
+          seenSessions.add(session.id);
+          drafts.push({
+            courseId: entry.course.id,
+            courseTitle: entry.course.title,
+            sessionId: session.id,
+            answered: session.answered,
+            total: session.total,
+            coverColor: entry.course.cover_color,
+          });
         }
       }
 
-      if (!primaryCourse && draft) {
-        primaryCourse = list.find((course) => course.id === draft?.courseId) ?? null;
-      }
-      if (!primaryCourse) {
-        setContinueTarget(null);
+      if (!reading && drafts.length === 0) {
+        if (!cancelled) setContinueState(null);
         return;
       }
-      setContinueTarget({
-        courseId: primaryCourse.id,
-        courseTitle: primaryCourse.title,
-        lastVisitedAt,
-        topicId,
-        topicTitle,
-        draft,
-        completedTopics: primaryCourse.completed_topics,
-        topicCount: primaryCourse.topic_count,
-        masteryPct: primaryCourse.mastery_pct,
-        coverColor: primaryCourse.cover_color,
-      });
+      if (!cancelled) setContinueState({ reading, drafts });
     }
 
     void resolveContinue();
@@ -423,7 +426,6 @@ export default function Dashboard() {
       all: 0,
       in_progress: 0,
       completed: 0,
-      favorites: 0,
       processing: 0,
       failed: 0,
       archived: 0,
@@ -549,7 +551,6 @@ export default function Dashboard() {
     try {
       await api.deleteCourse(courseId);
       clearLastVisited(courseId);
-      setContinueTarget((prev) => (prev?.courseId === courseId ? null : prev));
       setNotice(`Deleted “${deletedTitle}”.`);
       await Promise.all([load(), loadBuilds()]);
     } catch (err: unknown) {
@@ -618,7 +619,6 @@ export default function Dashboard() {
       const hints: Partial<Record<LibraryTab, string>> = {
         in_progress: "Courses you have started but not completed show up here.",
         completed: "Complete every topic in a course to see it here.",
-        favorites: "Favorite a course from its ⋯ menu to keep it here.",
         processing: "No builds or sources are processing right now.",
         failed: "No failed jobs or builds right now.",
         archived: "Courses you archive will appear here.",
@@ -742,7 +742,9 @@ export default function Dashboard() {
       <ErrorBanner message={courses === null && error ? null : error} />
       <NoticeBanner message={notice} onDismiss={() => setNotice(null)} />
 
-      {continueTarget ? <ContinueCard target={continueTarget} /> : null}
+      {continueState ? (
+        <ContinueCard reading={continueState.reading} drafts={continueState.drafts} />
+      ) : null}
 
       {isEmptyLibrary ? (
         <div className="space-y-4">
@@ -771,7 +773,6 @@ export default function Dashboard() {
               refreshing={refreshing}
               onRefresh={() => void onRefresh()}
               refreshDisabled={courses === null}
-              hideSearchUntilRequested={hasCourses && loadedCourses.length <= 4}
             />
           ) : null}
 

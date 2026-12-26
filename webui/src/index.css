@@ -3,11 +3,13 @@
 /*
  * Course Generator design system.
  *
- * Personality: a calm personal study app. Cool neutral surfaces carry the
- * hierarchy; one restrained blue accent marks interactive and active states.
- * Green is reserved for correct answers / successful completion, amber for
- * warnings needing attention, and routine in-progress states stay neutral.
- * Every value comes from a fixed scale so pages never hand-pick a colour.
+ * Personality: a calm personal study app. The light theme keeps cool neutral
+ * surfaces with one restrained blue accent; the dark theme uses warm neutral
+ * charcoal surfaces with a bright amber primary accent and dark button text.
+ * Green is reserved for correct answers / successful completion, rose for
+ * errors, amber for warnings needing attention, and routine in-progress states
+ * stay neutral. Every value comes from a fixed scale so pages never hand-pick a
+ * colour.
  *
  * Token names are a stable public contract for components and tests; only the
  * palette values change between light and [data-theme="dark"].
@@ -104,74 +106,78 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --canvas: #101214;
-  --surface: #181b1f;
-  --surface-2: #21252b;
-  --surface-elevated: #1d2126;
-  --hover: #282d34;
-  --line: #30353c;
-  --line-strong: #434a54;
+  /* Warm neutral charcoal surfaces: neutral background/cards, a slightly
+     lighter raised/elevated step, and a quiet warm-white ink scale. */
+  --canvas: #121212;
+  --surface: #1c1c1c;
+  --surface-2: #252525;
+  --surface-elevated: #252525;
+  --hover: #2b2b2b;
+  --line: #363636;
+  --line-strong: #4a4a4a;
 
-  --ink: #f1f3f5;
-  --ink-2: #d6dbe2;
-  --ink-0: #b6bec9;
-  --muted: #a4acb8;
-  --faint: #9aa3b0;
+  --ink: #f4f2ee;
+  --ink-2: #b8b5af;
+  --ink-0: #a6a39e;
+  --muted: #969696;
+  --faint: #8f8c87;
 
-  --track: #30353c;
-  --track-2: #434a54;
+  --track: #363636;
+  --track-2: #4a4a4a;
 
-  --accent: #9bbeff;
-  --accent-2: #b8d0ff;
-  --accent-ink: #b8d0ff;
-  --accent-contrast: #101214;
-  --accent-soft: rgb(155 190 255 / 0.13);
-  --accent-line: rgb(155 190 255 / 0.32);
-  --ring: rgb(155 190 255 / 0.3);
+  /* Bright warm amber primary accent with dark #121212 button labels; accent-2
+     deepens slightly on hover while keeping dark text at AA contrast. */
+  --accent: #f4ba65;
+  --accent-2: #e0a550;
+  --accent-ink: #f4ba65;
+  --accent-contrast: #121212;
+  --accent-soft: rgb(244 186 101 / 0.14);
+  --accent-line: rgb(244 186 101 / 0.34);
+  --ring: rgb(244 186 101 / 0.35);
 
-  --code-bg: #0d0e11;
-  --code-bar: #16181d;
-  --code-ink: #e7e7ea;
-  --code-muted: #9b9ba3;
+  --code-bg: #0b0b0b;
+  --code-bar: #171717;
+  --code-ink: #f4f2ee;
+  --code-muted: #a39f99;
 
-  /* Dark destructive controls keep a deep red fill so white text stays AA;
-     semantic error text uses the brighter --error/--rose-ink value. */
-  --success: #64c99b;
-  --error: #fb8585;
-  --danger: #c33232;
-  --danger-hover: #a52828;
+  /* Dark destructive controls keep a deep warm red fill so white text stays
+     AA; semantic error text uses the brighter --error/--rose-ink value. */
+  --success: #67d6a0;
+  --error: #f08080;
+  --danger: #b83c3c;
+  --danger-hover: #9f3030;
   --danger-contrast: #ffffff;
 
-  --green-bg: rgb(100 201 155 / 0.12);
-  --green-ink: #64c99b;
-  --green-line: rgb(100 201 155 / 0.28);
-  --amber-bg: rgb(232 181 102 / 0.12);
-  --amber-ink: #e8b566;
-  --amber-line: rgb(232 181 102 / 0.28);
-  --rose-bg: rgb(251 133 133 / 0.12);
-  --rose-ink: #fb8585;
-  --rose-line: rgb(251 133 133 / 0.3);
-  --sky-bg: rgb(155 190 255 / 0.1);
-  --sky-ink: #b8d0ff;
-  --sky-line: rgb(155 190 255 / 0.24);
-  --cyan-bg: rgb(164 198 208 / 0.1);
-  --cyan-ink: #b9d0d8;
-  --cyan-line: rgb(164 198 208 / 0.22);
-  --violet-bg: rgb(170 178 198 / 0.1);
-  --violet-ink: #c8cfdf;
-  --violet-line: rgb(170 178 198 / 0.22);
-  --fuchsia-bg: rgb(190 172 202 / 0.1);
-  --fuchsia-ink: #d8c6e2;
-  --fuchsia-line: rgb(190 172 202 / 0.22);
+  --green-bg: rgb(103 214 160 / 0.12);
+  --green-ink: #67d6a0;
+  --green-line: rgb(103 214 160 / 0.3);
+  --amber-bg: rgb(244 186 101 / 0.12);
+  --amber-ink: #f4ba65;
+  --amber-line: rgb(244 186 101 / 0.3);
+  --rose-bg: rgb(240 128 128 / 0.12);
+  --rose-ink: #f08080;
+  --rose-line: rgb(240 128 128 / 0.32);
+  --sky-bg: rgb(146 183 245 / 0.12);
+  --sky-ink: #92b7f5;
+  --sky-line: rgb(146 183 245 / 0.28);
+  --cyan-bg: rgb(143 208 199 / 0.12);
+  --cyan-ink: #8fd0c7;
+  --cyan-line: rgb(143 208 199 / 0.28);
+  --violet-bg: rgb(182 160 245 / 0.12);
+  --violet-ink: #b6a0f5;
+  --violet-line: rgb(182 160 245 / 0.3);
+  --fuchsia-bg: rgb(224 166 219 / 0.12);
+  --fuchsia-ink: #e0a6db;
+  --fuchsia-line: rgb(224 166 219 / 0.28);
 
   --shadow-panel:
-    0 1px 2px rgb(0 0 0 / 0.35),
-    0 8px 24px -18px rgb(0 0 0 / 0.5);
+    0 1px 2px rgb(0 0 0 / 0.38),
+    0 8px 24px -18px rgb(0 0 0 / 0.55);
   --shadow-pop:
-    0 1px 2px rgb(0 0 0 / 0.4),
-    0 18px 44px -22px rgb(0 0 0 / 0.65);
-  --panel-sheen: inset 0 1px 0 rgb(255 255 255 / 0.035);
-  --shadow-accent: none;
+    0 1px 2px rgb(0 0 0 / 0.42),
+    0 18px 44px -22px rgb(0 0 0 / 0.7);
+  --panel-sheen: inset 0 1px 0 rgb(255 255 255 / 0.04);
+  --shadow-accent: 0 1px 2px rgb(0 0 0 / 0.3);
 }
 
 @theme {
@@ -309,6 +315,33 @@
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
+
+  /* Purposeful press feedback: buttons dip slightly on active for ~110ms.
+     Disabled controls stay flat, and reduced-motion rules below remove it. */
+  button,
+  [role="button"] {
+    transition-property: transform, background-color, border-color, color, box-shadow, opacity;
+    transition-duration: 110ms;
+    transition-timing-function: var(--ease-out);
+  }
+  button:active:not(:disabled),
+  [role="button"]:active:not([aria-disabled="true"]) {
+    transform: scale(0.97);
+  }
+
+  /* Keep button labels on one line so actions never wrap into ambiguous
+     multi-row buttons on narrow screens; menus/tabs opt into the same rule. */
+  .btn-primary,
+  .btn-ghost,
+  .btn-quiet,
+  .btn-danger,
+  .btn-danger-ghost,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"] {
+    white-space: nowrap;
+  }
 }
 
 @layer components {
@@ -376,7 +409,8 @@
       transform: translateY(-1px);
     }
     &:active:not(:disabled) {
-      transform: scale(0.99);
+      transform: scale(0.97);
+      transition-duration: 110ms;
     }
     /* Disabled reads as unavailable, not as a washed-out primary color. */
     &:disabled {
@@ -397,7 +431,8 @@
       color: var(--ink);
     }
     &:active:not(:disabled) {
-      transform: scale(0.99);
+      transform: scale(0.97);
+      transition-duration: 110ms;
     }
   }
 
@@ -408,6 +443,10 @@
     &:hover:not(:disabled) {
       color: var(--ink);
       background: var(--hover);
+    }
+    &:active:not(:disabled) {
+      transform: scale(0.97);
+      transition-duration: 110ms;
     }
   }
 
@@ -424,7 +463,8 @@
       background: var(--rose-bg);
     }
     &:active:not(:disabled) {
-      transform: scale(0.99);
+      transform: scale(0.97);
+      transition-duration: 110ms;
     }
   }
 
@@ -439,13 +479,68 @@
       background: var(--danger-hover);
     }
     &:active:not(:disabled) {
-      transform: scale(0.99);
+      transform: scale(0.97);
+      transition-duration: 110ms;
     }
     &:disabled {
       background: var(--surface-2);
       color: var(--faint);
       box-shadow: inset 0 0 0 1px var(--line);
     }
+  }
+
+  /* Course cards lift subtly on hover with a stronger border and shadow. The
+     class is opt-in so dense non-card panels stay quiet. */
+  .course-card {
+    transition:
+      transform 160ms var(--ease-out),
+      border-color 160ms ease,
+      box-shadow 160ms ease,
+      background-color 160ms ease;
+  }
+  .course-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--line-strong);
+    box-shadow: var(--panel-sheen), var(--shadow-pop);
+  }
+
+  /* Progress fills ease toward their new width so updates feel measured. */
+  .progress-fill,
+  [role="progressbar"] > * {
+    transition:
+      width 300ms var(--ease-out),
+      background-color 160ms ease;
+  }
+
+  /* Native checkboxes/radios pick up the accent and give a short press/pop
+     acknowledgement; SVG checkmarks can still opt into the shared tick-draw. */
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--accent);
+    transition: transform 110ms var(--ease-out);
+  }
+  input[type="checkbox"]:active:not(:disabled),
+  input[type="radio"]:active:not(:disabled) {
+    transform: scale(0.9);
+  }
+  input[type="checkbox"]:checked,
+  input[type="radio"]:checked,
+  .check-pop {
+    animation: check-pop 160ms var(--ease-out);
+  }
+
+  /* Native details disclosures fade/slide their body content in on open. */
+  details[open] > :not(summary) {
+    animation: details-in 160ms var(--ease-out) both;
+  }
+  .section-expand {
+    animation: details-in 160ms var(--ease-out) both;
+  }
+
+  /* Popover menus fade and scale in briefly from their anchor edge. */
+  [role="menu"] {
+    transform-origin: top right;
+    animation: menu-in 140ms var(--ease-out) both;
   }
 
   .chip {
@@ -593,6 +688,16 @@
      on its root. Note typography is sized in em units, so these classes scale
      the TOC, prose, examples, and takeaways together and cap the measure. */
   .reader-measure {
+    max-width: 68ch;
+  }
+  /* Wide reading width widens prose measure while the default stays normal
+     (68ch). The reader controls toggle html[data-reader-width]. */
+  html[data-reader-width="wide"] .reader-measure,
+  html[data-reader-width="wide"] .reader-paper .note-prose,
+  html[data-reader-width="wide"] .reader-paper .note-body {
+    max-width: 88ch;
+  }
+  html[data-reader-width="normal"] .reader-measure {
     max-width: 68ch;
   }
   /* Default reading size (M) sits in the 19-21px long-form sweet spot; L
@@ -1285,7 +1390,39 @@
     transform: scaleX(0);
   }
 }
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes details-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes check-pop {
+  0% {
+    transform: scale(0.88);
+  }
+  60% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
 
+/* Users who ask for less motion get the final state immediately. */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -1306,18 +1443,30 @@
   .tick-draw,
   .animate-bar,
   .skeleton,
-  .slideover-panel {
+  .slideover-panel,
+  [role="menu"],
+  details[open] > :not(summary),
+  .section-expand,
+  input[type="checkbox"]:checked,
+  input[type="radio"]:checked,
+  .check-pop {
     animation: none !important;
   }
   .skeleton {
     background-position: 50% 0;
   }
   .panel-hover:hover,
+  .course-card:hover,
   .btn-primary:hover:not(:disabled),
   .btn-primary:active:not(:disabled),
   .btn-ghost:active:not(:disabled),
+  .btn-quiet:active:not(:disabled),
   .btn-danger:active:not(:disabled),
   .btn-danger-ghost:active:not(:disabled),
+  button:active:not(:disabled),
+  [role="button"]:active:not([aria-disabled="true"]),
+  input[type="checkbox"]:active:not(:disabled),
+  input[type="radio"]:active:not(:disabled),
   /* Tailwind hover transforms from JSX settle flat; token-boundary matching
      keeps group-hover/state indicators (e.g. chevron rotation) intact. */
   [class^="hover:-translate"]:hover,
@@ -1340,6 +1489,68 @@
   }
 }
 
+/* In-app "Reduce motion" preference (html[data-reduce-motion="true"]):
+   mirror the OS media block so animations, transitions, and hover/press
+   transforms settle immediately without waiting for the OS setting. */
+html[data-reduce-motion="true"] {
+  scroll-behavior: auto;
+}
+html[data-reduce-motion="true"] *,
+html[data-reduce-motion="true"] *::before,
+html[data-reduce-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+html[data-reduce-motion="true"] .animate-rise,
+html[data-reduce-motion="true"] .animate-pop,
+html[data-reduce-motion="true"] .animate-nudge,
+html[data-reduce-motion="true"] .tick-draw,
+html[data-reduce-motion="true"] .animate-bar,
+html[data-reduce-motion="true"] .skeleton,
+html[data-reduce-motion="true"] .slideover-panel,
+html[data-reduce-motion="true"] [role="menu"],
+html[data-reduce-motion="true"] details[open] > :not(summary),
+html[data-reduce-motion="true"] .section-expand,
+html[data-reduce-motion="true"] input[type="checkbox"]:checked,
+html[data-reduce-motion="true"] input[type="radio"]:checked,
+html[data-reduce-motion="true"] .check-pop {
+  animation: none !important;
+}
+html[data-reduce-motion="true"] .skeleton {
+  background-position: 50% 0;
+}
+html[data-reduce-motion="true"] .panel-hover:hover,
+html[data-reduce-motion="true"] .course-card:hover,
+html[data-reduce-motion="true"] .btn-primary:hover:not(:disabled),
+html[data-reduce-motion="true"] .btn-primary:active:not(:disabled),
+html[data-reduce-motion="true"] .btn-ghost:active:not(:disabled),
+html[data-reduce-motion="true"] .btn-quiet:active:not(:disabled),
+html[data-reduce-motion="true"] .btn-danger:active:not(:disabled),
+html[data-reduce-motion="true"] .btn-danger-ghost:active:not(:disabled),
+html[data-reduce-motion="true"] button:active:not(:disabled),
+html[data-reduce-motion="true"] [role="button"]:active:not([aria-disabled="true"]),
+html[data-reduce-motion="true"] input[type="checkbox"]:active:not(:disabled),
+html[data-reduce-motion="true"] input[type="radio"]:active:not(:disabled),
+html[data-reduce-motion="true"] [class^="hover:-translate"]:hover,
+html[data-reduce-motion="true"] [class*=" hover:-translate"]:hover,
+html[data-reduce-motion="true"] [class^="hover:translate"]:hover,
+html[data-reduce-motion="true"] [class*=" hover:translate"]:hover,
+html[data-reduce-motion="true"] [class^="hover:scale"]:hover,
+html[data-reduce-motion="true"] [class*=" hover:scale"]:hover {
+  transform: none !important;
+}
+html[data-reduce-motion="true"] .tooltip::after {
+  transform: translate(-50%, 0) !important;
+  transition: none !important;
+}
+html[data-reduce-motion="true"] .cg-confetti-layer,
+html[data-reduce-motion="true"] .cg-confetti-piece {
+  display: none !important;
+  animation: none !important;
+}
+
 
 /* Collapsible Sources panel: keep the summary marker hidden and rotate the chevron. */
 summary.sources-toggle {
@@ -1358,4 +1569,7 @@ details.sources-panel[open] > summary .sources-chevron {
   .sources-chevron {
     transition: none;
   }
+}
+html[data-reduce-motion="true"] .sources-chevron {
+  transition: none;
 }

@@ -83,6 +83,41 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Loose shape of `DELETE /api/questions/{id}` because contracts may extend it. */
+interface DeleteQuestionResponse {
+  ok?: boolean;
+  affected_sessions?: number;
+}
+
+/**
+ * Extract the preserved active-session count from a delete-question response.
+ *
+ * Args:
+ *   response: Raw response body returned by `api.deleteQuestion`.
+ *
+ * Returns:
+ *   Positive count of affected active sessions, or 0 when unavailable/invalid.
+ */
+function affectedSessionCount(response: unknown): number {
+  if (!response || typeof response !== "object") return 0;
+  const value = (response as DeleteQuestionResponse).affected_sessions;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return 0;
+  return Math.floor(value);
+}
+
+/**
+ * Build the user-facing notice for active sessions preserved after deletion.
+ *
+ * Args:
+ *   count: Number of active sessions preserved from snapshots.
+ *
+ * Returns:
+ *   Notice with singular/plural wording.
+ */
+function preservedSessionsNotice(count: number): string {
+  return `${count} active ${count === 1 ? "session" : "sessions"} preserved from snapshot.`;
+}
+
 /** Recognize backend configuration/key/model failures actionable in Settings. */
 function isActionableConfigError(message: string): boolean {
   return /(gateway|api[\s_-]?key|key\/model|no key|model|settings)/i.test(message);
@@ -1157,9 +1192,41 @@ function QuestionCard({ question, index, onSave, onDelete }: QuestionCardProps) 
           )}
           {saving ? "Saving…" : "Save"}
         </button>
-        {deleteConfirm ? (
-          <span className="mt-4 inline-flex flex-wrap items-center gap-1.5">
-            <span className="text-roseink text-xs">Delete this question?</span>
+        {!deleteConfirm ? (
+          <button
+            type="button"
+            className="btn-danger-ghost mt-4 ml-auto"
+            onClick={() => setDeleteConfirm(true)}
+            disabled={busy}
+          >
+            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            Delete
+          </button>
+        ) : null}
+      </div>
+
+      {deleteConfirm ? (
+        <div
+          role="alert"
+          className="tint-amber flex flex-wrap items-start gap-3 rounded-lg border px-3 py-2.5 text-xs leading-relaxed"
+        >
+          <AlertTriangle
+            className="mt-0.5 h-4 w-4 shrink-0"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <p className="text-ink font-medium">Delete this question?</p>
+            <p className="text-ink2">
+              Existing submitted history is kept. Any active quiz sessions currently
+              referencing this question will remain reproducible from an immutable snapshot of
+              the question — active drafts are preserved rather than deleted.
+            </p>
+            <p className="text-muted">
+              The question will be removed from future quizzes and practice sessions.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               className="btn-danger-ghost"
@@ -1181,19 +1248,9 @@ function QuestionCard({ question, index, onSave, onDelete }: QuestionCardProps) 
             >
               Cancel
             </button>
-          </span>
-        ) : (
-          <button
-            type="button"
-            className="btn-danger-ghost mt-4 ml-auto"
-            onClick={() => setDeleteConfirm(true)}
-            disabled={busy}
-          >
-            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            Delete
-          </button>
-        )}
-      </div>
+          </div>
+        </div>
+      ) : null}
     </form>
   );
 }
@@ -1656,8 +1713,16 @@ export function CurationPanel({
   }
 
   async function handleDeleteQuestion(questionId: string) {
-    await api.deleteQuestion(questionId);
+    // Delete response is cast loosely because contracts may add
+    // `affected_sessions`; older servers omit it and remain valid.
+    const result = (await api.deleteQuestion(questionId)) as unknown;
+    const affectedSessions = affectedSessionCount(result);
     handleMutated("Question deleted");
+    if (affectedSessions > 0) {
+      // Surface preservation as a secondary info toast so existing success
+      // feedback remains unchanged while active-session impact is visible.
+      onToast?.(preservedSessionsNotice(affectedSessions), "info");
+    }
   }
 
   return createPortal(
@@ -1933,7 +1998,8 @@ export function CurationPanel({
 
                   <p className="text-faint text-xs leading-relaxed">
                     Multiple-choice answers must exactly match one of the options. Deleting a
-                    question also removes it from practice sessions that freeze it.
+                    question keeps submitted history and preserves active quiz sessions from
+                    immutable snapshots.
                   </p>
                 </>
               )}

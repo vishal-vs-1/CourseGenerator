@@ -45,18 +45,17 @@ export interface TopicNavProps {
 }
 
 /**
- * Render one curriculum row: reading-status indicator, title, active state,
- * and bookmark indicator only.
+ * Render one curriculum row: distinct completion/selection/unread status icon,
+ * title, optional practice-question count badge with explicit accessible
+ * label/tooltip, and a bookmark indicator only when bookmarked.
  */
 function TopicRow({
   topic,
-  index,
   isActive,
   bookmarks,
   onSelectTopic,
 }: {
   topic: TopicSummary;
-  index: number;
   isActive: boolean;
   bookmarks: Set<string>;
   onSelectTopic: (topicId: string) => void;
@@ -64,6 +63,8 @@ function TopicRow({
   const read = Boolean(topic.read ?? topic.manually_completed);
   const reading = topic.reading_status === "reading";
   const bookmarked = bookmarks.has(topic.id);
+  const questionCount = Math.min(Math.max(topic.total ?? 0, 0), 100);
+  const statusLabel = read ? "Read" : isActive ? "Current topic" : reading ? "Reading" : "Not started";
   return (
     <li>
       <button
@@ -75,22 +76,25 @@ function TopicRow({
         }`}
       >
         <span
-          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${
+          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
             read
               ? "bg-greenbg text-greenink"
-              : reading || isActive
+              : isActive
                 ? "bg-accent text-[color:var(--accent-contrast)]"
-                : "bg-surface2 text-muted"
+                : "border-line bg-surface text-muted border"
           }`}
-          title={read ? "Read" : reading ? "Reading" : "Not started"}
-          aria-hidden="true"
+          title={statusLabel}
+          aria-label={statusLabel}
+          role="img"
         >
           {read ? (
-            <Check className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+            <Check className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />
+          ) : isActive ? (
+            <Circle className="h-2.5 w-2.5 fill-current" strokeWidth={1.75} aria-hidden="true" />
           ) : reading ? (
-            <Circle className="h-2 w-2 fill-current" strokeWidth={1.75} />
+            <Circle className="h-2.5 w-2.5 fill-current opacity-60" strokeWidth={1.75} aria-hidden="true" />
           ) : (
-            index + 1
+            <Circle className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
           )}
         </span>
         <span className="min-w-0 flex-1">
@@ -103,6 +107,16 @@ function TopicRow({
             {topic.title}
           </span>
         </span>
+        {questionCount > 0 ? (
+          <span
+            className="bg-surface2 text-muted mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[10px] font-semibold tabular-nums"
+            role="img"
+            title={`${questionCount} practice question${questionCount === 1 ? "" : "s"}`}
+            aria-label={`${questionCount} practice question${questionCount === 1 ? "" : "s"}`}
+          >
+            {questionCount}
+          </span>
+        ) : null}
         {bookmarked ? (
           <span
             className="text-amberink mt-0.5 inline-flex shrink-0 items-center"
@@ -152,10 +166,6 @@ function TopicNav({
   const isGrouped = shouldGroupTopics(allTopics.length);
   const isFiltered =
     bookmarksOnly || topicQuery.trim().length > 0 || filteredTopics.length !== allTopics.length;
-  const indexById = useMemo(
-    () => new Map(allTopics.map((topic, index) => [topic.id, index])),
-    [allTopics],
-  );
   const groups = useMemo(() => groupTopics(allTopics, TOPIC_GROUP_SIZE), [allTopics]);
 
   const [collapsedGroups, setCollapsedGroups] = useState<Set<number>>(() =>
@@ -192,12 +202,10 @@ function TopicNav({
   }
 
   function renderRow(topic: TopicSummary) {
-    const index = indexById.get(topic.id) ?? allTopics.indexOf(topic);
     return (
       <TopicRow
         key={topic.id}
         topic={topic}
-        index={Math.max(0, index)}
         isActive={topic.id === activeTopicId}
         bookmarks={bookmarks}
         onSelectTopic={onSelectTopic}
@@ -329,21 +337,14 @@ export interface TopicSidebarProps extends TopicNavProps {
  * Returns:
  *   The desktop curriculum aside element.
  */
-export function TopicSidebar({
-  completedTopics,
-  totalTopics,
-  ...navProps
-}: TopicSidebarProps) {
+export function TopicSidebar(props: TopicSidebarProps) {
   return (
     <aside className="hidden lg:sticky lg:top-20 lg:block" aria-label="Curriculum">
       <div className="flex items-center justify-between gap-2">
         <p className="eyebrow">Curriculum</p>
-        <span className="text-muted text-xs font-medium tabular-nums">
-          {completedTopics}/{totalTopics} complete
-        </span>
       </div>
       <div className="mt-3">
-        <TopicNav {...navProps} />
+        <TopicNav {...props} />
       </div>
       <p className="text-faint mt-3 text-xs leading-relaxed">
         <span className="kbd">J</span> <span className="kbd">K</span> or{" "}
@@ -376,21 +377,12 @@ export interface TopicMobileDisclosureProps extends TopicNavProps {
  * Returns:
  *   A <details> panel containing the shared topic navigation.
  */
-export function TopicMobileDisclosure({
-  selectedIndex,
-  topicsCount,
-  completedTopics,
-  filteredCount,
-  ...navProps
-}: TopicMobileDisclosureProps) {
+export function TopicMobileDisclosure(props: TopicMobileDisclosureProps) {
   return (
     <details className="panel group mb-4 p-4 lg:hidden">
       <summary className="text-ink flex cursor-pointer items-center justify-between text-sm font-semibold">
-        <span>
-          Curriculum — {selectedIndex + 1} of {topicsCount}
-        </span>
-        <span className="text-muted flex items-center gap-2 text-xs font-medium tabular-nums">
-          {completedTopics} complete
+        <span>Curriculum</span>
+        <span className="text-muted flex items-center gap-2 text-xs font-medium">
           <ChevronDown
             className="h-4 w-4 transition-transform duration-200 group-open:rotate-180"
             strokeWidth={1.75}
@@ -399,8 +391,7 @@ export function TopicMobileDisclosure({
         </span>
       </summary>
       <div className="mt-3">
-        <p className="text-muted mb-2 text-xs tabular-nums">{filteredCount} shown</p>
-        <TopicNav {...navProps} />
+        <TopicNav {...props} />
       </div>
     </details>
   );

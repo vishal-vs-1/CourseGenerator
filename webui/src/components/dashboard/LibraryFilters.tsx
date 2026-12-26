@@ -1,19 +1,19 @@
 /* Dashboard library toolbar: filter tabs, folder chips, search, sort, view.
  *
  * Responsibilities:
- * - Render the All / In Progress / Completed / Favorites / Processing /
- *   Failed / Archived filter tabs with optional (screen-reader-hidden) counts.
+ * - Render the simple primary tabs All courses / In progress / Completed /
+ *   Archived, plus Processing/Failed only while relevant (non-zero count or
+ *   currently selected).
  * - Render folder filter chips only when at least one course has a folder.
- * - Provide the search box, sort select, Grid/List view toggle, and refresh
- *   button, keeping the existing accessible labels used by the dashboard.
+ * - Always show the local library search when courses exist (placeholder
+ *   "Search library…"), alongside sort, Grid/List toggle, and refresh.
  *
  * Boundaries:
  * - Purely presentational: all state lives in the dashboard page; this module
  *   only exports the shared option types/labels and the toolbar component.
  */
 
-import { Folder, LayoutGrid, List, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
-import { useState } from "react";
+import { Folder, LayoutGrid, List, RefreshCw, Search, X } from "lucide-react";
 
 import { Spinner } from "../ui";
 
@@ -22,7 +22,6 @@ export type LibraryTab =
   | "all"
   | "in_progress"
   | "completed"
-  | "favorites"
   | "processing"
   | "failed"
   | "archived";
@@ -41,17 +40,21 @@ export interface LibraryTabOption {
 
 /** Primary tabs always shown; Processing/Failed appear only when non-empty. */
 export const LIBRARY_TABS: readonly LibraryTabOption[] = [
-  { key: "all", label: "All" },
+  { key: "all", label: "All courses" },
   { key: "in_progress", label: "In progress" },
-  { key: "favorites", label: "Favorites" },
-  { key: "processing", label: "Processing" },
-  { key: "failed", label: "Failed" },
   { key: "completed", label: "Completed" },
   { key: "archived", label: "Archived" },
+  { key: "processing", label: "Processing" },
+  { key: "failed", label: "Failed" },
 ];
 
 /** Tabs visible by default in the simplified library toolbar. */
-export const PRIMARY_LIBRARY_TABS: readonly LibraryTab[] = ["all", "in_progress", "favorites"];
+export const PRIMARY_LIBRARY_TABS: readonly LibraryTab[] = [
+  "all",
+  "in_progress",
+  "completed",
+  "archived",
+];
 
 /**
  * Look up the human label for a filter tab.
@@ -60,10 +63,10 @@ export const PRIMARY_LIBRARY_TABS: readonly LibraryTab[] = ["all", "in_progress"
  *   tab: Filter tab key.
  *
  * Returns:
- *   Visible tab label (e.g. `"In Progress"`).
+ *   Visible tab label (e.g. `"In progress"`).
  */
 export function libraryTabLabel(tab: LibraryTab): string {
-  return LIBRARY_TABS.find((option) => option.key === tab)?.label ?? "All";
+  return LIBRARY_TABS.find((option) => option.key === tab)?.label ?? "All courses";
 }
 
 /** Props for {@link LibraryToolbar}. */
@@ -72,7 +75,7 @@ export interface LibraryToolbarProps {
   tab: LibraryTab;
   /** Change the active filter tab. */
   onTabChange: (tab: LibraryTab) => void;
-  /** Per-tab course counts (rendered aria-hidden inside each tab). */
+  /** Per-tab course counts (rendered aria-hidden inside attention tabs). */
   counts?: Record<LibraryTab, number>;
   /** Distinct non-null folders present in the loaded library. */
   folders: string[];
@@ -98,8 +101,6 @@ export interface LibraryToolbarProps {
   onRefresh: () => void;
   /** Disable refresh while the library has not loaded yet. */
   refreshDisabled?: boolean;
-  /** Small libraries hide the search field until the user asks for it. */
-  hideSearchUntilRequested?: boolean;
 }
 
 /**
@@ -127,9 +128,7 @@ export function LibraryToolbar({
   refreshing,
   onRefresh,
   refreshDisabled = false,
-  hideSearchUntilRequested = false,
 }: LibraryToolbarProps) {
-  const [showSearch, setShowSearch] = useState(Boolean(query));
   const chipBase =
     "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition";
   const visibleTabs = LIBRARY_TABS.filter((option) => {
@@ -139,8 +138,6 @@ export function LibraryToolbar({
     }
     return false;
   });
-  const searchVisible = !hideSearchUntilRequested || showSearch || Boolean(query);
-  const filterValue = tab === "archived" || tab === "completed" ? tab : "all";
   return (
     <>
       <div
@@ -165,7 +162,8 @@ export function LibraryToolbar({
               }`}
             >
               {option.label}
-              {typeof count === "number" && (option.key === "processing" || option.key === "failed") ? (
+              {typeof count === "number" &&
+              (option.key === "processing" || option.key === "failed") ? (
                 <span aria-hidden="true" className="text-xs tabular-nums opacity-70">
                   {count}
                 </span>
@@ -173,23 +171,6 @@ export function LibraryToolbar({
             </button>
           );
         })}
-        <label className="text-muted ml-1 inline-flex items-center gap-1 text-xs">
-          <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-          <span className="sr-only">Filter library</span>
-          <select
-            className="input !w-auto !py-1 text-xs"
-            aria-label="Filter library"
-            value={filterValue}
-            onChange={(event) => {
-              const value = event.target.value;
-              onTabChange(value === "archived" ? "archived" : value === "completed" ? "completed" : "all");
-            }}
-          >
-            <option value="all">Active</option>
-            <option value="completed">Completed</option>
-            <option value="archived">Archived</option>
-          </select>
-        </label>
       </div>
 
       {folders.length > 0 ? (
@@ -240,42 +221,30 @@ export function LibraryToolbar({
         role="search"
         aria-label="Course library toolbar"
       >
-        {searchVisible ? (
-          <div className="relative min-w-0 flex-1 basis-48 sm:max-w-xs">
-            <Search
-              className="text-faint pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
-              strokeWidth={1.7}
-              aria-hidden="true"
-            />
-            <input
-              className="input !h-9 !py-0 !pr-8 !pl-9 text-sm"
-              placeholder="Search courses…"
-              value={query}
-              onChange={(event) => onQueryChange(event.target.value)}
-              aria-label="Search courses"
-            />
-            {query ? (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => onQueryChange("")}
-                className="text-faint hover:bg-hover hover:text-ink absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 transition"
-              >
-                <X className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-        ) : (
-          <button
-            type="button"
-            className="btn-quiet !h-9 text-xs"
-            onClick={() => setShowSearch(true)}
-            aria-label="Search courses"
-          >
-            <Search className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            Search
-          </button>
-        )}
+        <div className="relative min-w-0 flex-1 basis-48 sm:max-w-xs">
+          <Search
+            className="text-faint pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
+            strokeWidth={1.7}
+            aria-hidden="true"
+          />
+          <input
+            className="input !h-9 !py-0 !pr-8 !pl-9 text-sm"
+            placeholder="Search library…"
+            value={query}
+            onChange={(event) => onQueryChange(event.target.value)}
+            aria-label="Search library"
+          />
+          {query ? (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => onQueryChange("")}
+              className="text-faint hover:bg-hover hover:text-ink absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 transition"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
         <select
           value={sort}
           onChange={(event) => onSortChange(event.target.value as SortKey)}

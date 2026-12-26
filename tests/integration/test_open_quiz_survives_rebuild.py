@@ -30,28 +30,32 @@ def _open_quiz(client: TestClient) -> tuple[str, list[str]]:
     return str(session["session_id"]), question_ids
 
 
-def test_missing_question_is_skipped(client: TestClient) -> None:
-    """The other questions still open and still get graded."""
+def test_missing_question_is_preserved_from_snapshot(client: TestClient) -> None:
+    """Deleted bank questions remain reproducible from the immutable session snapshot."""
     session_id, question_ids = _open_quiz(client)
     client.app.state.db.execute("DELETE FROM questions WHERE id = ?", (question_ids[0],))
 
     opened = client.get(f"/api/sessions/{session_id}")
     assert opened.status_code == 200
-    assert len(opened.json()["items"]) == 2
+    items = opened.json()["items"]
+    assert len(items) == 3
+    assert {item["question"]["id"] for item in items} == set(question_ids)
 
     graded = client.post(
         f"/api/sessions/{session_id}/results", json={"answers": {question_ids[1]: "a"}}
     )
     assert graded.status_code == 200
-    assert len(graded.json()["results"]) == 2
+    results = graded.json()["results"]
+    assert len(results) == 3
+    assert {item["question"]["id"] for item in results} == set(question_ids)
 
 
-def test_quiz_without_any_question_left_explains_itself(client: TestClient) -> None:
-    """When nothing is left the learner is told to start again."""
-    session_id, _question_ids = _open_quiz(client)
+def test_quiz_without_any_question_left_still_uses_snapshot(client: TestClient) -> None:
+    """Even an emptied bank cannot break an in-progress attempt."""
+    session_id, question_ids = _open_quiz(client)
     client.app.state.db.execute("DELETE FROM questions")
 
     response = client.get(f"/api/sessions/{session_id}")
 
-    assert response.status_code == 404
-    assert "start a new quiz" in response.json()["detail"]
+    assert response.status_code == 200
+    assert {item["question"]["id"] for item in response.json()["items"]} == set(question_ids)

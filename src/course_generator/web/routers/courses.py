@@ -102,6 +102,10 @@ def _detail_topic_json(topic: Any, progress_item: dict[str, Any], has_note: bool
         "weak": bool(progress_item.get("weak", False)),
         "topic_quiz_best_score": progress_item.get("topic_quiz_best_score"),
         "topic_quiz_latest_score": progress_item.get("topic_quiz_latest_score"),
+        "topic_quiz_best_correct": progress_item.get("topic_quiz_best_correct"),
+        "topic_quiz_best_total": progress_item.get("topic_quiz_best_total"),
+        "topic_quiz_latest_correct": progress_item.get("topic_quiz_latest_correct"),
+        "topic_quiz_latest_total": progress_item.get("topic_quiz_latest_total"),
         "topic_quiz_count": progress_item.get("topic_quiz_count", 0),
     }
 
@@ -361,7 +365,6 @@ def build_courses_router(container: AppContainer) -> APIRouter:
                 )
                 for topic in merged
             ],
-            "duplicate_topics": find_duplicate_topics(merged),
             "visual_enabled": course.visual_enabled,
             "visual_timing": course.visual_timing,
             "visual_height": course.visual_height,
@@ -372,6 +375,18 @@ def build_courses_router(container: AppContainer) -> APIRouter:
                 for batch in container.playlist_batches.list_for_course(course_id)
             ],
         }
+
+    @router.get("/api/courses/{course_id}/duplicate-topics")
+    def api_duplicate_topics(course_id: str) -> dict[str, Any]:
+        """On-demand duplicate-topic groups computed from titles and lesson content.
+
+        Loaded explicitly by the Materials review UI instead of riding along on
+        every polled course-detail response.
+        """
+        container.courses.get(course_id)
+        topics = container.course_topics.course_topics(course_id)
+        notes_by_topic = container.notes.list_for_course(course_id)
+        return {"groups": find_duplicate_topics(topics, notes=notes_by_topic)}
 
     @router.get("/api/courses/{course_id}/notes")
     def api_notes(course_id: str) -> dict[str, Any]:

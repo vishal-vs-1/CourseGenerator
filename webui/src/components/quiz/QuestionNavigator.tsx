@@ -79,15 +79,17 @@ export function QuestionNavigator({
     <div className="lg:sticky lg:top-20">
       <button
         type="button"
-        className="btn-ghost mb-2 w-full justify-between !py-2 text-xs lg:hidden"
+        className="btn-ghost mb-2 w-full justify-between gap-2 !py-2 text-xs lg:hidden"
         aria-expanded={mobileOpen}
         aria-controls="session-question-navigator"
         onClick={() => setMobileOpen((open) => !open)}
       >
-        <span>
+        <span className="whitespace-nowrap">
           Questions · {answeredCount}/{questions.length} answered
         </span>
-        <span className="text-muted">{mobileOpen ? "Hide" : "Show"}</span>
+        <span className="text-muted shrink-0 whitespace-nowrap">
+          {mobileOpen ? "Hide" : "Show"}
+        </span>
       </button>
 
       <aside
@@ -101,7 +103,7 @@ export function QuestionNavigator({
             each; compact padding + 11px labels keep "Remaining" inside its box. */}
         <dl className="mt-3 grid grid-cols-3 gap-1 text-center">
           <div className="border-line bg-surface2/60 min-w-0 rounded-md border px-1 py-1.5">
-            <dt className="text-faint text-[11px] leading-tight font-medium">
+            <dt className="text-faint text-[11px] leading-tight font-medium whitespace-nowrap">
               Answered
             </dt>
             <dd
@@ -112,7 +114,7 @@ export function QuestionNavigator({
             </dd>
           </div>
           <div className="border-line bg-surface2/60 min-w-0 rounded-md border px-1 py-1.5">
-            <dt className="text-faint text-[11px] leading-tight font-medium">
+            <dt className="text-faint text-[11px] leading-tight font-medium whitespace-nowrap">
               Remaining
             </dt>
             <dd
@@ -123,7 +125,7 @@ export function QuestionNavigator({
             </dd>
           </div>
           <div className="border-line bg-surface2/60 min-w-0 rounded-md border px-1 py-1.5">
-            <dt className="text-faint text-[11px] leading-tight font-medium">
+            <dt className="text-faint text-[11px] leading-tight font-medium whitespace-nowrap">
               Flagged
             </dt>
             <dd
@@ -186,7 +188,7 @@ export function QuestionNavigator({
         <div className="mt-3 flex flex-col gap-1.5">
           <button
             type="button"
-            className="btn-ghost w-full !py-2 text-xs"
+            className="btn-ghost w-full !py-2 text-xs whitespace-nowrap"
             disabled={nextUnanswered < 0}
             onClick={() => {
               onNextUnanswered();
@@ -197,7 +199,7 @@ export function QuestionNavigator({
           </button>
           <button
             type="button"
-            className="btn-primary w-full !py-2 text-xs"
+            className="btn-primary w-full !py-2 text-xs whitespace-nowrap"
             onClick={() => {
               onReviewSubmit();
               setMobileOpen(false);

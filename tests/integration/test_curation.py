@@ -250,6 +250,7 @@ def test_topic_rename_reorder_merge_and_delete(client: TestClient) -> None:
     )
     assert merge.status_code == 200
     assert merge.json()["topic_id"] == seeded["topic_id"]
+    assert merge.json()["merge_id"]
     remaining = topics.course_topics(course_id)
     assert [topic.id for topic in remaining] == [seeded["topic_id"]]
     merged_subtopics = {sub.text for sub in remaining[0].subtopics}
@@ -306,7 +307,9 @@ def test_question_patch_flag_delete_and_validation(client: TestClient) -> None:
     assert QuestionRepository(db).delete_for_topic(seeded["topic_id"], preserve_manual=True) == 0
     assert [q.id for q in QuestionRepository(db).list_for_course(course_id)] == [qid]
 
-    assert client.delete(f"/api/questions/{qid}").status_code == 200
+    deleted = client.delete(f"/api/questions/{qid}")
+    assert deleted.status_code == 200
+    assert deleted.json() == {"ok": True, "affected_sessions": 1}
     assert client.delete(f"/api/questions/{qid}").status_code == 404
     assert client.get(f"/api/courses/{course_id}/quiz").json()["questions"] == []
 

@@ -607,4 +607,115 @@ describe("SessionPage", () => {
     );
     expect(readSessionTimer(SESSION_ID)).toBeNull();
   });
+
+  it("freezes answer inputs, choice keys, and draft saves after expiry, then retries Submit now unchanged", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T12:00:00.000Z"));
+    const items = [makeItem("q1"), makeItem("q2")];
+    vi.mocked(api.getSession).mockResolvedValue(
+      makePayload(items, {
+        timer_expires_at: "2026-12-26T12:00:05.000Z",
+      }),
+    );
+    vi.mocked(api.submitResults)
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValueOnce({ results: [] });
+    await renderLoadedSession();
+
+    // Answer before expiry, then let the draft save settle.
+    fireEvent.click(screen.getByRole("radio", { name: /Option B/ }));
+    await flushPromises();
+    expect(api.saveDraft).toHaveBeenCalledWith(
+      SESSION_ID,
+      { q1: "Option B" },
+      { current_index: 0, flags: [] },
+    );
+    vi.mocked(api.saveDraft).mockClear();
+
+    await advanceTimers(5000);
+    expect(api.submitResults).toHaveBeenCalledTimes(1);
+    expect(api.submitResults).toHaveBeenCalledWith(SESSION_ID, { q1: "Option B" });
+    expect(screen.getByText("Answers are locked.")).toBeInTheDocument();
+
+    // Options, clear, and choice keys cannot change answers after expiry.
+    expect(screen.getByRole("radio", { name: /Option A/ })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Option B/ })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Option C/ })).toBeDisabled();
+    fireEvent.keyDown(window, { key: "1" });
+    expect(screen.getByText("1 of 2 answered")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Question actions"));
+    expect(screen.getByRole("button", { name: "Clear answer" })).toBeDisabled();
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    // Navigation and flags remain available, but no draft writes are queued.
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByText("2 of 2")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "2" });
+    expect(screen.getByText("1 of 2 answered")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Flag question" }));
+    expect(screen.getByRole("button", { name: "Unflag question" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await advanceTimers(1000);
+    expect(api.saveDraft).not.toHaveBeenCalled();
+
+    // Submit now retries with the same frozen answer set.
+    fireEvent.click(screen.getByRole("button", { name: "Submit now" }));
+    await flushPromises();
+    expect(api.submitResults).toHaveBeenCalledTimes(2);
+    expect(api.submitResults).toHaveBeenLastCalledWith(SESSION_ID, { q1: "Option B" });
+    expect(screen.getByText("Results route")).toBeInTheDocument();
+  });
+
+  it("locks inputs when the backend reports a locked draft snapshot", async () => {
+    const items = [makeItem("q1")];
+    vi.mocked(api.getSession).mockResolvedValue(makePayload(items));
+    vi.mocked(api.saveDraft).mockResolvedValueOnce({ ok: true, locked: true });
+    renderSession();
+    await screen.findByText("Prompt q1");
+
+    fireEvent.click(screen.getByRole("radio", { name: /Option A/ }));
+    expect(await screen.findByText("Answers are locked.")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Option A/ })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Option B/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Submit now" })).toBeEnabled();
+    expect(screen.getByText("1 of 1 answered")).toBeInTheDocument();
+
+    // Further clicks and choice keys cannot alter the locked answer.
+    fireEvent.click(screen.getByRole("radio", { name: /Option B/ }));
+    fireEvent.keyDown(window, { key: "2" });
+    expect(screen.getByRole("radio", { name: /Option A/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(api.submitResults).not.toHaveBeenCalled();
+  });
+
+  it("freezes a short-answer input and Check answer after timer expiry", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T12:00:00.000Z"));
+    writeSessionMode(SESSION_ID, "instant");
+    const items = [
+      makeItem("q1", { type: "short", options: [], answer: "Binary search" }),
+    ];
+    vi.mocked(api.getSession).mockResolvedValue(
+      makePayload(items, {
+        timer_expires_at: "2026-12-26T12:00:05.000Z",
+      }),
+    );
+    vi.mocked(api.submitResults).mockRejectedValueOnce(new Error("network down"));
+    await renderLoadedSession();
+
+    const input = screen.getByLabelText("Your answer");
+    fireEvent.change(input, { target: { value: "Binary" } });
+    await advanceTimers(5000);
+
+    expect(input).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Check answer" })).toBeDisabled();
+    expect(screen.getByText("1 of 1 answered")).toBeInTheDocument();
+    // A programmatic change after expiry is ignored as well.
+    fireEvent.change(input, { target: { value: "Binary search" } });
+    expect(input).toHaveValue("Binary");
+  });
 });

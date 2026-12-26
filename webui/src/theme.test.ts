@@ -7,6 +7,7 @@ import { COURSE_PALETTES } from "./courseTheme";
 import css from "./index.css?raw";
 
 const [lightCss, darkCss] = css.split('[data-theme="dark"] {', 2);
+const darkTokenBlock = darkCss.slice(0, darkCss.indexOf("}") + 1);
 
 /** Read one six-digit hex token such as `--ink` from a theme block. */
 function token(block: string, name: string): string {
@@ -48,6 +49,67 @@ describe.each([
     const ratio = contrast(token(block, "accent-contrast"), token(block, fill));
     expect(ratio).toBeGreaterThanOrEqual(4.5);
   });
+
+  // Success, error, and warning/status inks must stay readable when used as
+  // small text directly on any of the three page surfaces.
+  const semanticInks = [
+    "success",
+    "error",
+    "green-ink",
+    "rose-ink",
+    "amber-ink",
+    "sky-ink",
+    "violet-ink",
+    "cyan-ink",
+    "fuchsia-ink",
+  ];
+  it.each(semanticInks.flatMap((text) => surfaces.map((surface) => [text, surface])))(
+    "%s semantic ink is readable on %s",
+    (text, surface) => {
+      expect(contrast(token(block, text), token(block, surface))).toBeGreaterThanOrEqual(4.5);
+    },
+  );
+});
+
+describe("dark palette", () => {
+  // Warm neutral charcoal surfaces with an amber primary accent and dark
+  // button labels instead of the old cool blue-grey scheme.
+  const expected: Record<string, string> = {
+    canvas: "#121212",
+    surface: "#1c1c1c",
+    "surface-2": "#252525",
+    "surface-elevated": "#252525",
+    hover: "#2b2b2b",
+    line: "#363636",
+    ink: "#f4f2ee",
+    "ink-2": "#b8b5af",
+    muted: "#969696",
+    accent: "#f4ba65",
+    "accent-contrast": "#121212",
+    success: "#67d6a0",
+    error: "#f08080",
+    "sky-ink": "#92b7f5",
+    "violet-ink": "#b6a0f5",
+  };
+
+  it.each(Object.entries(expected))("sets --%s to %s", (name, value) => {
+    expect(token(darkTokenBlock, name)).toBe(value);
+  });
+
+  it("uses dark text on the amber primary button with AA contrast", () => {
+    const ratio = contrast(
+      token(darkTokenBlock, "accent-contrast"),
+      token(darkTokenBlock, "accent"),
+    );
+    expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("keeps the dark accent as a warm amber rather than blue", () => {
+    const accent = token(darkTokenBlock, "accent");
+    const red = parseInt(accent.slice(1, 3), 16);
+    const blue = parseInt(accent.slice(5, 7), 16);
+    expect(red).toBeGreaterThan(blue);
+  });
 });
 
 describe("course cover glyph contrast", () => {
@@ -58,10 +120,12 @@ describe("course cover glyph contrast", () => {
     ...COURSE_PALETTES.flatMap((palette, index) => [
       [`fallback ${index} from`, palette.from] as [string, string],
       [`fallback ${index} mid`, palette.mid] as [string, string],
+      [`fallback ${index} to`, palette.to] as [string, string],
     ]),
     ...COVER_PRESETS.flatMap((preset) => [
       [`preset ${preset.key} from`, preset.from] as [string, string],
       [`preset ${preset.key} mid`, preset.mid] as [string, string],
+      [`preset ${preset.key} to`, preset.to] as [string, string],
       [`preset ${preset.key} swatch`, preset.swatch] as [string, string],
     ]),
   ];
@@ -75,7 +139,22 @@ describe("course cover glyph contrast", () => {
     for (const preset of COVER_PRESETS) {
       expect(preset.swatch).toBe(preset.mid);
       expect(fallbackMids.has(preset.mid)).toBe(true);
+      expect(COURSE_PALETTES).toContainEqual({
+        from: preset.from,
+        mid: preset.mid,
+        to: preset.to,
+      });
     }
+  });
+
+  it("gives every fallback palette and preset a distinct identity mid", () => {
+    const fallbackMids = COURSE_PALETTES.map((palette) => palette.mid);
+    expect(new Set(fallbackMids).size).toBe(COURSE_PALETTES.length);
+    const presetMids = COVER_PRESETS.map((preset) => preset.mid);
+    expect(new Set(presetMids).size).toBe(COVER_PRESETS.length);
+    expect(new Set(COVER_PRESETS.map((preset) => preset.label)).size).toBe(
+      COVER_PRESETS.length,
+    );
   });
 });
 
@@ -90,13 +169,52 @@ describe("style contracts", () => {
     );
   });
 
+  it("supports normal and wide reader measures via html[data-reader-width]", () => {
+    expect(css).toMatch(
+      /html\[data-reader-width="wide"\]\s+\.reader-measure[\s\S]*?max-width:\s*88ch;/,
+    );
+    expect(css).toMatch(
+      /html\[data-reader-width="normal"\]\s+\.reader-measure\s*\{[^}]*max-width:\s*68ch;/s,
+    );
+  });
+
+  it("adds purposeful press, menu, detail, progress, card, and checkbox motion", () => {
+    expect(css).toMatch(/button:active:not\(:disabled\)[\s\S]*?transform:\s*scale\(0\.97\)/);
+    expect(css).toMatch(/\[role="button"\]:active[\s\S]*?transform:\s*scale\(0\.97\)/);
+    expect(css).toMatch(/\[role="menu"\]\s*\{[^}]*animation:\s*menu-in\s+140ms/s);
+    expect(css).toContain("@keyframes menu-in");
+    expect(css).toMatch(/details\[open\]\s*>\s*:not\(summary\)\s*\{[^}]*animation:\s*details-in\s+160ms/s);
+    expect(css).toMatch(/\.progress-fill,\s*\[role="progressbar"\]\s*>\s*\*\s*\{[^}]*width\s+300ms/s);
+    expect(css).toMatch(/\.course-card:hover\s*\{[^}]*transform:\s*translateY\(-2px\)/s);
+    expect(css).toMatch(/\.check-pop\s*\{[^}]*animation:\s*check-pop\s+160ms/s);
+    expect(css).toContain("white-space: nowrap;");
+  });
+
   it("disables hover transforms under prefers-reduced-motion", () => {
     const reduceBlock = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
     expect(reduceBlock).toMatch(/\.panel-hover:hover[\s\S]*transform:\s*none\s*!important/);
+    expect(reduceBlock).toMatch(/\.course-card:hover[\s\S]*transform:\s*none\s*!important/);
     expect(reduceBlock).toContain('[class*=" hover:-translate"]:hover');
     expect(reduceBlock).toContain('[class*=" hover:translate"]:hover');
     expect(reduceBlock).toContain('[class*=" hover:scale"]:hover');
     expect(reduceBlock).not.toContain('[class*="hover:scale"]');
     expect(reduceBlock).toMatch(/\.tooltip::after\s*\{[^}]*transform:\s*translate\(-50%,\s*0\)/s);
+    expect(reduceBlock).toMatch(
+      /\[role="menu"\][\s\S]*animation:\s*none\s*!important/,
+    );
+  });
+
+  it("mirrors reduced-motion rules for html[data-reduce-motion=\"true\"]", () => {
+    const attrIndex = css.indexOf('html[data-reduce-motion="true"]');
+    expect(attrIndex).toBeGreaterThan(-1);
+    const attrBlock = css.slice(attrIndex);
+    expect(attrBlock).toMatch(
+      /html\[data-reduce-motion="true"\]\s+\*,\s*html\[data-reduce-motion="true"\]\s+\*::before[\s\S]*animation-duration:\s*0\.01ms\s*!important/,
+    );
+    expect(attrBlock).toContain("transition-duration: 0.01ms !important;");
+    expect(attrBlock).toContain("animation: none !important;");
+    expect(attrBlock).toContain("transform: none !important;");
+    expect(attrBlock).toContain('html[data-reduce-motion="true"] .course-card:hover');
+    expect(attrBlock).toContain('html[data-reduce-motion="true"] [class*=" hover:scale"]:hover');
   });
 });

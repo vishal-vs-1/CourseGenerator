@@ -60,16 +60,45 @@ function renderCard(props: MaterialCardProps) {
 }
 
 describe("MaterialCard source list", () => {
-  it("renders a ready source list with type metadata and no completed progress bar", () => {
+  it("renders a ready source list with a quiet check icon instead of Done noise", () => {
     renderCard(makeProps());
     expect(screen.getByRole("heading", { name: "Sources" })).toBeInTheDocument();
     expect(screen.getByText("1 ready")).toBeInTheDocument();
     expect(screen.getByText("Intro video")).toBeInTheDocument();
-    expect(screen.getByText("done")).toBeInTheDocument();
+    expect(screen.queryByText("done")).not.toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Ready" })).toBeInTheDocument();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
     const title = screen.getByText("Intro video");
     expect(title).toHaveAttribute("tabindex", "0");
     expect(title).toHaveAttribute("title", "Intro video");
+  });
+
+  it("keeps status labels for processing sources and failed warnings with Retry", () => {
+    const processing = {
+      ...SOURCE,
+      id: "src2",
+      title: "Processing video",
+      job: { ...SOURCE.job!, state: "extracted", error: null },
+    };
+    const dead = {
+      ...SOURCE,
+      id: "src3",
+      title: "Broken video",
+      job: { ...SOURCE.job!, state: "dead", error: "HTTP 403" },
+    };
+    renderCard(
+      makeProps({
+        sources: [processing, dead],
+        visibleSources: [processing, dead],
+        totalSources: 3,
+        doneCount: 1,
+        deadCount: 1,
+      }),
+    );
+    expect(screen.getByText("transcribed")).toBeInTheDocument();
+    expect(screen.getByText("failed")).toBeInTheDocument();
+    expect(screen.queryByText("done")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it("shows failed counts, retry, and error inline", () => {
@@ -89,6 +118,8 @@ describe("MaterialCard source list", () => {
     expect(screen.getByRole("button", { name: "Retry 1 failed source" })).toBeInTheDocument();
     expect(screen.getAllByText("HTTP 403").length).toBeGreaterThan(0);
     expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    // Retry stays scoped to the failed row only.
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it("paginates long lists and supports row selection and row actions", () => {

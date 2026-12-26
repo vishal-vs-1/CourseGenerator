@@ -1,12 +1,12 @@
 /* Build-stage stepper shared by the course Generate dialog and BuildDock.
  * Clearly presents AI-generation progress: an overall percent or
  * indeterminate "Working…" state, "Currently working on" stage copy,
- * elapsed/estimated remaining time in mm:ss (ETA hidden when null), failed/
- * skipped item counts when positive, and per-stage check/current/pending
- * states with counters.
+ * locally-ticked elapsed time, current-stage ETA in short human units (hidden
+ * when null), failed/skipped item counts when positive, and per-stage
+ * check/current/pending states with counters.
  *
  * Boundaries: presentational only; reads a BuildProgress snapshot and runs a
- * local 1s ticker solely for the timestamp-based elapsed fallback. */
+ * local 1s ticker from `started_at` while a build is running. */
 
 import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
@@ -19,6 +19,7 @@ import {
   formatBuildItemCounts,
   formatBuildPercent,
   formatMmSs,
+  formatShortEstimate,
 } from "./course/buildProgressFormat";
 import { ProgressBar, Spinner } from "./ui";
 import type { BuildProgress } from "../types";
@@ -28,6 +29,8 @@ interface BuildStepperProps {
   progress: BuildProgress | null;
   /** Compact spacing used by the status strip and floating dock. */
   compact?: boolean;
+  /** Render the current-stage ETA row (dock shows it in its own header instead). */
+  showEta?: boolean;
 }
 
 /**
@@ -36,27 +39,30 @@ interface BuildStepperProps {
  * Args:
  *   progress: Latest BuildProgress snapshot, or null.
  *   compact: Use tighter spacing/typography (dock and status strip).
+ *   showEta: Whether to render the current-stage ETA in the timing row.
  *
  * Returns:
  *   The stepper block, or null when no progress snapshot exists.
  */
-export function BuildStepper({ progress, compact = false }: BuildStepperProps) {
+export function BuildStepper({
+  progress,
+  compact = false,
+  showEta = true,
+}: BuildStepperProps) {
   const [now, setNow] = useState(() => Date.now());
   const running = progress?.status === "running";
   const failed = progress?.status === "failed";
+  const startedAt = progress?.started_at ?? null;
+  const hasStartTimestamp = startedAt !== null && !Number.isNaN(Date.parse(startedAt));
 
-  // Tick only while running and only needed for snapshots that omit
-  // elapsed_seconds; SSE snapshots with server elapsed still refresh on frames.
-  const usesTimestampFallback =
-    running &&
-    progress !== null &&
-    progress !== undefined &&
-    typeof progress.elapsed_seconds !== "number";
+  // Tick locally for the whole run so elapsed keeps moving even when a long
+  // operation produces no new snapshots; reset when a fresh run starts.
   useEffect(() => {
-    if (!usesTimestampFallback) return;
+    if (!running || !hasStartTimestamp) return;
+    setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [usesTimestampFallback]);
+  }, [running, hasStartTimestamp, startedAt]);
 
   if (!progress) return null;
 
@@ -72,7 +78,7 @@ export function BuildStepper({ progress, compact = false }: BuildStepperProps) {
       ? progress.message
       : stageLabel ?? progress.message ?? "Working…";
   const elapsed = formatMmSs(buildElapsedSeconds(progress, now));
-  const eta = formatMmSs(buildEtaSeconds(progress));
+  const eta = formatShortEstimate(buildEtaSeconds(progress));
   const itemCounts = formatBuildItemCounts(progress);
   const percentLabel = formatBuildPercent(progress);
   const currentLabel = running
@@ -116,11 +122,11 @@ export function BuildStepper({ progress, compact = false }: BuildStepperProps) {
       )}
       <div className="text-muted flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums">
         <span title="Elapsed time since the build started">Elapsed {elapsed ?? "--:--"}</span>
-        {running && eta ? (
+        {showEta && running && eta ? (
           <>
             <span aria-hidden="true">·</span>
-            <span title="Estimated time remaining in the current stage">
-              Est. remaining {eta}
+            <span title="Estimated time remaining in the current stage (not the whole build)">
+              Current stage · {eta} remaining
             </span>
           </>
         ) : null}

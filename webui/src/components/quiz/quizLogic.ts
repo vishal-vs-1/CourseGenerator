@@ -31,9 +31,8 @@ import type {
 export type PracticeMode = "exam" | "instant";
 
 /** Self-paced question pools offered by the practice builder. */
-export type PracticePoolMode = "all" | "missed" | "unseen";
+export type PracticePoolMode = "all" | "missed" | "unseen" | "weak";
 
-/** Session length choices: quick 10, standard 20, or every eligible question. */
 /** Session length: 0 means all eligible; positive values are 1-100 custom. */
 export type PracticeSize = number;
 
@@ -45,7 +44,18 @@ export interface SavedPractice {
   feedback: PracticeMode;
   /** Whether new sessions started from this builder get a countdown timer. */
   timed: boolean;
+  /** Whether new sessions shuffle question order. */
+  shuffleQuestions: boolean;
+  /** Whether new sessions shuffle answer-option order. */
+  shuffleAnswers: boolean;
 }
+
+/** Sentinel topic id used by the practice builder for unassigned questions. */
+export const UNASSIGNED_TOPIC_ID = "__unassigned__";
+
+/** Inclusive bounds for a custom session question count. */
+export const MIN_CUSTOM_QUESTIONS = 1;
+export const MAX_CUSTOM_QUESTIONS = 100;
 
 /** Topics below this latest-attempt accuracy are treated as weak. */
 export const WEAK_TOPIC_ACCURACY_THRESHOLD = 90;
@@ -422,7 +432,79 @@ export function practiceStorageKey(courseId: string): string {
 
 /** Narrow an untrusted value to a valid practice pool mode. */
 function isPracticePoolMode(value: unknown): value is PracticePoolMode {
-  return value === "all" || value === "missed" || value === "unseen";
+  return value === "all" || value === "missed" || value === "unseen" || value === "weak";
+}
+
+/**
+ * Clamp a question-count value into the supported 1-100 range.
+ *
+ * Args:
+ *   value: Numeric custom count or preset.
+ *
+ * Returns:
+ *   Rounded integer in [1, 100], falling back to 1 for non-finite input.
+ */
+export function clampQuestionCount(value: number): number {
+  if (!Number.isFinite(value)) return MIN_CUSTOM_QUESTIONS;
+  return Math.max(
+    MIN_CUSTOM_QUESTIONS,
+    Math.min(MAX_CUSTOM_QUESTIONS, Math.round(value)),
+  );
+}
+
+/**
+ * Parse a custom question-count field without coercing an empty draft to 1.
+ *
+ * Args:
+ *   raw: Raw input value while the learner is typing.
+ *
+ * Returns:
+ *   Clamped 1-100 count, or null when the field is empty, zero, negative, or
+ *   not a finite number so the Start action can stay disabled.
+ */
+export function parseCustomQuestionCount(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value < MIN_CUSTOM_QUESTIONS) return null;
+  return clampQuestionCount(value);
+}
+
+/**
+ * Normalize a custom count field on blur or submit.
+ *
+ * Args:
+ *   raw: Raw input value.
+ *
+ * Returns:
+ *   String form of the clamped 1-100 count (blank/invalid becomes "1").
+ */
+export function normalizeCustomQuestionInput(raw: string): string {
+  return String(parseCustomQuestionCount(raw) ?? MIN_CUSTOM_QUESTIONS);
+}
+
+/**
+ * Resolve the topic ids sent to session creation.
+ *
+ * Selecting every topic (including the Unassigned pseudo-topic when present)
+ * sends an empty list so the server uses the full pool; any narrower selection
+ * sends explicit ids, including "__unassigned__" when checked.
+ *
+ * Args:
+ *   selectedTopicIds: Topic ids checked in the builder.
+ *   allTopicIds: Every topic id available in the builder.
+ *
+ * Returns:
+ *   Empty array for all-selected, otherwise the selected ids in entry order.
+ */
+export function sessionTopicIds(
+  selectedTopicIds: ReadonlySet<string>,
+  allTopicIds: readonly string[],
+): string[] {
+  if (allTopicIds.length > 0 && allTopicIds.every((id) => selectedTopicIds.has(id))) {
+    return [];
+  }
+  return [...selectedTopicIds];
 }
 
 /** Narrow an untrusted value to a valid practice session size. */
@@ -471,6 +553,9 @@ export function parseSavedPractice(
       feedback: parsed.feedback === "instant" ? "instant" : "exam",
       // Older saved configs omitted the timer flag; default them to untimed.
       timed: parsed.timed === true,
+      // Older saved configs omitted shuffle options; default both on like new sessions.
+      shuffleQuestions: parsed.shuffleQuestions !== false,
+      shuffleAnswers: parsed.shuffleAnswers !== false,
     };
   } catch {
     // Malformed JSON: ignore the stale entry and use fresh defaults.
@@ -494,6 +579,8 @@ export function serializeSavedPractice(practice: SavedPractice): string {
     topicIds: practice.topicIds,
     feedback: practice.feedback,
     timed: practice.timed === true,
+    shuffleQuestions: practice.shuffleQuestions === true,
+    shuffleAnswers: practice.shuffleAnswers === true,
   } satisfies SavedPractice);
 }
 

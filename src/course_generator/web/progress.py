@@ -8,7 +8,7 @@ progress endpoints.
 Four independent measurements are kept separate:
 - Reading: topics manually marked read / total topics.
 - Coverage: unique attempted questions / total questions.
-- Accuracy: latest-correct answers / attempted questions (unseen never lowers it).
+- Accuracy: cumulative correct attempts / total submitted attempts.
 - Mastery: currently mastered questions / total questions.
 
 Boundaries:
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import math
+import sqlite3
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -34,6 +35,7 @@ COURSE_LEARNING_STAT_FIELDS: tuple[str, ...] = (
     "questions_mastered",
     "questions_seen",
     "questions_missed",
+    "unassigned_questions",
     "mastery_pct",
     "read_topics",
     "mastered_topics",
@@ -51,6 +53,8 @@ COURSE_LEARNING_STAT_FIELDS: tuple[str, ...] = (
     "sessions_submitted",
     "has_draft_session",
     "last_studied_at",
+    "last_studied_topic_id",
+    "last_studied_topic_title",
     "remaining_read_minutes",
     "best_score",
 )
@@ -212,9 +216,87 @@ def classify_session_scope(
     return result
 
 
-def _accuracy_pct(mastered: int, seen: int) -> int | None:
-    """Latest-correct percentage out of attempted questions (None if unseen)."""
-    return round(100 * mastered / seen) if seen else None
+def _accuracy_pct(correct: int, total: int) -> int | None:
+    """Attempt-based accuracy percentage (None when there are no attempts)."""
+    return round(100 * correct / total) if total else None
+
+
+def _has_draft_activity(row: Mapping[str, Any]) -> bool:
+    """True when an unsubmitted session has meaningful resumable activity.
+
+    Answers, flagged questions, navigator movement, and a persisted timer all
+    count so flag-only, navigation-only, and timed sessions stay resumable.
+    """
+    answers = row.get("draft_answers")
+    if isinstance(answers, Mapping) and any(str(value or "").strip() for value in answers.values()):
+        return True
+    flags = row.get("flags")
+    if isinstance(flags, (list, tuple, set)):
+        if any(str(flag).strip() for flag in flags):
+            return True
+    elif flags:
+        return True
+    raw_flags = row.get("flags_json")
+    if isinstance(raw_flags, str) and raw_flags.strip():
+        try:
+            parsed_flags = json.loads(raw_flags)
+        except ValueError:
+            parsed_flags = None
+        if isinstance(parsed_flags, list) and any(str(flag).strip() for flag in parsed_flags):
+            return True
+    try:
+        current_index = int(row.get("current_index") or 0)
+    except (TypeError, ValueError):
+        current_index = 0
+    if current_index > 0:
+        return True
+    expires = row.get("timer_expires_at")
+    return bool(str(expires).strip()) if expires is not None else False
+
+
+def _last_interacted_at(container: AppContainer, row: Mapping[str, Any]) -> str | None:
+    """Best-effort session ``last_interacted_at`` from enriched or raw rows."""
+    if "last_interacted_at" in row:
+        value = row.get("last_interacted_at")
+        return str(value) if value else None
+    try:
+        stored = container.db.query_one(
+            "SELECT last_interacted_at FROM quiz_sessions WHERE id = ?", (row["id"],)
+        )
+    except sqlite3.OperationalError:
+        # Older databases without migration 028 simply have no interaction stamp.
+        return None
+    if stored is None:
+        return None
+    value = stored["last_interacted_at"]
+    return str(value) if value else None
+
+
+def _last_studied_topic(
+    topics: Sequence[Any],
+    progress_by_topic: Mapping[str, Mapping[str, Any]],
+) -> tuple[str | None, str | None, str | None]:
+    """Latest viewed/completed topic id, title, and timestamp (deterministic).
+
+    Topics are scanned in outline order so equal timestamps resolve to the
+    earliest topic position instead of depending on dict/query ordering.
+    """
+    best_id: str | None = None
+    best_title: str | None = None
+    best_stamp: str | None = None
+    for topic in topics:
+        item = progress_by_topic.get(topic.id, {})
+        stamps = [
+            str(stamp) for stamp in (item.get("last_viewed_at"), item.get("completed_at")) if stamp
+        ]
+        if not stamps:
+            continue
+        stamp = max(stamps)
+        if best_stamp is None or stamp > best_stamp:
+            best_stamp = stamp
+            best_id = topic.id
+            best_title = topic.title
+    return best_id, best_title, best_stamp
 
 
 def _course_metrics(
@@ -257,9 +339,10 @@ def topic_status_data(
     independent from quiz mastery. Opening a topic records first/last-viewed
     timestamps and a "reading" state but does not make the course in-progress;
     only reading completion or answering questions does. Topic accuracy divides
-    by attempted questions, so unseen questions never lower it. A topic is weak
-    only with at least one currently missed question and attempted accuracy
-    below the configured threshold.
+    cumulative correct attempts by total submitted attempts, while coverage
+    stays unique attempted questions / total questions. A topic is weak only
+    with at least one currently missed question and attempt accuracy below the
+    configured threshold.
     """
     topics = container.course_topics.course_topics(course_id)
     question_list = container.questions.list_for_course(course_id)
@@ -282,6 +365,7 @@ def topic_status_data(
         total = len(topic_questions)
         seen = 0
         mastered = 0
+        correct_attempts = 0
         wrong_attempts = 0
         practiced_stamps: list[str] = []
         for question in topic_questions:
@@ -289,6 +373,7 @@ def topic_status_data(
             if details is None:
                 continue
             times_seen = int(details["times_seen"])
+            correct_attempts += int(details.get("correct", 0))
             wrong_attempts += int(details["wrong"])
             if times_seen > 0:
                 seen += 1
@@ -302,7 +387,7 @@ def topic_status_data(
         completed_at = completion_stamps.get(topic.id)
         last_practiced_at = max(practiced_stamps) if practiced_stamps else None
         missed = seen - mastered
-        accuracy = _accuracy_pct(mastered, seen)
+        accuracy = _accuracy_pct(correct_attempts, correct_attempts + wrong_attempts)
         reading_status = "read" if read else ("reading" if viewed else "not_started")
         if read:
             status = "complete"
@@ -377,34 +462,58 @@ def fully_mastered_topic_ids(container: AppContainer, course_id: str) -> set[str
 def _learning_totals(
     question_list: Sequence[Any],
     mastery: Mapping[str, tuple[bool, int]],
+    attempt_stats: Mapping[str, tuple[int, int, int]] | None = None,
 ) -> dict[str, Any]:
-    """Course-wide latest-attempt mastery counts and percentages.
+    """Course-wide latest-attempt mastery and attempt-based accuracy.
 
     Args:
         question_list: All existing questions in the course bank.
         mastery: Question id -> (last_ok, times_seen) from latest attempts.
+        attempt_stats: Question id -> (times_seen, correct, wrong) cumulative
+            attempt counters; omitted in legacy two-argument callers.
 
     Returns:
         Course learning fields: question_count, questions_mastered,
-        questions_seen, questions_missed, mastery_pct, coverage_pct, accuracy_pct.
+        questions_seen, questions_missed, unassigned_questions, mastery_pct,
+        coverage_pct, accuracy_pct.
     """
     question_count = len(question_list)
     seen = 0
     mastered = 0
+    correct_attempts = 0
+    wrong_attempts = 0
+    unassigned_total = 0
+    unassigned_answered = 0
+    unassigned_missed = 0
+    stats = attempt_stats or {}
     for question in question_list:
         last_ok, times_seen = mastery.get(question.id, (False, 0))
         if times_seen > 0:
             seen += 1
             if last_ok:
                 mastered += 1
+        _seen, correct, wrong = stats.get(question.id, (0, 0, 0))
+        correct_attempts += int(correct)
+        wrong_attempts += int(wrong)
+        if question.topic_id is None:
+            unassigned_total += 1
+            if times_seen > 0:
+                unassigned_answered += 1
+                if not last_ok:
+                    unassigned_missed += 1
     return {
         "question_count": question_count,
         "questions_mastered": mastered,
         "questions_seen": seen,
         "questions_missed": seen - mastered,
+        "unassigned_questions": {
+            "total": unassigned_total,
+            "answered": unassigned_answered,
+            "missed": unassigned_missed,
+        },
         "mastery_pct": round(100 * mastered / question_count) if question_count else None,
         "coverage_pct": round(100 * seen / question_count) if question_count else None,
-        "accuracy_pct": _accuracy_pct(mastered, seen),
+        "accuracy_pct": _accuracy_pct(correct_attempts, correct_attempts + wrong_attempts),
     }
 
 
@@ -472,6 +581,8 @@ def _snapshot_metrics(
 def _record_session_score(
     scope: Mapping[str, Any],
     score: int,
+    correct: int,
+    total: int,
     full_scores: list[int],
     mixed_scores: list[int],
     topic_quiz: dict[str, dict[str, Any]],
@@ -479,7 +590,8 @@ def _record_session_score(
     """Bucket one submitted score into its scope-aware aggregate.
 
     Rows arrive newest-submission-first, so the first single-topic score
-    recorded for a topic is its latest score.
+    recorded for a topic is its latest score; ``best_*`` tracks the session
+    with the highest score (latest wins ties) together with its raw counts.
     """
     kind = scope["scope_kind"]
     if kind == "full_course":
@@ -499,10 +611,17 @@ def _record_session_score(
                 "topic_quiz_best_score": score,
                 "topic_quiz_latest_score": score,
                 "topic_quiz_count": 1,
+                "topic_quiz_latest_correct": correct,
+                "topic_quiz_latest_total": total,
+                "topic_quiz_best_correct": correct,
+                "topic_quiz_best_total": total,
             }
         else:
-            bucket["topic_quiz_best_score"] = max(int(bucket["topic_quiz_best_score"]), score)
             bucket["topic_quiz_count"] = int(bucket["topic_quiz_count"]) + 1
+            if score > int(bucket["topic_quiz_best_score"]):
+                bucket["topic_quiz_best_score"] = score
+                bucket["topic_quiz_best_correct"] = correct
+                bucket["topic_quiz_best_total"] = total
 
 
 def _session_analytics(
@@ -522,6 +641,9 @@ def _session_analytics(
     Submitted sessions carrying a result snapshot are scored from that
     snapshot; legacy rows fall back to grading stored answers against current
     bank questions. Persisted scope classification is honored when present.
+    Unsubmitted rows count as drafts when answers, flags, navigator index, or a
+    timer are present; ``last_studied_at`` uses topic views/completions plus
+    submitted/interaction stamps, never an abandoned session's creation alone.
     """
     question_by_id = {question.id: question for question in question_list}
     question_count = len(question_list)
@@ -543,16 +665,20 @@ def _session_analytics(
     studied_stamps: list[str] = []
     last_viewed = container.course_topics.last_viewed_at(course_id)
     if last_viewed:
-        studied_stamps.append(last_viewed)
+        studied_stamps.append(str(last_viewed))
+    for completed in container.course_topics.completion_timestamps(course_id).values():
+        if completed:
+            studied_stamps.append(str(completed))
     for row in rows:
         submitted = bool(row["submitted"])
-        if not submitted and bool(row["draft_answers"]):
+        draft_activity = _has_draft_activity(row) if not submitted else False
+        if draft_activity:
             has_draft_session = True
-        stamp = (
-            row["submitted_at"] if submitted and row.get("submitted_at") else row.get("created_at")
-        )
-        if stamp:
-            studied_stamps.append(str(stamp))
+        last_interacted = _last_interacted_at(container, row)
+        if submitted and row.get("submitted_at"):
+            studied_stamps.append(str(row["submitted_at"]))
+        if last_interacted:
+            studied_stamps.append(last_interacted)
         if not include_history and not submitted:
             continue
         snapshot = _snapshot_results(container, row) if submitted else []
@@ -577,7 +703,9 @@ def _session_analytics(
             if qids:
                 score = round(100 * correct / len(qids))
                 sessions_submitted += 1
-                _record_session_score(scope, score, full_scores, mixed_scores, topic_quiz)
+                _record_session_score(
+                    scope, score, correct, len(qids), full_scores, mixed_scores, topic_quiz
+                )
         else:
             qids = [qid for qid in row["question_ids"] if qid in question_by_id]
             scope = classify_session_scope(
@@ -596,14 +724,16 @@ def _session_analytics(
                 )
                 score = round(100 * correct / len(qids))
                 sessions_submitted += 1
-                _record_session_score(scope, score, full_scores, mixed_scores, topic_quiz)
+                _record_session_score(
+                    scope, score, correct, len(qids), full_scores, mixed_scores, topic_quiz
+                )
             elif not submitted:
                 source_answers = row["draft_answers"]
                 answered = sum(1 for qid in qids if str(source_answers.get(qid, "")).strip())
         if not include_history:
             continue
         if not submitted:
-            if answered == 0:
+            if not draft_activity:
                 continue
         elif not snapshot:
             source_answers = row["answers"]
@@ -612,12 +742,14 @@ def _session_analytics(
             {
                 "id": row["id"],
                 "created_at": row["created_at"],
+                "started_at": row["created_at"],
+                "last_interacted_at": last_interacted,
                 "submitted_at": row["submitted_at"],
                 "submitted": submitted,
                 "answered": answered,
                 "total": len(qids),
                 "score": score,
-                "has_draft": bool(row["draft_answers"]),
+                "has_draft": draft_activity if not submitted else bool(row["draft_answers"]),
                 "scope_kind": scope["scope_kind"],
                 "scope_label": scope["scope_label"],
                 "topic_ids": list(scope["topic_ids"]),
@@ -693,8 +825,9 @@ def course_progress(
     """Learner progress, scope-aware quiz stats, and session history.
 
     Returned sessions preserve newest-first ordering; submitted history is
-    capped at 12 entries while unsubmitted drafts with progress stay included
-    so an existing draft is always resumable above new practice setup.
+    capped at 12 entries while meaningful unsubmitted drafts (answers, flags,
+    navigation, or timers) stay included so an existing draft is always
+    resumable above new practice setup.
     ``precomputed`` accepts an already-computed ``topic_status_data`` tuple
     so callers such as course detail avoid deriving topic statuses twice;
     ``notes_by_topic`` likewise reuses notes already loaded for that payload.
@@ -711,12 +844,18 @@ def course_progress(
         container, course_id, question_list, topic_titles, include_history=True
     )
     topic_quiz: dict[str, dict[str, Any]] = analytics["topic_quiz"]
+    attempt_stats = container.questions.stats_for_course(course_id)
     stats = {
-        **_learning_totals(question_list, mastery),
+        **_learning_totals(question_list, mastery, attempt_stats),
         **_course_metrics(progress_by_topic),
         **analytics["session_stats"],
     }
     stats["last_studied_at"] = analytics["last_studied_at"]
+    last_topic_id, last_topic_title, _last_topic_stamp = _last_studied_topic(
+        topics, progress_by_topic
+    )
+    stats["last_studied_topic_id"] = last_topic_id
+    stats["last_studied_topic_title"] = last_topic_title
     stats["remaining_read_minutes"] = _remaining_read_minutes(
         container, course_id, progress_by_topic, notes_by_topic
     )
@@ -754,6 +893,10 @@ def course_progress(
                         "topic_quiz_best_score": None,
                         "topic_quiz_latest_score": None,
                         "topic_quiz_count": 0,
+                        "topic_quiz_latest_correct": None,
+                        "topic_quiz_latest_total": None,
+                        "topic_quiz_best_correct": None,
+                        "topic_quiz_best_total": None,
                     },
                 ),
             }
@@ -776,12 +919,18 @@ def course_summary(container: AppContainer, course_id: str) -> dict[str, Any]:
     analytics = _session_analytics(
         container, course_id, question_list, topic_titles, include_history=False
     )
+    attempt_stats = container.questions.stats_for_course(course_id)
     stats = {
-        **_learning_totals(question_list, mastery),
+        **_learning_totals(question_list, mastery, attempt_stats),
         **_course_metrics(progress_by_topic),
         **analytics["session_stats"],
     }
     stats["last_studied_at"] = analytics["last_studied_at"]
+    last_topic_id, last_topic_title, _last_topic_stamp = _last_studied_topic(
+        topics, progress_by_topic
+    )
+    stats["last_studied_topic_id"] = last_topic_id
+    stats["last_studied_topic_title"] = last_topic_title
     stats["remaining_read_minutes"] = _remaining_read_minutes(
         container, course_id, progress_by_topic
     )

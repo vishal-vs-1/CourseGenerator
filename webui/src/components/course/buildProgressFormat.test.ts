@@ -10,6 +10,7 @@ import {
   formatBuildItemCounts,
   formatBuildPercent,
   formatMmSs,
+  formatShortEstimate,
   notesBuildActivityKey,
   shouldReloadNotesDuringBuild,
 } from "./buildProgressFormat";
@@ -132,31 +133,65 @@ describe("formatMmSs", () => {
   });
 });
 
+describe("formatShortEstimate", () => {
+  it("uses human buckets for very short, seconds, and minute estimates", () => {
+    expect(formatShortEstimate(0)).toBe("Less than 10 seconds");
+    expect(formatShortEstimate(9)).toBe("Less than 10 seconds");
+    expect(formatShortEstimate(10)).toBe("10 seconds");
+    expect(formatShortEstimate(25)).toBe("25 seconds");
+    expect(formatShortEstimate(59)).toBe("59 seconds");
+    expect(formatShortEstimate(60)).toBe("~1 minute");
+    expect(formatShortEstimate(80)).toBe("1m 20s");
+    expect(formatShortEstimate(125)).toBe("2m 5s");
+    expect(formatShortEstimate(179)).toBe("2m 59s");
+    expect(formatShortEstimate(180)).toBe("~3 minutes");
+    expect(formatShortEstimate(240)).toBe("~4 minutes");
+    expect(formatShortEstimate(210)).toBe("~4 minutes");
+  });
+
+  it("clamps negatives and returns null for missing/non-finite input", () => {
+    expect(formatShortEstimate(-5)).toBe("Less than 10 seconds");
+    expect(formatShortEstimate(null)).toBeNull();
+    expect(formatShortEstimate(undefined)).toBeNull();
+    expect(formatShortEstimate(Number.NaN)).toBeNull();
+    expect(formatShortEstimate(Number.POSITIVE_INFINITY)).toBeNull();
+  });
+});
+
 describe("buildElapsedSeconds / buildEtaSeconds", () => {
-  it("prefers server-provided elapsed_seconds and eta_seconds", () => {
+  it("computes running elapsed locally from started_at over stale server elapsed", () => {
     const progress = makeProgress({ elapsed_seconds: 47, eta_seconds: 93 });
-    expect(buildElapsedSeconds(progress, Date.parse("2026-12-24T10:05:00Z"))).toBe(47);
+    expect(buildElapsedSeconds(progress, Date.parse("2026-12-24T10:05:00Z"))).toBe(300);
     expect(buildEtaSeconds(progress)).toBe(93);
   });
 
-  it("falls back to timestamps for elapsed and null for absent ETA", () => {
-    const progress = makeProgress({
-      elapsed_seconds: undefined,
-      eta_seconds: undefined,
-      started_at: "2026-12-24T10:00:00Z",
-    });
-    expect(buildElapsedSeconds(progress, Date.parse("2026-12-24T10:01:05Z"))).toBe(65);
-    expect(buildElapsedSeconds(progress)).toBeGreaterThanOrEqual(0);
-    expect(buildEtaSeconds(progress)).toBeNull();
+  it("falls back to server elapsed for running builds with bad start timestamps", () => {
+    const progress = makeProgress({ elapsed_seconds: 47, started_at: "not-a-date" });
+    expect(buildElapsedSeconds(progress, Date.parse("2026-12-24T10:05:00Z"))).toBe(47);
   });
 
-  it("uses finished_at for terminal elapsed fallback", () => {
+  it("uses finished_at for terminal elapsed over server elapsed", () => {
     const progress = makeProgress({
       status: "complete",
+      elapsed_seconds: 5,
       started_at: "2026-12-24T10:00:00Z",
       finished_at: "2026-12-24T10:02:05Z",
     });
     expect(buildElapsedSeconds(progress, Date.parse("2030-01-01T00:00:00Z"))).toBe(125);
+  });
+
+  it("falls back to server elapsed for terminal builds without finished_at", () => {
+    const progress = makeProgress({
+      status: "complete",
+      elapsed_seconds: 65,
+      finished_at: null,
+    });
+    expect(buildElapsedSeconds(progress, Date.parse("2030-01-01T00:00:00Z"))).toBe(65);
+  });
+
+  it("returns null for absent ETA", () => {
+    const progress = makeProgress({ eta_seconds: undefined });
+    expect(buildEtaSeconds(progress)).toBeNull();
   });
 });
 

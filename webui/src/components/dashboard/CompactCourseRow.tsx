@@ -1,17 +1,17 @@
-/* Dense single-line list row for the dashboard's List view: muted course icon,
- * title, quiet status signals, reading progress, Continue/Practice actions and
- * the overflow menu. Mirrors the simplified grid card. */
+/* Dense single-line list row for the dashboard's List view: colored course
+ * icon, title, quiet status signals, last-studied context, reading progress,
+ * Continue/Practice actions and the overflow menu. Mirrors the grid card. */
 
-import { AlertTriangle, LoaderCircle, Pin, Star } from "lucide-react";
+import { AlertTriangle, BookOpen, ClipboardList, LoaderCircle, Pin, Star } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import type { CourseUpdateInput } from "../../api";
 import { monogram, recordLastVisited } from "../../courseTheme";
 import type { CourseSummary } from "../../types";
-import { MetricProgress } from "../ui";
+import { ProgressBar } from "../ui";
 import { CourseMenu } from "./CourseMenu";
 import { coverSolidFor, coverPresetKey } from "./coverPresets";
-import { deriveCourseSignals } from "./librarySignals";
+import { deriveCourseSignals, formatLastStudied } from "./librarySignals";
 import type { CourseSignals } from "./librarySignals";
 
 /** Props for {@link CompactCourseRow}. */
@@ -21,6 +21,11 @@ export interface CompactCourseRowProps {
   onUpdate: (courseId: string, patch: CourseUpdateInput) => Promise<void>;
   signals?: CourseSignals;
   knownFolders?: string[];
+}
+
+/** Format a count with a simple English plural suffix. */
+function plural(count: number, singular: string): string {
+  return `${count} ${singular}${count === 1 ? "" : "s"}`;
 }
 
 /**
@@ -50,10 +55,23 @@ export function CompactCourseRow({
     : 0;
   const recordVisit = () => recordLastVisited(course.id);
   const iconColor = coverSolidFor(course.title, course.cover_color);
+  const lastTopic = course.last_studied_topic_title?.trim() || null;
+  const lastStudied = course.last_studied_at ? formatLastStudied(course.last_studied_at) : null;
+  const readyToStart = course.topic_count > 0 && course.read_topics <= 0;
+  const started = course.topic_count > 0 && course.read_topics > 0;
+  const readingLabel =
+    course.topic_count === 0
+      ? "No topics yet"
+      : readyToStart
+        ? "Ready to start"
+        : `${course.read_topics} of ${course.topic_count} ${
+            course.topic_count === 1 ? "topic" : "topics"
+          } read`;
+  const lastLine = [lastTopic, lastStudied].filter(Boolean).join(" · ");
 
   return (
     <article
-      className="panel panel-hover flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5 sm:flex-nowrap"
+      className="panel panel-hover course-card flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5 sm:flex-nowrap"
       data-view="list"
       data-course-id={course.id}
       data-failed={state.failedCount > 0 ? "true" : undefined}
@@ -103,15 +121,27 @@ export function CompactCourseRow({
               {state.failedCount} failed
             </span>
           ) : null}
+          {course.has_draft_session ? (
+            <span className="chip tint-amber !px-2 !py-0 text-xs">
+              <ClipboardList className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+              Unfinished quiz
+            </span>
+          ) : null}
         </div>
         <p className="text-muted mt-0.5 truncate text-xs tabular-nums">
-          {course.topic_count} topic{course.topic_count === 1 ? "" : "s"}
-          {folder ? ` · ${folder}` : ""} · {course.read_topics} of {course.topic_count} completed
+          {plural(course.topic_count, "topic")}
+          {folder ? ` · ${folder}` : ""} · {readingLabel}
         </p>
+        {lastLine ? (
+          <p className="text-faint mt-0.5 flex items-center gap-1 truncate text-[11px]">
+            <BookOpen className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span className="truncate">{lastLine}</span>
+          </p>
+        ) : null}
       </div>
 
       <div className="hidden w-28 shrink-0 sm:block">
-        <MetricProgress kind="reading" value={readPct} />
+        {started ? <ProgressBar pct={readPct} /> : null}
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
@@ -120,7 +150,7 @@ export function CompactCourseRow({
           className="btn-primary !h-8 !px-3 !py-0 text-xs"
           onClick={recordVisit}
         >
-          Continue
+          {course.read_topics > 0 ? "Continue" : "Start"}
         </Link>
         {course.topic_count > 0 ? (
           <Link

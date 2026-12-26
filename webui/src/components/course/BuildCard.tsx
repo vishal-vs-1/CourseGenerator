@@ -71,7 +71,7 @@ export function BuildCard({
   const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   const manualNoteCount = Math.max(0, manualNotes);
   const progressing = building || buildingBusy;
-  const progressLabel = formatBuildPercent(buildProgress);
+  const progressLabel = buildProgress ? formatBuildPercent(buildProgress) : null;
 
   // Never leave a destructive confirmation open after a run starts elsewhere.
   useEffect(() => {
@@ -158,7 +158,11 @@ export function BuildCard({
           onClick={() => onBuildClick("build")}
         >
           {progressing ? <Spinner className="h-4 w-4" /> : null}
-          {progressing ? `Generating… ${progressLabel}` : "Generate"}
+          {progressing
+            ? progressLabel
+              ? `Generating… ${progressLabel}`
+              : "Generating…"
+            : "Generate"}
         </button>
         {building ? (
           <button

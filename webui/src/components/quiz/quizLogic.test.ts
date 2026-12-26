@@ -14,9 +14,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  MAX_CUSTOM_QUESTIONS,
+  MIN_CUSTOM_QUESTIONS,
   SECONDS_PER_QUESTION,
+  UNASSIGNED_TOPIC_ID,
   WEAK_TOPIC_ACCURACY_THRESHOLD,
   answersMatch,
+  clampQuestionCount,
   clampQuestionIndex,
   clearSessionTimer,
   ensureSessionMode,
@@ -27,6 +31,8 @@ import {
   lastAnsweredIndex,
   masteryPercent,
   nextUnansweredIndex,
+  normalizeCustomQuestionInput,
+  parseCustomQuestionCount,
   parseSavedPractice,
   practiceStorageKey,
   readSavedPractice,
@@ -38,6 +44,7 @@ import {
   scopePillLabel,
   selectedPoolCounts,
   serializeSavedPractice,
+  sessionTopicIds,
   sessionTimerKey,
   shortAnswerMatches,
   sessionTimerSeconds,
@@ -269,6 +276,8 @@ describe("parseSavedPractice", () => {
         topicIds: ["t2", "gone", "t2", 7],
         feedback: "instant",
         timed: true,
+        shuffleQuestions: true,
+        shuffleAnswers: true,
       }),
       valid,
     );
@@ -278,10 +287,34 @@ describe("parseSavedPractice", () => {
       topicIds: ["t2"],
       feedback: "instant",
       timed: true,
+      shuffleQuestions: true,
+      shuffleAnswers: true,
     });
   });
 
-  it("defaults timed to false for older saved configs without the flag", () => {
+  it("accepts the weak pool mode and rejects unknown modes", () => {
+    expect(
+      parseSavedPractice(
+        JSON.stringify({
+          mode: "weak",
+          size: 30,
+          topicIds: ["t1"],
+          feedback: "exam",
+        }),
+        valid,
+      ),
+    ).toEqual({
+      mode: "weak",
+      size: 30,
+      topicIds: ["t1"],
+      feedback: "exam",
+      timed: false,
+      shuffleQuestions: true,
+      shuffleAnswers: true,
+    });
+  });
+
+  it("defaults timed off and shuffle flags on for older saved configs", () => {
     expect(
       parseSavedPractice(
         JSON.stringify({ mode: "all", size: 10, topicIds: ["t1"], feedback: "exam" }),
@@ -293,6 +326,8 @@ describe("parseSavedPractice", () => {
       topicIds: ["t1"],
       feedback: "exam",
       timed: false,
+      shuffleQuestions: true,
+      shuffleAnswers: true,
     });
     expect(
       parseSavedPractice(
@@ -320,6 +355,8 @@ describe("parseSavedPractice", () => {
       topicIds: valid,
       feedback: "exam",
       timed: false,
+      shuffleQuestions: true,
+      shuffleAnswers: true,
     });
     expect(
       parseSavedPractice(
@@ -332,6 +369,8 @@ describe("parseSavedPractice", () => {
       topicIds: valid,
       feedback: "exam",
       timed: false,
+      shuffleQuestions: true,
+      shuffleAnswers: true,
     });
   });
 
@@ -350,7 +389,15 @@ describe("parseSavedPractice", () => {
         JSON.stringify({ mode: "all", size: 15, topicIds: [], feedback: "exam" }),
         valid,
       ),
-    ).toEqual({ mode: "all", size: 15, topicIds: valid, feedback: "exam", timed: false });
+    ).toEqual({
+      mode: "all",
+      size: 15,
+      topicIds: valid,
+      feedback: "exam",
+      timed: false,
+      shuffleQuestions: true,
+      shuffleAnswers: true,
+    });
     expect(
       parseSavedPractice(
         JSON.stringify({ mode: "all", size: 101, topicIds: [], feedback: "exam" }),
@@ -371,13 +418,15 @@ describe("parseSavedPractice", () => {
     ).toBeNull();
   });
 
-  it("serializes exactly the saved practice fields including timed", () => {
+  it("serializes exactly the saved practice fields including shuffle flags", () => {
     const practice: SavedPractice = {
       mode: "all",
       size: 10,
       topicIds: ["t1", "t2"],
       feedback: "exam",
       timed: true,
+      shuffleQuestions: true,
+      shuffleAnswers: false,
     };
     expect(JSON.parse(serializeSavedPractice(practice))).toEqual(practice);
   });
@@ -391,6 +440,8 @@ describe("saved practice storage", () => {
       topicIds: ["t2", "t3"],
       feedback: "instant",
       timed: true,
+      shuffleQuestions: true,
+      shuffleAnswers: true,
     };
     writeSavedPractice("course-1", practice);
     expect(practiceStorageKey("course-1")).toBe("cg-practice:course-1");
@@ -414,7 +465,46 @@ describe("saved practice storage", () => {
       topicIds: ["t1", "t2"],
       feedback: "instant",
       timed: false,
+      shuffleQuestions: true,
+      shuffleAnswers: true,
     });
+  });
+});
+
+describe("custom question counts and session topic ids", () => {
+  it("keeps an empty custom field unparsed instead of coercing it to 1", () => {
+    expect(MIN_CUSTOM_QUESTIONS).toBe(1);
+    expect(MAX_CUSTOM_QUESTIONS).toBe(100);
+    expect(parseCustomQuestionCount("")).toBeNull();
+    expect(parseCustomQuestionCount("   ")).toBeNull();
+    expect(parseCustomQuestionCount("0")).toBeNull();
+    expect(parseCustomQuestionCount("-4")).toBeNull();
+    expect(parseCustomQuestionCount("not a number")).toBeNull();
+  });
+
+  it("clamps custom counts to 1-100 on parse, blur, and submit normalization", () => {
+    expect(parseCustomQuestionCount("3")).toBe(3);
+    expect(parseCustomQuestionCount("3.6")).toBe(4);
+    expect(parseCustomQuestionCount("150")).toBe(100);
+    expect(clampQuestionCount(0)).toBe(1);
+    expect(clampQuestionCount(-10)).toBe(1);
+    expect(clampQuestionCount(1000)).toBe(100);
+    expect(clampQuestionCount(Number.NaN)).toBe(1);
+    expect(normalizeCustomQuestionInput("")).toBe("1");
+    expect(normalizeCustomQuestionInput("0")).toBe("1");
+    expect(normalizeCustomQuestionInput("250")).toBe("100");
+    expect(normalizeCustomQuestionInput("20")).toBe("20");
+  });
+
+  it("sends [] only when every topic including Unassigned is selected", () => {
+    const all = ["t1", "t2", UNASSIGNED_TOPIC_ID];
+    expect(sessionTopicIds(new Set(all), all)).toEqual([]);
+    expect(sessionTopicIds(new Set(["t1", "t2"]), all)).toEqual(["t1", "t2"]);
+    expect(
+      sessionTopicIds(new Set(["t2", UNASSIGNED_TOPIC_ID]), all),
+    ).toEqual(["t2", UNASSIGNED_TOPIC_ID]);
+    expect(sessionTopicIds(new Set(), all)).toEqual([]);
+    expect(sessionTopicIds(new Set(["t1"]), [])).toEqual(["t1"]);
   });
 });
 

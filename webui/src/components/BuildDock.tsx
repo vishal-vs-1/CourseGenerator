@@ -18,7 +18,12 @@ import { api } from "../api";
 import { useEventStream } from "../hooks/useEventStream";
 import { BuildStepper } from "./BuildStepper";
 import { DURATION_MICRO, DURATION_PANEL, EASE_OUT_EXPO } from "./motion";
-import { formatBuildItemCounts, formatBuildPercent } from "./course/buildProgressFormat";
+import {
+  buildEtaSeconds,
+  formatBuildItemCounts,
+  formatBuildPercent,
+  formatShortEstimate,
+} from "./course/buildProgressFormat";
 import { Spinner } from "./ui";
 import type { BuildProgress } from "../types";
 
@@ -29,6 +34,23 @@ const FALLBACK_POLL_MS = 3_000;
 // SSE-only tabs drop expired results without continuous polling.
 const RESULT_REFRESH_DELAY_MS = 1_500;
 const RESULT_EXPIRY_REFRESH_DELAY_MS = 26_000;
+
+/** Drawn completion check for finished cards; animation is opt-out reduced motion. */
+function CompletionCheck({ animate }: { animate: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" aria-hidden="true">
+      <path
+        className={animate ? "tick-draw" : undefined}
+        d="M20 6 9 17l-5-5"
+        pathLength={1}
+        stroke="currentColor"
+        strokeWidth={2.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 /** Dismissal key for a finished build run. */
 function dismissedKey(build: Pick<BuildProgress, "course_id" | "finished_at">): string {
@@ -425,6 +447,7 @@ export function BuildDock() {
           // The extra ":pill" suffix lets AnimatePresence crossfade pill/card.
           const itemKey = `${stateKey}${collapsedNow ? ":pill" : ""}`;
           const itemCounts = formatBuildItemCounts(build);
+          const etaLabel = running ? formatShortEstimate(buildEtaSeconds(build)) : null;
 
           if (collapsedNow) {
             const activeVerb = build.mode === "regenerate" ? "Regenerating" : "Building";
@@ -497,7 +520,7 @@ export function BuildDock() {
                     failed
                       ? "bg-rosebg text-roseink"
                       : build.status === "complete"
-                        ? "bg-greenbg text-greenink"
+                        ? `bg-greenbg text-greenink ${reduce ? "" : "animate-pop"}`
                         : cancelled
                           ? "bg-amberbg text-amberink"
                           : "bg-accentsoft text-accentink"
@@ -511,7 +534,7 @@ export function BuildDock() {
                   ) : cancelled ? (
                     "–"
                   ) : (
-                    "✓"
+                    <CompletionCheck animate={!reduce} />
                   )}
                 </span>
                 <div className="min-w-0 flex-1">
@@ -561,9 +584,12 @@ export function BuildDock() {
                           build.steps.find((step) => step.key === build.current_stage)?.label}
                       </span>
                     ) : null}
-                    {build.eta_seconds != null && running ? (
-                      <span className="text-faint text-xs tabular-nums">
-                        ~{Math.max(1, Math.round(build.eta_seconds / 60))}m left
+                    {etaLabel ? (
+                      <span
+                        className="text-faint text-xs tabular-nums"
+                        title="Estimated time remaining in the current stage (not the whole build)"
+                      >
+                        Current stage · {etaLabel} remaining
                       </span>
                     ) : null}
                     {build.model ? (
@@ -575,7 +601,7 @@ export function BuildDock() {
 
                   {running ? (
                     <div className="mt-1.5">
-                      <BuildStepper progress={build} compact />
+                      <BuildStepper progress={build} compact showEta={false} />
                       <div className="mt-2 flex items-center justify-end gap-2">
                         {cancelRequested ? (
                           <span className="text-muted mr-auto text-xs">

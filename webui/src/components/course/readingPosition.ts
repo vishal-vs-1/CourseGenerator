@@ -22,6 +22,34 @@ export interface StorageLike {
 /** Prefix for the per-course reading-position map in localStorage. */
 export const READING_POSITION_KEY_PREFIX = "cg-scroll:";
 
+/** Window event announcing an optimistic/confirmed topic read change. */
+export const TOPIC_READ_EVENT = "cg:topic-read-changed";
+
+/** Detail carried by {@link TOPIC_READ_EVENT}. */
+export interface TopicReadChangeDetail {
+  /** Topic whose reading completion is changing. */
+  topicId: string;
+  /** Optimistic or confirmed read/completed state. */
+  read: boolean;
+}
+
+/** Optional local read state override used before the server confirms. */
+export type TopicReadOverride = TopicReadChangeDetail | null;
+
+/**
+ * Build a topic-read change event detail payload.
+ *
+ * Args:
+ *   topicId: Topic whose read state changed.
+ *   read: Next read state.
+ *
+ * Returns:
+ *   A plain detail object safe for CustomEvent.detail.
+ */
+export function topicReadChange(topicId: string, read: boolean): TopicReadChangeDetail {
+  return { topicId, read };
+}
+
 /**
  * Build the localStorage key holding one course's topic scroll ratios.
  *

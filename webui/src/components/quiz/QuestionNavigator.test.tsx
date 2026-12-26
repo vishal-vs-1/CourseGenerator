@@ -33,9 +33,16 @@ describe("QuestionNavigator", () => {
     expect(labels).toHaveLength(3);
     for (const label of labels) {
       // Compact labels and min-w-0 cells prevent "Remaining" clipping at 240px.
-      expect(label).toHaveClass("text-[11px]");
+      expect(label).toHaveClass("text-[11px]", "whitespace-nowrap");
       expect(label.parentElement).toHaveClass("min-w-0", "px-1");
     }
+    // Navigator actions avoid wrapping their labels in narrow sidebars.
+    expect(screen.getByRole("button", { name: "Next unanswered" })).toHaveClass(
+      "whitespace-nowrap",
+    );
+    expect(screen.getByRole("button", { name: "Review & Submit" })).toHaveClass(
+      "whitespace-nowrap",
+    );
     // Inner padding keeps the current-question ring and flag badge inside the
     // scroll container instead of clipping them at its edge.
     const firstQuestion = screen.getByRole("button", { name: /Question 1:/ });
@@ -63,6 +70,10 @@ describe("QuestionNavigator", () => {
     expect(toggle).toHaveClass("lg:hidden");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveTextContent("Show");
+    expect(toggle.querySelectorAll("span")).toHaveLength(2);
+    for (const span of Array.from(toggle.querySelectorAll("span"))) {
+      expect(span).toHaveClass("whitespace-nowrap");
+    }
     const panel = screen.getByRole("complementary", { name: "Question navigator" });
     expect(panel).toHaveClass("hidden", "lg:block");
 

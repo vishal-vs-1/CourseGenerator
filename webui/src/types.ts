@@ -31,6 +31,11 @@ export interface CourseLearningStats {
   has_draft_session: boolean;
   /** Latest study activity (topic open or quiz session), ISO UTC or null. */
   last_studied_at: string | null;
+  /** Last studied topic id/title, if any topic has been opened. */
+  last_studied_topic_id: string | null;
+  last_studied_topic_title: string | null;
+  /** Questions not assigned to any topic and their answered/missed counts. */
+  unassigned_questions: { total: number; answered: number; missed: number };
   /** Estimated reading minutes left across notes of incomplete topics. */
   remaining_read_minutes: number;
   /** Deprecated cross-scope alias retained for API compatibility; prefer full_quiz_*. */
@@ -142,9 +147,36 @@ export interface TopicSummary {
 export interface DuplicateTopicGroup {
   topic_ids: string[];
   titles: string[];
-  similarity: number;
-  content_similarity: number;
   reason: string;
+  title_similarity: number;
+  content_similarity: number;
+  /** Deprecated alias for title_similarity retained for compatibility. */
+  similarity?: number;
+}
+
+/** One side (source or target) of a topic merge preview. */
+export interface MergeTopicSide {
+  id: string;
+  title: string;
+  note_summary: string;
+  note_section_count: number;
+  personal_note: string;
+  questions_count: number;
+  bookmarks_count: number;
+  highlights_count: number;
+  views_count: number;
+}
+
+/** Preview of what merging source into target would combine. */
+export interface MergePreview {
+  source: MergeTopicSide;
+  target: MergeTopicSide;
+}
+
+/** Choices controlling how conflicting content is resolved during a merge. */
+export interface MergeTopicOptions {
+  content_mode?: "combine" | "keep_source" | "keep_target";
+  personal_notes_mode?: "preserve_both" | "keep_source" | "keep_target";
 }
 
 export interface GenerationInfo {
@@ -356,6 +388,10 @@ export interface TopicProgress {
   topic_quiz_best_score: number | null;
   topic_quiz_latest_score: number | null;
   topic_quiz_count: number;
+  topic_quiz_latest_correct: number | null;
+  topic_quiz_latest_total: number | null;
+  topic_quiz_best_correct: number | null;
+  topic_quiz_best_total: number | null;
   manually_completed: boolean;
   read: boolean;
   completed_at: string | null;
@@ -389,6 +425,7 @@ export interface SessionSummary {
   topic_ids: string[];
   mode: string;
   timer_expires_at?: string | null;
+  last_interacted_at?: string | null;
 }
 
 export interface CourseProgress extends CourseLearningStats {
@@ -618,27 +655,64 @@ export interface CoverageSubtopic {
   missing: string[];
 }
 
-export interface CoverageTopic {
+export interface CoveragePayload {
+  course_id: string;
+  topic_count: number;
+  subtopic_count: number;
+  supported_subtopic_count: number;
+  unsupported_subtopic_count: number;
+  topics: CoverageTopicSummary[];
+}
+
+/** Compact per-topic coverage row used in the course coverage overview. */
+export interface CoverageTopicSummary {
   id: string;
   title: string;
+  subtopic_count: number;
+  source_count: number;
+  question_count: number;
+  uncited_count: number;
+}
+
+/** Detailed coverage for a single topic. */
+export interface CoverageTopicDetail {
+  course_id: string;
+  topic: { id: string; title: string };
+  sources: CoverageSource[];
+  source_ids: string[];
+  question_count: number;
   subtopics: CoverageSubtopic[];
 }
 
-export interface SingleSourceSubtopic {
-  topic_id: string;
-  topic_title: string;
-  subtopic: string;
-  source_id: string;
-  source_title: string;
+/** Storage folder locations and sizes exposed by `GET /api/storage`. */
+export interface StoragePaths {
+  data_dir: string;
+  db_path: string;
+  llm_settings_path: string;
+  logs_dir: string;
+  models_dir: string;
 }
 
-export interface CoveragePayload {
+export interface StorageBreakdown {
+  database_bytes: number;
+  media_bytes: number;
+  models_bytes: number;
+  artifacts_bytes: number;
+  logs_bytes: number;
+  total_bytes: number;
+}
+
+export interface StorageCourseUsage {
   course_id: string;
-  sources: CoverageSource[];
-  topics: CoverageTopic[];
-  gaps_by_source: Record<string, string[]>;
-  single_source_subtopics: SingleSourceSubtopic[];
-  source_ids: string[];
+  title: string;
+  bytes: number;
+  media_bytes: number;
+}
+
+export interface StorageInfo {
+  paths: StoragePaths;
+  breakdown: StorageBreakdown;
+  courses: StorageCourseUsage[];
 }
 
 export interface SavedPlaylist {

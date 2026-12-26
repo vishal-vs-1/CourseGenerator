@@ -147,11 +147,23 @@ describe("BuildCard generate", () => {
   });
 
   it("shows detailed progress inside the Generate dialog while building", () => {
-    renderCard(makeProps({ building: true, buildProgress: makeProgress() }));
-    expect(screen.getByRole("button", { name: /Generating… 42%/ })).toBeDisabled();
-    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
-    expect(screen.getByText(/Elapsed 00:10/)).toBeInTheDocument();
-    expect(screen.queryByText(/Est\. remaining/)).not.toBeInTheDocument();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-24T10:00:10Z"));
+    try {
+      renderCard(makeProps({ building: true, buildProgress: makeProgress() }));
+      expect(screen.getByRole("button", { name: /Generating… 42%/ })).toBeDisabled();
+      expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
+      expect(screen.getByText(/Elapsed 00:10/)).toBeInTheDocument();
+      expect(screen.queryByText(/Est\. remaining/)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not show 0% before the first progress snapshot arrives", () => {
+    renderCard(makeProps({ building: true, buildingBusy: true, buildProgress: null }));
+    expect(screen.getByRole("button", { name: "Generating…" })).toBeDisabled();
+    expect(screen.queryByText(/0%/)).not.toBeInTheDocument();
   });
 
   it("uses the indeterminate label instead of 0% for unknown work totals", () => {

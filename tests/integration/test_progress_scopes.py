@@ -235,12 +235,20 @@ def test_single_topic_quiz_updates_only_its_topic_and_mastery(client: TestClient
     assert topics[topic_one]["topic_quiz_best_score"] == 100
     assert topics[topic_one]["topic_quiz_latest_score"] == 100
     assert topics[topic_one]["topic_quiz_count"] == 1
+    assert topics[topic_one]["topic_quiz_best_correct"] == 3
+    assert topics[topic_one]["topic_quiz_best_total"] == 3
+    assert topics[topic_one]["topic_quiz_latest_correct"] == 3
+    assert topics[topic_one]["topic_quiz_latest_total"] == 3
     assert topics[topic_two]["status"] == "not_started"
     assert topics[topic_two]["accuracy"] is None
     assert topics[topic_two]["missed"] == 0
     assert topics[topic_two]["topic_quiz_best_score"] is None
     assert topics[topic_two]["topic_quiz_latest_score"] is None
     assert topics[topic_two]["topic_quiz_count"] == 0
+    assert topics[topic_two]["topic_quiz_best_correct"] is None
+    assert topics[topic_two]["topic_quiz_best_total"] is None
+    assert topics[topic_two]["topic_quiz_latest_correct"] is None
+    assert topics[topic_two]["topic_quiz_latest_total"] is None
 
     entry = session_by_id(progress, session_id)
     assert entry["scope_kind"] == "single_topic"
@@ -285,6 +293,55 @@ def test_single_topic_quiz_updates_only_its_topic_and_mastery(client: TestClient
             "has_note",
         }:
             assert detail_topics[topic_id][key] == topics[topic_id][key]
+
+
+def test_topic_quiz_latest_and_best_raw_counts_use_submitted_order_and_snapshot(
+    client: TestClient,
+) -> None:
+    """Topic quiz exposes latest/best correct/total from single-topic sessions."""
+    course_id = make_course(client)
+    topic_one, _qids_one = add_topic_questions(client, course_id, "Ownership", 3)
+    topic_two, _ = add_topic_questions(client, course_id, "Borrowing", 2)
+
+    submit_session(client, course_id, {"topic_ids": [topic_one]}, correct=3)
+    submit_session(client, course_id, {"topic_ids": [topic_one]}, correct=1)
+    # Later bank growth must not change the frozen snapshot totals of history.
+    QuestionRepository(client.app.state.db).add_many(
+        [
+            Question(
+                id="q_ownership_extra",
+                course_id=course_id,
+                topic_id=topic_one,
+                origin=QuestionOrigin.VIDEO,
+                type=QuestionType.MCQ,
+                prompt="Ownership extra?",
+                options=("a", "b"),
+                answer="a",
+                explanation="Because a.",
+                difficulty=2,
+                source_ref=None,
+            )
+        ],
+        PROMPT_VERSION,
+    )
+
+    progress = client.get(f"/api/courses/{course_id}/progress").json()
+    topics = {item["id"]: item for item in progress["topics"]}
+    first = topics[topic_one]
+    # First submit 3/3, second submit 1/3 -> latest is 1/3, best remains 3/3.
+    assert first["topic_quiz_count"] == 2
+    assert first["topic_quiz_latest_score"] == 33
+    assert first["topic_quiz_latest_correct"] == 1
+    assert first["topic_quiz_latest_total"] == 3
+    assert first["topic_quiz_best_score"] == 100
+    assert first["topic_quiz_best_correct"] == 3
+    assert first["topic_quiz_best_total"] == 3
+    second = topics[topic_two]
+    assert second["topic_quiz_count"] == 0
+    assert second["topic_quiz_latest_correct"] is None
+    assert second["topic_quiz_latest_total"] is None
+    assert second["topic_quiz_best_correct"] is None
+    assert second["topic_quiz_best_total"] is None
 
 
 def test_retry_missed_session_never_changes_full_or_topic_quiz_stats(client: TestClient) -> None:
@@ -513,6 +570,8 @@ def test_multi_topic_scope_and_draft_session_progress_fields(client: TestClient)
     required_entry_keys = {
         "id",
         "created_at",
+        "started_at",
+        "last_interacted_at",
         "submitted_at",
         "submitted",
         "answered",
@@ -646,9 +705,10 @@ def test_unassigned_question_totals_stay_consistent(client: TestClient) -> None:
     )
     assert created.status_code == 201
     picked = [str(qid) for qid in created.json()["question_ids"]]
+    answers = {qid: ("a" if qid == qids[0] else "b") for qid in picked}
     submitted = client.post(
         f"/api/sessions/{created.json()['session_id']}/results",
-        json={"answers": {picked[0]: "a", picked[1]: "b"}},
+        json={"answers": answers},
     )
     assert submitted.status_code == 200
     progress = client.get(f"/api/courses/{course_id}/progress").json()
@@ -656,6 +716,11 @@ def test_unassigned_question_totals_stay_consistent(client: TestClient) -> None:
     assert progress["questions_seen"] == 2
     assert progress["questions_mastered"] == 1
     assert progress["questions_missed"] == 1
+    assert progress["unassigned_questions"] == {
+        "total": 1,
+        "answered": 1,
+        "missed": 1,
+    }
     assert progress["mastery_pct"] == 33
     assert progress["coverage_pct"] == 67
     assert progress["accuracy_pct"] == 50
@@ -689,6 +754,11 @@ def test_single_topic_session_survives_topic_deletion_and_unassigned_totals(
     assert progress["questions_mastered"] == 2
     assert progress["coverage_pct"] == 67
     assert progress["accuracy_pct"] == 100
+    assert progress["unassigned_questions"] == {
+        "total": 2,
+        "answered": 2,
+        "missed": 0,
+    }
     assert client.get(f"/api/courses/{course_id}").status_code == 200
     listing = client.get("/api/courses").json()["courses"]
     assert any(item["id"] == course_id for item in listing)

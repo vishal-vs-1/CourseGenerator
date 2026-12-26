@@ -145,6 +145,8 @@ export default function SessionPage() {
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [timerDeadline, setTimerDeadline] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  // Set when the backend rejects a post-expiry draft save with `locked: true`.
+  const [serverLocked, setServerLocked] = useState(false);
 
   const submittingRef = useRef(false);
   const submittedRef = useRef(false);
@@ -155,8 +157,23 @@ export default function SessionPage() {
   const answersRef = useRef<Record<string, string>>({});
   const flagsRef = useRef<string[]>([]);
   const indexRef = useRef(0);
+  const timerDeadlineRef = useRef<number | null>(null);
+  const serverLockedRef = useRef(false);
   const submitRef = useRef<() => void>(() => undefined);
   const autoSubmitRef = useRef<() => Promise<void>>(() => Promise.resolve());
+
+  /**
+   * Whether answer inputs, choices, and draft writes are frozen right now.
+   *
+   * Reads refs so debounced saves and callbacks observe timer expiry without
+   * waiting for a React render, and treats submission as already locked.
+   */
+  const isAnswerLockedNow = useCallback((): boolean => {
+    if (submittedRef.current) return true;
+    if (serverLockedRef.current) return true;
+    const deadline = timerDeadlineRef.current;
+    return deadline !== null && deadline <= Date.now();
+  }, []);
 
   useEffect(() => {
     submittingRef.current = false;
@@ -181,6 +198,9 @@ export default function SessionPage() {
     indexRef.current = 0;
     setRevealed({});
     setTimerDeadline(null);
+    timerDeadlineRef.current = null;
+    setServerLocked(false);
+    serverLockedRef.current = false;
     const mode = sessionId ? readSessionMode(sessionId) : "exam";
     setFeedbackMode(mode);
     // Legacy marker converted to an absolute deadline only when the backend
@@ -227,11 +247,20 @@ export default function SessionPage() {
         indexRef.current = restoredIndex;
         draftSessionRef.current = sessionId;
         queueRef.current = new DraftSaveQueue({
-          save: (snapshot) =>
-            api.saveDraft(sessionId, snapshot.answers, {
+          save: async (snapshot) => {
+            // Draft writes after expiry are ignored locally instead of racing
+            // the server's timer lock.
+            if (isAnswerLockedNow()) return { ok: true, locked: true };
+            const result = await api.saveDraft(sessionId, snapshot.answers, {
               current_index: snapshot.currentIndex,
               flags: snapshot.flags,
-            }),
+            });
+            if (result?.locked) {
+              serverLockedRef.current = true;
+              if (draftSessionRef.current === sessionId) setServerLocked(true);
+            }
+            return result;
+          },
           onStatus: (status, saveError) => {
             // Ignore stale callbacks if this queue belongs to a previous session.
             if (draftSessionRef.current !== sessionId) return;
@@ -247,11 +276,14 @@ export default function SessionPage() {
         if (data.timer_expires_at) {
           const parsed = Date.parse(data.timer_expires_at);
           if (!Number.isNaN(parsed)) {
+            timerDeadlineRef.current = parsed;
             setTimerDeadline(parsed);
             setNowMs(Date.now());
           }
         } else if (timerMarker !== null) {
-          setTimerDeadline(Date.now() + timerMarker * 1000);
+          const fallbackDeadline = Date.now() + timerMarker * 1000;
+          timerDeadlineRef.current = fallbackDeadline;
+          setTimerDeadline(fallbackDeadline);
           setNowMs(Date.now());
         }
       })
@@ -261,7 +293,7 @@ export default function SessionPage() {
     return () => {
       cancelled = true;
     };
-  }, [navigate, sessionId]);
+  }, [isAnswerLockedNow, navigate, sessionId]);
 
   /* Flush pending drafts when the tab is hidden, closed, or the route unmounts. */
   useEffect(() => {
@@ -295,7 +327,7 @@ export default function SessionPage() {
       immediate: boolean,
     ) => {
       const queue = queueRef.current;
-      if (!queue || submittedRef.current) return;
+      if (!queue || submittedRef.current || isAnswerLockedNow()) return;
       queue.update(
         {
           answers: sanitizeAnswers(patch.answers ?? answersRef.current),
@@ -305,7 +337,7 @@ export default function SessionPage() {
         { immediate },
       );
     },
-    [],
+    [isAnswerLockedNow],
   );
 
   const current =
@@ -334,6 +366,8 @@ export default function SessionPage() {
   const timerRemaining =
     timerDeadline === null ? null : Math.max(0, Math.ceil((timerDeadline - nowMs) / 1000));
   const timerExpired = timerDeadline !== null && (timerDeadline <= nowMs || timerRemaining === 0);
+  // Answers are frozen once the countdown expires or the server locks the draft.
+  const answersLocked = !submitted && (timerExpired || serverLocked);
 
   const go = useCallback(
     (next: number) => {
@@ -353,7 +387,8 @@ export default function SessionPage() {
 
   const chooseOption = useCallback(
     (questionId: string, option: string) => {
-      // Instant feedback locks the answer once revealed so the score stays honest.
+      // Expiry or an instant-feedback reveal freezes the selected answer.
+      if (isAnswerLockedNow()) return;
       if (instant && revealed[questionId]) return;
       const nextAnswers = { ...answersRef.current, [questionId]: option };
       answersRef.current = nextAnswers;
@@ -362,11 +397,12 @@ export default function SessionPage() {
       if (instant) setRevealed((prev) => ({ ...prev, [questionId]: true }));
       enqueueDraft({ answers: nextAnswers }, true);
     },
-    [enqueueDraft, instant, revealed],
+    [enqueueDraft, instant, isAnswerLockedNow, revealed],
   );
 
   /** Update a typed short answer locally and debounce the draft save (200 ms). */
   function onShortChange(questionId: string, value: string): void {
+    if (isAnswerLockedNow()) return;
     if (instant && revealed[questionId]) return;
     const nextAnswers = { ...answersRef.current, [questionId]: value };
     answersRef.current = nextAnswers;
@@ -377,6 +413,7 @@ export default function SessionPage() {
 
   /** Reveal local correctness/explanation for a typed short answer. */
   function onCheckShort() {
+    if (isAnswerLockedNow()) return;
     if (!question || !instant || isRevealed) return;
     if (!isAnswered(answersRef.current[question.id])) return;
     setRevealed((prev) => ({ ...prev, [question.id]: true }));
@@ -385,7 +422,7 @@ export default function SessionPage() {
 
   /** Remove the current answer and unlock instant feedback for a fresh attempt. */
   function clearAnswer() {
-    if (!question) return;
+    if (!question || isAnswerLockedNow()) return;
     const nextAnswers = { ...answersRef.current };
     delete nextAnswers[question.id];
     answersRef.current = nextAnswers;
@@ -507,7 +544,8 @@ export default function SessionPage() {
         event.preventDefault();
         if (isLast) submitRef.current();
         else go(index + 1);
-      } else {
+      } else if (!isAnswerLockedNow()) {
+        // Choice keys are frozen after timer expiry; navigation still works.
         const slot = "123456789".indexOf(event.key);
         if (slot >= 0 && slot < options.length) {
           chooseOption(questionId, options[slot]);
@@ -516,7 +554,7 @@ export default function SessionPage() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [chooseOption, current, go, index, isLast, question, summaryOpen]);
+  }, [chooseOption, current, go, index, isAnswerLockedNow, isLast, question, summaryOpen]);
 
   /* Close the question-actions menu on Escape or an outside pointer press. */
   useEffect(() => {
@@ -664,12 +702,15 @@ export default function SessionPage() {
           </header>
 
           <ErrorBanner message={error} />
-          {timerExpired && !submitted ? (
+          {answersLocked ? (
             <div
               role="alert"
               className="border-roseline bg-rosebg text-roseink flex flex-wrap items-center gap-2 rounded-lg border px-4 py-2.5 text-sm"
             >
-              <span className="min-w-0 flex-1">Time is up. Submit your answers to finish.</span>
+              <span className="min-w-0 flex-1">
+                Time is up. Submit your answers to finish.
+              </span>
+              <span className="shrink-0 text-xs font-medium">Answers are locked.</span>
               <button
                 type="button"
                 className="btn-primary shrink-0 !py-1.5 text-xs"
@@ -717,7 +758,8 @@ export default function SessionPage() {
                       {isAnswered(chosen) ? (
                         <button
                           type="button"
-                          className="hover:bg-hover text-ink rounded-md px-2 py-1.5 text-left text-xs"
+                          className="hover:bg-hover text-ink rounded-md px-2 py-1.5 text-left text-xs disabled:cursor-not-allowed disabled:opacity-50"
+                          disabled={answersLocked}
                           onClick={() => {
                             clearAnswer();
                             setActionsOpen(false);
@@ -740,6 +782,7 @@ export default function SessionPage() {
                 className="mt-6 space-y-2.5"
                 role="radiogroup"
                 aria-label="Answer options"
+                aria-disabled={answersLocked || undefined}
               >
                 {current.options.length > 0 ? (
                   current.options.map((option, optionIndex) => {
@@ -770,7 +813,7 @@ export default function SessionPage() {
                         type="button"
                         role="radio"
                         aria-checked={isChosen}
-                        disabled={isRevealed}
+                        disabled={isRevealed || answersLocked}
                         onClick={() => chooseOption(question.id, option)}
                         className={`relative flex min-h-11 w-full items-center gap-3 rounded-lg border px-4 py-3 text-left text-[15px] transition-[border-color,background-color,color,box-shadow,opacity] duration-200 disabled:cursor-default ${optionState} ${
                           isWrongPick ? "animate-nudge" : ""
@@ -847,6 +890,7 @@ export default function SessionPage() {
                       placeholder="Type your answer…"
                       value={chosen}
                       readOnly={isRevealed}
+                      disabled={answersLocked}
                       onChange={(e) => onShortChange(question.id, e.target.value)}
                       onKeyDown={(e) => {
                         // Enter inside the input checks the typed answer instead of navigating.
@@ -862,7 +906,7 @@ export default function SessionPage() {
                       <button
                         type="button"
                         className="btn-ghost shrink-0 text-sm"
-                        disabled={!isAnswered(chosen)}
+                        disabled={answersLocked || !isAnswered(chosen)}
                         onClick={onCheckShort}
                       >
                         Check answer

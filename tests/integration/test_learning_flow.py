@@ -246,7 +246,8 @@ def test_progress_marks_started_and_complete_at_hundred_percent(client: TestClie
     assert almost["mastery_pct"] == 90
     assert almost["sessions_submitted"] == 2
     assert almost["topics"][0]["status"] == "started"
-    assert almost["topics"][0]["accuracy"] == 90
+    # Attempt accuracy: (8 + 9) correct out of 20 submitted attempts = 85%.
+    assert almost["topics"][0]["accuracy"] == 85
     assert almost["topics"][0]["missed"] == 1
 
     third = client.post(f"/api/courses/{course_id}/session", json={"topic_ids": [topic_id]})
@@ -266,11 +267,12 @@ def test_progress_marks_started_and_complete_at_hundred_percent(client: TestClie
     assert done["questions_mastered"] == 10
     assert done["questions_missed"] == 0
     assert done["mastery_pct"] == 100
-    assert done["accuracy_pct"] == 100
+    # Attempt accuracy: (8 + 9 + 10) correct out of 30 submitted attempts = 90%.
+    assert done["accuracy_pct"] == 90
     assert done["coverage_pct"] == 100
     assert done["sessions_submitted"] == 3
     assert done["topics"][0]["status"] == "started"
-    assert done["topics"][0]["accuracy"] == 100
+    assert done["topics"][0]["accuracy"] == 90
     assert done["topics"][0]["missed"] == 0
     assert done["topics"][0]["read"] is False
 
@@ -286,7 +288,7 @@ def test_progress_marks_started_and_complete_at_hundred_percent(client: TestClie
     assert complete["reading_pct"] == 100
     assert complete["topics"][0]["status"] == "complete"
     assert complete["topics"][0]["reading_status"] == "read"
-    assert complete["topics"][0]["accuracy"] == 100
+    assert complete["topics"][0]["accuracy"] == 90
 
     summary = client.get("/api/courses").json()["courses"][0]
     assert summary["status"] == "complete"

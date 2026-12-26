@@ -41,6 +41,10 @@ function makeProgress(): CourseProgress {
         wrong_count: 0,
         topic_quiz_best_score: null,
         topic_quiz_latest_score: null,
+        topic_quiz_best_correct: null,
+        topic_quiz_best_total: null,
+        topic_quiz_latest_correct: null,
+        topic_quiz_latest_total: null,
         topic_quiz_count: 0,
         manually_completed: false,
         read: false,
@@ -73,7 +77,10 @@ function makeProgress(): CourseProgress {
     sessions_submitted: 0,
     has_draft_session: false,
     last_studied_at: null,
+    last_studied_topic_id: null,
+    last_studied_topic_title: null,
     remaining_read_minutes: 0,
+    unassigned_questions: { total: 0, answered: 0, missed: 0 },
     best_score: null,
   };
 }
@@ -103,16 +110,18 @@ beforeEach(() => {
 describe("QuizPage timed sessions", () => {
   it("starts a timed session with server-side timer seconds", async () => {
     renderPage();
-    await screen.findByRole("button", { name: "Start 3 questions" });
-    fireEvent.click(screen.getByLabelText(/Timer/));
+    await screen.findByRole("button", { name: "Start quiz · 3 questions" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Timed test" }));
     expect(screen.getByText(/Counts down from 03:00/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Start 3 questions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start quiz · 3 questions" }));
     await waitFor(() =>
       expect(api.createSession).toHaveBeenCalledWith(COURSE_ID, {
         mode: "all",
         topicIds: [],
         count: 3,
         timerSeconds: 180,
+        shuffleQuestions: true,
+        shuffleAnswers: true,
       }),
     );
   });
@@ -129,9 +138,11 @@ describe("QuizPage timed sessions", () => {
       }),
     );
     renderPage();
-    await screen.findByRole("button", { name: "Start 3 questions" });
-    expect(screen.getByLabelText(/Instant feedback/)).toBeChecked();
-    expect(screen.getByLabelText(/Timer/)).toBeChecked();
+    await screen.findByRole("button", { name: "Start quiz · 3 questions" });
+    expect(screen.getByRole("checkbox", { name: /^Instant feedback/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /^Timed test/ })).toBeChecked();
+    expect(screen.getByLabelText("Shuffle questions")).toBeChecked();
+    expect(screen.getByLabelText("Shuffle answers")).toBeChecked();
     expect(screen.getByRole("tab", { name: /Unseen/ })).toHaveAttribute("aria-selected", "true");
   });
 });
