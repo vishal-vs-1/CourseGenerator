@@ -1,23 +1,17 @@
-/* Course workspace page: orchestrates the Learn, Materials, Generate, Practice,
- * and More tab views by composing focused components under components/course/
- * and the Phase 4 feature panels under components/features/. URL sync, data
- * fetching, SSE updates, toasts, build/material actions, and reader state all
- * live in hooks (useCourseData, useCourseBuild, useCourseMaterials,
- * useCourseReader); this component wires hook state/callbacks into
- * CourseHeader, CourseStatusStrip, TopicSidebar, TopicReader, ReaderRail,
- * MaterialCard, AdditionalSourceForms, PlaylistSyncPanel, VisualCard,
- * BuildCard, GenerationCard, BuildHistoryPanel, CoveragePanel,
- * CoursePracticeTab, CourseMetadataCard, CourseBackupCard, AskDrawer,
- * SourcePlayer, CurationPanel, and ModelFallbackModal. */
+/* Course workspace page: orchestrates the three everyday views (Learn,
+ * Practice, Materials) plus contextual dialogs for generation, editing,
+ * coverage, build history, export, add-material, curation, Ask, and the source
+ * player. URL sync, data fetching, SSE updates, build/material actions, and
+ * reader state live in the focused hooks under components/course/. */
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
+import { X } from "lucide-react";
 
 import { api } from "../api";
-import { ReadingProgress } from "../components/ReadingProgress";
 import { useToast } from "../components/ToastProvider";
-import { AdditionalSourceForms } from "../components/features/AdditionalSourceForms";
+import { AddMaterialModal } from "../components/creation/AddMaterialModal";
 import { AskDrawer } from "../components/features/AskDrawer";
 import { BuildHistoryPanel } from "../components/features/BuildHistoryPanel";
 import { CoveragePanel } from "../components/features/CoveragePanel";
@@ -25,44 +19,32 @@ import { CurationPanel } from "../components/features/CurationPanel";
 import { PlaylistSyncPanel } from "../components/features/PlaylistSyncPanel";
 import { SourcePlayer } from "../components/features/SourcePlayer";
 import type { SourcePlayerReference } from "../components/features/SourcePlayer";
-import { BuildCard } from "../components/course/BuildCard";
+import { AnimatedModal } from "../components/motion";
 import { CourseBackupCard } from "../components/course/CourseBackupCard";
+import { EditCourseDialog, GenerateDialog } from "../components/course/CourseDialogs";
 import { CourseHeader } from "../components/course/CourseHeader";
-import { CourseMetadataCard } from "../components/course/CourseMetadataCard";
 import { CoursePracticeTab } from "../components/course/CoursePracticeTab";
 import { CourseStatusStrip } from "../components/course/CourseStatusStrip";
 import { EmptyCourseState } from "../components/course/EmptyCourseState";
-import { GenerationCard } from "../components/course/GenerationCard";
 import { MaterialCard } from "../components/course/MaterialCard";
 import { ModelFallbackModal } from "../components/course/ModelFallbackModal";
 import { QuickSetup } from "../components/course/QuickSetup";
 import { ReaderRail } from "../components/course/ReaderRail";
 import { TopicMobileDisclosure, TopicSidebar } from "../components/course/TopicSidebar";
 import { TopicReader } from "../components/course/TopicReader";
-import { VisualCard } from "../components/course/VisualCard";
 import { useCourseBuild } from "../components/course/useCourseBuild";
 import { useCourseData } from "../components/course/useCourseData";
 import type { CourseNotify } from "../components/course/useCourseData";
 import { useCourseMaterials } from "../components/course/useCourseMaterials";
 import { useCourseReader } from "../components/course/useCourseReader";
 import { ErrorBanner, Spinner } from "../components/ui";
-import { coursePalette } from "../courseTheme";
-import type { AskCitation, TopicReference } from "../types";
+import { coverPaletteFor } from "../components/dashboard/coverPresets";
+import type { AskCitation, DuplicateTopicGroup, TopicReference } from "../types";
 
-/**
- * Render the course workspace (five tab views and shared overlays).
- *
- * Args:
- *   None; the course id and URL view/topic params come from the router.
- *
- * Returns:
- *   The course header, status strip, active tab view, and feature overlays
- *   (Ask drawer, source player, curation slide-over, model fallback modal).
- */
+/** Render the course workspace (Learn / Practice / Materials + dialogs). */
 export default function CoursePage() {
   const navigate = useNavigate();
   const { pushToast } = useToast();
-  // One adapter feeds both hook-level notices and feature `onToast` props.
   const notify = useCallback<CourseNotify>(
     (message, tone = "info") => {
       pushToast({ message, tone });
@@ -98,7 +80,6 @@ export default function CoursePage() {
     notesError,
     retryNotes,
     error,
-    setError,
     refreshing,
     onRefresh,
     selectedTopic,
@@ -112,7 +93,6 @@ export default function CoursePage() {
     setSelectedTopicId,
     refreshAll,
     load,
-    loadQuizCounts,
     buildHistoryKey,
   } = data;
 
@@ -129,18 +109,33 @@ export default function CoursePage() {
     selectedNote,
     topicQuizCount,
     showQuickSetup,
-    setError,
+    setError: data.setError,
     reloadCourse: load,
     fallbackPrompt: build.fallbackPrompt,
   });
 
-  // Feature overlay state stays in the page orchestrator so every child
-  // shares the same Ask, player, curation, and highlight-refresh lifecycle.
+  // Mirror reader focus mode on <body> so global chrome can step aside while
+  // the learner is reading; always clean up when leaving the mode or page.
+  useEffect(() => {
+    const active = reader.focusMode && view === "learn";
+    document.body.classList.toggle("reader-focus-mode", active);
+    return () => {
+      document.body.classList.remove("reader-focus-mode");
+    };
+  }, [reader.focusMode, view]);
+
   const [curationOpen, setCurationOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
   const [askQuote, setAskQuote] = useState<string | null>(null);
   const [playerReference, setPlayerReference] = useState<SourcePlayerReference | null>(null);
   const [highlightsRefreshKey, setHighlightsRefreshKey] = useState(0);
+  const [addMaterialOpen, setAddMaterialOpen] = useState(false);
+  const [generateOpen, setGenerateOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [coverageOpen, setCoverageOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [mergingDuplicates, setMergingDuplicates] = useState(false);
 
   const openCuration = useCallback(() => setCurationOpen(true), []);
   const closeCuration = useCallback(() => setCurationOpen(false), []);
@@ -157,7 +152,6 @@ export default function CoursePage() {
     setPlayerReference({ source_id: ref.source_id, ts: ref.ts, page: ref.page });
   }, []);
   const openCitation = useCallback((citation: AskCitation) => {
-    // Close the drawer so the docked player is visible beside the reader.
     setAskOpen(false);
     setAskQuote(null);
     setPlayerReference({
@@ -166,19 +160,62 @@ export default function CoursePage() {
       page: citation.page,
     });
   }, []);
-  const bumpHighlights = useCallback(
-    () => setHighlightsRefreshKey((key) => key + 1),
-    [],
-  );
+  const bumpHighlights = useCallback(() => setHighlightsRefreshKey((key) => key + 1), []);
   const refreshCourseContent = useCallback(() => {
     void refreshAll();
   }, [refreshAll]);
-  const refreshAfterQuestions = useCallback(async () => {
-    await Promise.all([load(), loadQuizCounts()]);
-  }, [load, loadQuizCounts]);
-  const openGlobalSettings = useCallback(() => navigate("/settings"), [navigate]);
-  const openGenerateTab = useCallback(() => setView("generate"), [setView]);
-  const openMaterialsTab = useCallback(() => setView("materials"), [setView]);
+
+  // Reader link "Open Visual OCR settings" asks Materials to open Generate.
+  useEffect(() => {
+    function onOpenGenerate() {
+      setGenerateOpen(true);
+    }
+    window.addEventListener("cg:open-generate", onOpenGenerate);
+    return () => window.removeEventListener("cg:open-generate", onOpenGenerate);
+  }, []);
+
+  const onToggleArchive = useCallback(async () => {
+    if (!detail) return;
+    try {
+      await api.updateCourse(courseId, { archived: !detail.archived });
+      if (!detail.archived) {
+        pushToast({ message: "Course archived.", tone: "success" });
+        navigate("/");
+      } else {
+        await refreshAll();
+        pushToast({ message: "Course restored.", tone: "success" });
+      }
+    } catch (err) {
+      pushToast({
+        message: err instanceof Error ? err.message : String(err),
+        tone: "error",
+      });
+    }
+  }, [courseId, detail, navigate, pushToast, refreshAll]);
+
+  async function mergeDuplicate(group: DuplicateTopicGroup) {
+    if (mergingDuplicates) return;
+    const [targetId, ...sourceIds] = group.topic_ids;
+    if (!targetId || sourceIds.length === 0) return;
+    setMergingDuplicates(true);
+    try {
+      // Groups can hold more than two topics; fold every source into the first.
+      for (const sourceId of sourceIds) {
+        await api.mergeTopics(courseId, sourceId, targetId);
+      }
+      pushToast({ message: "Topics merged.", tone: "success" });
+      await refreshAll();
+    } catch (err) {
+      pushToast({
+        message: err instanceof Error ? err.message : String(err),
+        tone: "error",
+      });
+      // Earlier merges in the group may already have committed.
+      await refreshAll().catch(() => undefined);
+    } finally {
+      setMergingDuplicates(false);
+    }
+  }
 
   if (!detail && !error) {
     return (
@@ -187,11 +224,9 @@ export default function CoursePage() {
       </div>
     );
   }
-  if (!detail) {
-    return <ErrorBanner message={error} />;
-  }
+  if (!detail) return <ErrorBanner message={error} />;
 
-  const palette = coursePalette(detail.course.title);
+  const palette = coverPaletteFor(detail.course.title, detail.cover_color);
   const topicNavProps = {
     courseId,
     allTopics: detail.topics,
@@ -206,36 +241,29 @@ export default function CoursePage() {
   };
 
   return (
-    <div className="course-wide space-y-6">
-      <CourseHeader
-        courseId={courseId}
-        detail={detail}
-        palette={palette}
-        deadCount={materials.deadCount}
-        cancelling={build.cancelling}
-        refreshing={refreshing}
-        view={view}
-        onRefresh={onRefresh}
-        onSetView={setView}
-        onOpenCuration={openCuration}
-      />
+    <div className="course-wide space-y-5">
+      {!reader.focusMode ? (
+        <CourseHeader
+          courseId={courseId}
+          detail={detail}
+          palette={palette}
+          deadCount={materials.deadCount}
+          cancelling={build.cancelling}
+          refreshing={refreshing}
+          view={view}
+          onRefresh={onRefresh}
+          onSetView={setView}
+          onOpenCuration={openCuration}
+          onOpenEdit={() => setEditOpen(true)}
+          onOpenGenerate={() => setGenerateOpen(true)}
+          onOpenCoverage={() => setCoverageOpen(true)}
+          onOpenHistory={() => setHistoryOpen(true)}
+          onOpenExport={() => setExportOpen(true)}
+          onToggleArchive={onToggleArchive}
+        />
+      ) : null}
 
       <ErrorBanner message={error} />
-
-      <CourseStatusStrip
-        detail={detail}
-        view={view}
-        buildBusy={build.buildingBusy}
-        cancelling={build.cancelling}
-        autoBuild={build.autoBuild}
-        onToggleAutoBuild={build.onToggleAutoBuild}
-        onBuildNow={() => build.onBuildClick("build")}
-        onRetryDead={materials.onRetryDead}
-        onCancelBuild={() => void build.onCancelBuild()}
-        onOpenSettings={openGenerateTab}
-        onOpenVisualSettings={reader.onOpenVisualSettings}
-        onEnableVisualAndRetry={materials.onEnableVisualAndRetry}
-      />
 
       {view === "learn" && (
         <div>
@@ -247,135 +275,173 @@ export default function CoursePage() {
               buildBusy={build.buildingBusy || detail.building}
               onAddOnly={materials.addQuickMaterial}
               onBuild={materials.onQuickBuild}
-              onOpenSettings={openMaterialsTab}
+              onOpenSettings={() => setGenerateOpen(true)}
             />
           ) : detail.topics.length === 0 ? (
             <EmptyCourseState
               building={detail.building}
               sourceCount={detail.sources.length}
               palette={palette}
-              onOpenSettings={detail.sources.length > 0 ? openGenerateTab : openMaterialsTab}
+              onOpenSettings={detail.sources.length > 0 ? () => setGenerateOpen(true) : () => setView("materials")}
             />
           ) : (
-            <>
-              <ReadingProgress />
-              <div
-                className={
-                  reader.focusMode
-                    ? "grid grid-cols-1 items-start gap-7"
-                    : "grid grid-cols-1 items-start gap-7 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)_220px]"
-                }
-              >
+            <div
+              className={
+                reader.focusMode
+                  ? "grid grid-cols-1 items-start gap-6"
+                  : "grid grid-cols-1 items-start gap-6 lg:grid-cols-[240px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)_200px]"
+              }
+            >
+              {!reader.focusMode ? (
+                <TopicSidebar
+                  {...topicNavProps}
+                  completedTopics={detail.read_topics}
+                  totalTopics={detail.topics.length}
+                />
+              ) : null}
+
+              <div className={`min-w-0 ${reader.focusMode ? "mx-auto w-full max-w-[48rem]" : "w-full"}`}>
                 {!reader.focusMode ? (
-                  <TopicSidebar
+                  <TopicMobileDisclosure
                     {...topicNavProps}
-                    completedTopics={detail.completed_topics}
-                    totalTopics={detail.topics.length}
+                    selectedIndex={selectedIndex}
+                    topicsCount={detail.topics.length}
+                    completedTopics={detail.read_topics}
+                    filteredCount={reader.filteredTopics.length}
                   />
                 ) : null}
 
-                <div
-                  className={`min-w-0 ${
-                    reader.focusMode ? "mx-auto w-full max-w-[46rem]" : "w-full"
-                  }`}
-                >
-                  {!reader.focusMode ? (
-                    <TopicMobileDisclosure
-                      {...topicNavProps}
-                      selectedIndex={selectedIndex}
-                      topicsCount={detail.topics.length}
-                      completedTopics={detail.completed_topics}
-                      filteredCount={reader.filteredTopics.length}
-                    />
-                  ) : null}
-
-                  {selectedTopic ? (
-                    <TopicReader
-                      courseId={courseId}
-                      topic={selectedTopic}
-                      topicIndex={selectedIndex}
-                      topicsCount={detail.topics.length}
-                      note={selectedNote}
-                      notesLoaded={notesLoaded}
-                      notesLoading={notesLoading}
-                      notesError={notesError}
-                      onRetryNotes={retryNotes}
-                      minutes={selectedMinutes}
-                      prevTopic={selectedPrev}
-                      nextTopic={selectedNext}
-                      bookmarked={reader.bookmarks.has(selectedTopic.id)}
-                      onToggleBookmark={() => reader.toggleBookmark(selectedTopic.id)}
-                      onSelectTopic={setSelectedTopicId}
-                      focusMode={reader.focusMode}
-                      onToggleFocusMode={reader.onToggleFocusMode}
-                      startingQuiz={reader.startingQuiz}
-                      topicQuizCount={topicQuizCount}
-                      onQuizTopic={reader.onQuizTopic}
-                      onOpenSettings={openGenerateTab}
-                      onOpenAsk={openAsk}
-                      onOpenReference={openReference}
-                      highlightsRefreshKey={highlightsRefreshKey}
-                      onHighlightsChanged={bumpHighlights}
-                      onQuestionsExtended={refreshAfterQuestions}
-                      onTopicStatusChanged={() => void load()}
-                      onToast={notify}
-                    />
-                  ) : null}
-                </div>
-
-                {!reader.focusMode ? (
-                  <aside className="hidden xl:sticky xl:top-20 xl:block" aria-label="Reading aids">
-                    <ReaderRail
-                      note={selectedNote}
-                      activeSection={reader.activeSection}
-                      onSelectSection={reader.setActiveSection}
-                      onJumpToSources={reader.jumpToSources}
-                    />
-                  </aside>
+                {selectedTopic ? (
+                  <TopicReader
+                    courseId={courseId}
+                    topic={selectedTopic}
+                    topicIndex={selectedIndex}
+                    topicsCount={detail.topics.length}
+                    note={selectedNote}
+                    notesLoaded={notesLoaded}
+                    notesLoading={notesLoading}
+                    notesError={notesError}
+                    onRetryNotes={retryNotes}
+                    minutes={selectedMinutes}
+                    prevTopic={selectedPrev}
+                    nextTopic={selectedNext}
+                    bookmarked={reader.bookmarks.has(selectedTopic.id)}
+                    onToggleBookmark={() => reader.toggleBookmark(selectedTopic.id)}
+                    onSelectTopic={setSelectedTopicId}
+                    focusMode={reader.focusMode}
+                    onToggleFocusMode={reader.onToggleFocusMode}
+                    startingQuiz={reader.startingQuiz}
+                    topicQuizCount={topicQuizCount}
+                    onQuizTopic={reader.onQuizTopic}
+                    onOpenSettings={() => setGenerateOpen(true)}
+                    onOpenAsk={openAsk}
+                    onOpenReference={openReference}
+                    highlightsRefreshKey={highlightsRefreshKey}
+                    onHighlightsChanged={bumpHighlights}
+                    onQuestionsExtended={refreshCourseContent}
+                    onTopicStatusChanged={() => void load()}
+                    onToast={notify}
+                  />
                 ) : null}
               </div>
-            </>
+
+              {!reader.focusMode ? (
+                <aside className="hidden xl:sticky xl:top-20 xl:block" aria-label="Reading aids">
+                  <ReaderRail
+                    note={selectedNote}
+                    activeSection={reader.activeSection}
+                    onSelectSection={reader.setActiveSection}
+                    onJumpToSources={reader.jumpToSources}
+                  />
+                </aside>
+              ) : null}
+            </div>
           )}
         </div>
       )}
 
+      {view === "practice" && (
+        <div className="animate-rise mx-auto max-w-4xl">
+          <CoursePracticeTab courseId={courseId} />
+        </div>
+      )}
+
       {view === "materials" && (
-        <div className="animate-rise mx-auto max-w-4xl space-y-5">
-          <div>
-            <h2 className="text-ink text-lg font-semibold">Course materials</h2>
-            <p className="text-muted mt-1 text-sm">
-              Videos, PDFs, audio, text, and web articles this course is made from.
-            </p>
+        <div className="animate-rise mx-auto max-w-4xl space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-ink text-lg font-semibold">Materials</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="btn-primary !py-2 text-xs"
+                onClick={() => setAddMaterialOpen(true)}
+              >
+                + Add material
+              </button>
+              <button
+                type="button"
+                className="btn-ghost !py-2 text-xs"
+                onClick={() => setGenerateOpen(true)}
+              >
+                Generate
+              </button>
+            </div>
           </div>
+
+          <CourseStatusStrip
+            detail={detail}
+            view={view}
+            buildBusy={build.buildingBusy}
+            cancelling={build.cancelling}
+            autoBuild={build.autoBuild}
+            onToggleAutoBuild={build.onToggleAutoBuild}
+            onBuildNow={() => setGenerateOpen(true)}
+            onRetryDead={materials.onRetryDead}
+            onCancelBuild={() => void build.onCancelBuild()}
+            onOpenSettings={() => setGenerateOpen(true)}
+            onOpenVisualSettings={() => setGenerateOpen(true)}
+            onEnableVisualAndRetry={materials.onEnableVisualAndRetry}
+          />
+
+          {detail.duplicate_topics && detail.duplicate_topics.length > 0 ? (
+            <section
+              className="border-amberline bg-amberbg text-amberink space-y-1 rounded-lg border px-4 py-3 text-xs"
+              aria-label="Possible duplicate topics"
+            >
+              {detail.duplicate_topics.map((group) => (
+                <div key={group.topic_ids.join("-")} className="flex flex-wrap items-center gap-2 py-0.5">
+                  <span className="min-w-0 flex-1">
+                    Possibly duplicate:{" "}
+                    {group.titles.map((title, index) => (
+                      <span key={`${title}-${index}`}>
+                        {index > 0 ? (index === group.titles.length - 1 ? " and " : ", ") : null}
+                        <strong>{title}</strong>
+                      </span>
+                    ))}{" "}
+                    ({Math.round(group.similarity * 100)}% similar)
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-ghost !py-1 text-xs"
+                    disabled={mergingDuplicates}
+                    onClick={() => void mergeDuplicate(group)}
+                  >
+                    Merge
+                  </button>
+                  <button type="button" className="btn-quiet !py-1 text-xs" onClick={openCuration}>
+                    Review
+                  </button>
+                </div>
+              ))}
+            </section>
+          ) : null}
 
           <MaterialCard
             courseId={courseId}
-            sources={detail.sources}
             visibleSources={materials.visibleSources}
             totalSources={materials.totalSources}
             doneCount={materials.doneCount}
             deadCount={materials.deadCount}
-            addTab={materials.addTab}
-            onAddTabChange={materials.setAddTab}
-            url={materials.url}
-            onUrlChange={materials.setUrl}
-            pdfFile={materials.pdfFile}
-            onPdfFileChange={materials.setPdfFile}
-            pdfInputRef={materials.pdfInput}
-            pdfPageStart={materials.pdfPageStart}
-            onPdfPageStartChange={materials.setPdfPageStart}
-            pdfPageEnd={materials.pdfPageEnd}
-            onPdfPageEndChange={materials.setPdfPageEnd}
-            videoFile={materials.videoFile}
-            onVideoFileChange={materials.setVideoFile}
-            captionsFile={materials.captionsFile}
-            onCaptionsFileChange={materials.setCaptionsFile}
-            videoInputRef={materials.videoInput}
-            captionsInputRef={materials.captionsInput}
-            busy={materials.busy}
-            onYouTubeSubmit={materials.onYouTube}
-            onPdfSubmit={materials.onPdf}
-            onVideoSubmit={materials.onVideo}
             sourceQuery={materials.sourceQuery}
             onSourceQueryChange={materials.setSourceQuery}
             stateFilter={materials.stateFilter}
@@ -383,131 +449,14 @@ export default function CoursePage() {
             onRetryDead={materials.onRetryDead}
             onRetry={materials.onRetry}
             onDeleteSource={materials.onDeleteSource}
-            onPdfQueued={refreshCourseContent}
-            onToast={notify}
           />
 
-          <section className="space-y-2" aria-labelledby="more-material-title">
-            <div>
-              <h3 id="more-material-title" className="text-ink text-base font-semibold">
-                More ways to add material
-              </h3>
-              <p className="text-muted mt-0.5 text-xs leading-relaxed">
-                Upload audio or Markdown/text files, or save a public web article as a source.
-              </p>
+          <details className="panel px-4 py-3 text-sm">
+            <summary className="text-ink2 cursor-pointer font-medium">Playlist sync</summary>
+            <div className="pt-3">
+              <PlaylistSyncPanel courseId={courseId} onToast={notify} />
             </div>
-            <AdditionalSourceForms
-              courseId={courseId}
-              onAdded={refreshCourseContent}
-              onToast={notify}
-            />
-          </section>
-
-          <section className="space-y-2" aria-labelledby="playlist-sync-title">
-            <div>
-              <h3 id="playlist-sync-title" className="text-ink text-base font-semibold">
-                Playlist sync
-              </h3>
-              <p className="text-muted mt-0.5 text-xs leading-relaxed">
-                Re-check saved YouTube playlists for newly added videos and choose what to add.
-              </p>
-            </div>
-            <PlaylistSyncPanel courseId={courseId} onToast={notify} />
-          </section>
-        </div>
-      )}
-
-      {view === "generate" && (
-        <div className="animate-rise mx-auto max-w-4xl space-y-5">
-          <div>
-            <h2 className="text-ink text-lg font-semibold">Generate &amp; build</h2>
-            <p className="text-muted mt-1 text-sm">
-              Configure optional Visual OCR, choose the AI model, build or regenerate notes and
-              quiz, and review generation status and backup options.
-            </p>
-          </div>
-
-          <VisualCard
-            enabled={detail.visual_enabled}
-            timing={detail.visual_timing}
-            height={detail.visual_height}
-            onToggle={materials.onToggleVisual}
-            onTimingChange={materials.onTimingChange}
-            onHeightChange={materials.onHeightChange}
-            onAddPictures={materials.onAddPictures}
-          />
-
-          <BuildCard
-            building={detail.building}
-            topicCount={detail.topic_count}
-            manualNotes={detail.generation.manual_notes}
-            buildProgress={detail.build_progress}
-            buildModel={build.buildModel}
-            buildModels={build.buildModels}
-            modelOptions={build.modelOptions}
-            buildModelValid={build.buildModelValid}
-            buildThinking={build.buildThinking}
-            buildingBusy={build.buildingBusy}
-            cancelling={build.cancelling}
-            savingDefault={build.savingDefault}
-            saveDefaultNotice={build.saveDefaultNotice}
-            saveDefaultError={build.saveDefaultError}
-            buildError={build.buildError}
-            onBuildModelChange={build.onBuildModelChange}
-            onThinkingChange={build.onThinkingChange}
-            onSaveAsDefault={build.onSaveAsDefault}
-            onBuildClick={build.onBuildClick}
-            onUseDefault={build.onUseDefault}
-            onCancelBuild={build.onCancelBuild}
-          />
-
-          <GenerationCard
-            detail={detail}
-            exportUrl={api.exportJsonUrl(courseId)}
-            buildingBusy={build.buildingBusy}
-            cancelling={build.cancelling}
-            onCancelBuild={build.onCancelBuild}
-            onBuildClick={build.onBuildClick}
-            onRetryDead={materials.onRetryDead}
-            onRetrySource={materials.onRetry}
-          />
-        </div>
-      )}
-
-      {view === "practice" && (
-        <div className="animate-rise mx-auto max-w-4xl space-y-5">
-          <div>
-            <h2 className="text-ink text-lg font-semibold">Practice</h2>
-            <p className="text-muted mt-1 text-sm">
-              Jump into a quiz, review flashcards, and track recent attempts and missed
-              questions for this course.
-            </p>
-          </div>
-          <CoursePracticeTab courseId={courseId} />
-        </div>
-      )}
-
-      {view === "more" && (
-        <div className="animate-rise mx-auto max-w-4xl space-y-5">
-          <div>
-            <h2 className="text-ink text-lg font-semibold">More</h2>
-            <p className="text-muted mt-1 text-sm">
-              Course details, exports and backups, cross-source coverage, and build history.
-            </p>
-          </div>
-
-          <CourseMetadataCard detail={detail} />
-
-          <CourseBackupCard courseId={courseId} courseTitle={detail.course.title} />
-
-          <CoveragePanel
-            courseId={courseId}
-            onToast={notify}
-            onOpenSettings={openGlobalSettings}
-            onChanged={refreshCourseContent}
-          />
-
-          <BuildHistoryPanel courseId={courseId} refreshKey={buildHistoryKey} />
+          </details>
         </div>
       )}
 
@@ -517,6 +466,122 @@ export default function CoursePage() {
         onCancel={build.onDismissFallback}
         onTryDefault={build.onTryDefaultModel}
       />
+
+      <AddMaterialModal
+        courseId={courseId}
+        open={addMaterialOpen}
+        onClose={() => setAddMaterialOpen(false)}
+        onAdded={refreshCourseContent}
+        onToast={notify}
+      />
+
+      <GenerateDialog
+        open={generateOpen}
+        onClose={() => setGenerateOpen(false)}
+        build={{
+          building: detail.building,
+          topicCount: detail.topic_count,
+          manualNotes: detail.generation.manual_notes,
+          buildProgress: detail.build_progress,
+          buildModel: build.buildModel,
+          buildModels: build.buildModels,
+          modelOptions: build.modelOptions,
+          buildModelValid: build.buildModelValid,
+          buildThinking: build.buildThinking,
+          buildingBusy: build.buildingBusy,
+          cancelling: build.cancelling,
+          savingDefault: build.savingDefault,
+          saveDefaultNotice: build.saveDefaultNotice,
+          saveDefaultError: build.saveDefaultError,
+          buildError: build.buildError,
+          onBuildModelChange: build.onBuildModelChange,
+          onThinkingChange: build.onThinkingChange,
+          onSaveAsDefault: build.onSaveAsDefault,
+          onBuildClick: build.onBuildClick,
+          onUseDefault: build.onUseDefault,
+          onCancelBuild: build.onCancelBuild,
+        }}
+        visual={{
+          enabled: detail.visual_enabled,
+          timing: detail.visual_timing,
+          height: detail.visual_height,
+          onToggle: materials.onToggleVisual,
+          onTimingChange: materials.onTimingChange,
+          onHeightChange: materials.onHeightChange,
+          onAddPictures: materials.onAddPictures,
+        }}
+        notesSummary={
+          detail.topic_count > 0
+            ? `${detail.generation.notes_current} of ${detail.topic_count} notes up to date · ${detail.generation.questions_total} questions`
+            : undefined
+        }
+      />
+
+      <EditCourseDialog
+        detail={detail}
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        onUpdated={refreshCourseContent}
+      />
+
+      <AnimatedModal open={coverageOpen} onClose={() => setCoverageOpen(false)} ariaLabel="Coverage">
+        <div className="max-h-[90vh] w-[min(96vw,64rem)] overflow-y-auto">
+          <div className="panel p-2">
+            <div className="flex justify-end p-1">
+              <button
+                type="button"
+                className="btn-quiet !p-1"
+                aria-label="Close coverage"
+                onClick={() => setCoverageOpen(false)}
+              >
+                <X className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+              </button>
+            </div>
+            <CoveragePanel
+              courseId={courseId}
+              onToast={notify}
+              onOpenSettings={() => navigate("/settings")}
+              onChanged={refreshCourseContent}
+            />
+          </div>
+        </div>
+      </AnimatedModal>
+
+      <AnimatedModal open={historyOpen} onClose={() => setHistoryOpen(false)} ariaLabel="Build history">
+        <div className="panel max-h-[90vh] w-[min(96vw,48rem)] overflow-y-auto p-4">
+          <div className="mb-2 flex justify-end">
+            <button
+              type="button"
+              className="btn-quiet !p-1"
+              aria-label="Close build history"
+              onClick={() => setHistoryOpen(false)}
+            >
+              <X className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+            </button>
+          </div>
+          <BuildHistoryPanel courseId={courseId} refreshKey={buildHistoryKey} />
+        </div>
+      </AnimatedModal>
+
+      <AnimatedModal open={exportOpen} onClose={() => setExportOpen(false)} ariaLabel="Export and backup">
+        <div className="max-h-[90vh] w-[min(96vw,48rem)] overflow-y-auto">
+          <div className="panel p-2">
+            <div className="flex justify-end p-1">
+              <button
+                type="button"
+                className="btn-quiet !p-1"
+                aria-label="Close export"
+                onClick={() => setExportOpen(false)}
+              >
+                <X className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="p-2">
+              <CourseBackupCard courseId={courseId} courseTitle={detail.course.title} />
+            </div>
+          </div>
+        </div>
+      </AnimatedModal>
 
       <CurationPanel
         courseId={courseId}
@@ -537,8 +602,6 @@ export default function CoursePage() {
         onToast={notify}
       />
 
-      {/* Portal the fixed player out of the animated route wrapper so its
-          viewport positioning is not relative to a transformed ancestor. */}
       {createPortal(
         <SourcePlayer
           courseId={courseId}

@@ -6,6 +6,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import ShortcutHelp, {
+  hasOpenOverlay,
   isShortcutHelpKey,
   isTypingTarget,
   shouldToggleShortcutHelp,
@@ -91,6 +92,32 @@ describe("shouldToggleShortcutHelp", () => {
   });
 });
 
+describe("hasOpenOverlay", () => {
+  it("detects dialogs, menus, and aria-modal surfaces in the supplied root", () => {
+    const root = document.createElement("div");
+    expect(hasOpenOverlay(root)).toBe(false);
+
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    root.appendChild(dialog);
+    expect(hasOpenOverlay(root)).toBe(true);
+    dialog.remove();
+    expect(hasOpenOverlay(root)).toBe(false);
+
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    root.appendChild(menu);
+    expect(hasOpenOverlay(root)).toBe(true);
+    menu.remove();
+
+    const modal = document.createElement("div");
+    modal.setAttribute("aria-modal", "true");
+    root.appendChild(modal);
+    expect(hasOpenOverlay(root)).toBe(true);
+    modal.remove();
+  });
+});
+
 describe("ShortcutHelp dialog", () => {
   it("renders nothing while closed", () => {
     render(<ShortcutHelp open={false} onClose={() => undefined} />);
@@ -117,6 +144,8 @@ describe("ShortcutHelp dialog", () => {
     expect(screen.getByText("Reveal or flip the flashcard")).toBeInTheDocument();
     expect(screen.getByText(/Rate the revealed card/)).toBeInTheDocument();
     expect(screen.getByText(/Quiz navigator:/)).toBeInTheDocument();
+    expect(screen.getByText(/numbered question button/i)).toBeInTheDocument();
+    expect(screen.queryByText(/\bdot\b/i)).not.toBeInTheDocument();
   });
 
   it("calls onClose from the close button, Escape, and the backdrop", () => {

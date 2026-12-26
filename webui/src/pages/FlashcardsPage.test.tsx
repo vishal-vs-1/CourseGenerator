@@ -104,6 +104,31 @@ function renderDeck(initialEntry: string) {
   );
 }
 
+/** Render embedded deck inside a Practice-like course route with optional callback. */
+function renderEmbeddedDeck(
+  initialTopicId: string | null = null,
+  onTopicChange?: (topicId: string | null) => void,
+) {
+  return render(
+    <MemoryRouter
+      initialEntries={[`/courses/${COURSE_ID}?tab=practice&topic=${TOPIC_ALGEBRA}`]}
+    >
+      <Routes>
+        <Route
+          path="/courses/:courseId"
+          element={
+            <FlashcardsPage
+              embedded
+              initialTopicId={initialTopicId}
+              onTopicChange={onTopicChange}
+            />
+          }
+        />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
 /** Mimic the backend rating response including updated review state + due flag. */
 async function fakeRate(_courseId: string, cardId: string, rating: 0 | 1 | 2 | 3) {
   return {
@@ -144,8 +169,8 @@ describe("FlashcardsPage", () => {
       /due only|due today|nothing due|caught up for today/i,
     );
 
-    // Header counts are self-paced inventory, not a due count.
-    expect(screen.getByText("4 cards · 2 needs review · 1 unseen")).toBeInTheDocument();
+    // Header counts reflect the selected topic scope (Algebra: 3 cards).
+    expect(screen.getByText("3 cards · 2 needs review · 1 unseen · Algebra")).toBeInTheDocument();
 
     // ?topic=t1 scopes the initial queue to Algebra while the selector mirrors it.
     expect(screen.getByText("Card 1 of 3")).toBeInTheDocument();
@@ -348,5 +373,81 @@ describe("FlashcardsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /Good/ }));
     expect(await screen.findByRole("heading", { name: "Deck complete" })).toBeInTheDocument();
     expect(api.rateFlashcard).toHaveBeenCalledTimes(2);
+  });
+
+  it("embedded deck ignores the reader ?topic, reports topic changes, and hides Back to course", async () => {
+    const onTopicChange = vi.fn();
+    const first = renderEmbeddedDeck(null, onTopicChange);
+    expect(await screen.findByText("Front card-again")).toBeInTheDocument();
+    // URL still has topic=t1 from the reader, but without an explicit seed the
+    // embedded deck stays on All cards and offers no Back to course link.
+    expect(screen.getByText("Card 1 of 4")).toBeInTheDocument();
+    expect(screen.getByLabelText("Filter by topic")).toHaveValue("all");
+    expect(screen.queryByRole("link", { name: "Back to course" })).not.toBeInTheDocument();
+    first.unmount();
+
+    const seeded = renderEmbeddedDeck(TOPIC_ALGEBRA, onTopicChange);
+    expect(await screen.findByText("Front card-again")).toBeInTheDocument();
+    expect(screen.getByLabelText("Filter by topic")).toHaveValue(TOPIC_ALGEBRA);
+    expect(onTopicChange).toHaveBeenCalledWith(TOPIC_ALGEBRA);
+    seeded.unmount();
+
+    vi.mocked(api.getFlashcards).mockResolvedValueOnce({
+      ...DECK,
+      cards: [],
+      count: 0,
+    });
+    const emptyDeck = renderEmbeddedDeck(null, onTopicChange);
+    expect(await screen.findByText("No flashcards yet")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Back to course" })).not.toBeInTheDocument();
+    emptyDeck.unmount();
+  });
+
+  it("embedded deck hides Back to course in empty-filter and deck-complete states", async () => {
+    const emptyFilter = renderEmbeddedDeck(TOPIC_GEOMETRY);
+    expect(await screen.findByText("Front card-good")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /Needs review/ }));
+    expect(await screen.findByText("No cards in this filter")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Back to course" })).not.toBeInTheDocument();
+    emptyFilter.unmount();
+
+    renderEmbeddedDeck(TOPIC_GEOMETRY);
+    expect(await screen.findByText("Front card-good")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /show answer/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Good/ }));
+    expect(await screen.findByRole("heading", { name: "Deck complete" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Back to course" })).not.toBeInTheDocument();
+  });
+
+  it("ignores flashcard keyboard shortcuts while an overlay dialog is open", async () => {
+    renderDeck(`/courses/${COURSE_ID}/flashcards?topic=${TOPIC_ALGEBRA}`);
+    expect(await screen.findByText("Front card-again")).toBeInTheDocument();
+
+    const overlay = document.createElement("div");
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    document.body.appendChild(overlay);
+    try {
+      fireEvent.keyDown(window, { key: " " });
+      expect(screen.getByRole("button", { name: "Reveal the answer" })).toBeInTheDocument();
+
+      overlay.remove();
+      fireEvent.click(screen.getByRole("button", { name: "Reveal the answer" }));
+      expect(await screen.findByRole("button", { name: /Good/ })).toBeInTheDocument();
+
+      const ratingOverlay = document.createElement("div");
+      ratingOverlay.setAttribute("role", "dialog");
+      ratingOverlay.setAttribute("aria-modal", "true");
+      document.body.appendChild(ratingOverlay);
+      try {
+        fireEvent.keyDown(window, { key: "3" });
+        expect(api.rateFlashcard).not.toHaveBeenCalled();
+        expect(screen.getByText("Front card-again")).toBeInTheDocument();
+      } finally {
+        ratingOverlay.remove();
+      }
+    } finally {
+      overlay.remove();
+    }
   });
 });

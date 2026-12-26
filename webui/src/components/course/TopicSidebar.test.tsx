@@ -1,6 +1,7 @@
 /* Behavior tests for collapsible chapter groups in TopicSidebar: grouping
  * threshold, active-group auto-expansion, persisted collapse state, flat
- * filtered list, and preserved row selection/mastery metadata. */
+ * filtered list, and preserved row selection/bookmark metadata without
+ * repeated stats. */
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -28,6 +29,15 @@ function makeTopic(index: number, overrides: Partial<TopicSummary> = {}): TopicS
     topic_quiz_latest_score: null,
     topic_quiz_count: 0,
     manually_completed: false,
+    reading_status: "not_started",
+    coverage_pct: null,
+    wrong_count: 0,
+    read: false,
+    completed_at: null,
+    first_viewed_at: null,
+    last_viewed_at: null,
+    last_practiced_at: null,
+    weak: false,
     ...overrides,
   };
 }
@@ -123,7 +133,7 @@ describe("TopicSidebar chapter groups", () => {
     expect(screen.queryByTitle("Topic 2")).not.toBeInTheDocument();
   });
 
-  it("preserves selection, mastery, quiz tag, bookmark, and manual completion metadata", () => {
+  it("preserves selection, read state, and bookmark metadata without repeated stats", () => {
     const onSelectTopic = vi.fn();
     const topics = [
       makeTopic(1, {
@@ -134,6 +144,15 @@ describe("TopicSidebar chapter groups", () => {
         accuracy: 100,
         topic_quiz_best_score: 90,
         manually_completed: true,
+        reading_status: "read",
+        coverage_pct: 100,
+        wrong_count: 0,
+        read: true,
+    completed_at: null,
+    first_viewed_at: null,
+    last_viewed_at: null,
+    last_practiced_at: null,
+    weak: false,
       }),
       makeTopic(2, { status: "started", total: 4, mastered: 2, answered: 2, accuracy: 50 }),
     ];
@@ -149,12 +168,12 @@ describe("TopicSidebar chapter groups", () => {
 
     const firstRow = rowButton("Topic 1");
     expect(firstRow).toHaveAttribute("aria-current", "true");
-    expect(within(firstRow).getByText("Marked complete")).toBeInTheDocument();
-    expect(within(firstRow).getByText("Quiz 90%")).toBeInTheDocument();
+    expect(within(firstRow).getByTitle("Read")).toBeInTheDocument();
     expect(within(firstRow).getByRole("img", { name: "Bookmarked" })).toBeInTheDocument();
+    expect(within(firstRow).queryByText(/Quiz|100%|Marked complete/)).not.toBeInTheDocument();
 
     const secondRow = rowButton("Topic 2");
-    expect(within(secondRow).getByText(/Started · 2\/4 · 50%/)).toBeInTheDocument();
+    expect(within(secondRow).queryByText(/Started/)).not.toBeInTheDocument();
 
     fireEvent.click(secondRow);
     expect(onSelectTopic).toHaveBeenCalledWith("t2");

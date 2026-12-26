@@ -27,7 +27,7 @@ function listedModelIds(status: SettingsStatus): string[] {
 }
 
 /**
- * Keep a saved global model only when the live catalog still offers it.
+ * Keep a saved global model only when the persisted catalog still offers it.
  *
  * Stale defaults (for example a removed `-free` model) must never be
  * pre-selected or offered in the fallback prompt: users would be asked to
@@ -89,9 +89,11 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
   useEffect(() => {
     if (buildDefaultsLoaded.current) return;
     buildDefaultsLoaded.current = true;
+    let alive = true;
     api
-      .getFreshSettings()
+      .getSettings()
       .then((s) => {
+        if (!alive) return;
         const effective = s.stored_model ?? s.env_model ?? "";
         const options = listedModelIds(s);
         const saved = usableSavedModel(effective, options);
@@ -106,14 +108,21 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
         // offered by the fallback prompt because savedModel is already filtered.
         setBuildModel(saved);
         setBuildThinking(thinking);
+        setDefaultsLoaded(true);
       })
-      .catch(() => undefined)
-      .finally(() => setDefaultsLoaded(true));
+      .catch(() => {
+        if (alive) setDefaultsLoaded(true);
+      });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   async function refreshBuildSettings() {
     try {
-      const s = await api.getFreshSettings();
+      // Reads locally persisted settings/catalog; network refresh is reserved
+      // for app startup or the manual Refresh button in Settings.
+      const s = await api.getSettings();
       const effective = s.stored_model ?? s.env_model ?? "";
       const options = listedModelIds(s);
       setBuildModels(options);
@@ -134,8 +143,10 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
     if (!detail?.building) setCancelling(false);
   }, [detail?.building]);
 
-  // A model can expire mid-build; when a failed snapshot lands, pull the fresh
-  // catalog so the stale option disappears and the selection clears.
+  // A model can expire mid-build; when a failed snapshot lands, re-read the
+  // locally persisted settings (the backend already synced the catalog on a
+  // configuration failure) so a stale option disappears and the selection
+  // clears without this hook triggering a gateway catalog refresh.
   useEffect(() => {
     const progress = detail?.build_progress;
     if (!progress || progress.status !== "failed") return;
@@ -233,12 +244,12 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
   }
 
   function offerDefaultFallback(failedModel: string | null, mode: "build" | "regenerate") {
-    // Only offer a saved global default that is still in the live catalog;
+    // Only offer a saved global default that is still in the listed catalog;
     // stale defaults are filtered out when settings load/refresh.
     const defaultModel = usableSavedModel(savedModel, buildModels);
     if (!defaultModel) {
       const message =
-        "No usable model is selected. Pick a listed model above or save a default in Global Settings.";
+        "No usable model is selected. Pick a listed model above or save a default in Settings.";
       setError(message);
       setBuildError(message);
       return;
@@ -277,8 +288,9 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (!options?.fallback && isModelNotFoundError(message)) {
-        // The selected model expired or vanished: pull the fresh catalog, then
-        // ask whether to retry with the saved global default.
+        // The selected model expired or vanished: re-read locally persisted
+        // settings (never the gateway), then ask whether to retry with the
+        // saved global default when that default is still listed.
         await refreshBuildSettings();
         offerDefaultFallback(model, mode);
       } else {

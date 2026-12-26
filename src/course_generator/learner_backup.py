@@ -63,7 +63,7 @@ def dump_learner_data(db: Database, course_id: str) -> dict[str, Any]:
         ),
         "views": _rows(
             db,
-            "SELECT v.topic_id, v.viewed_at FROM topic_views v"
+            "SELECT v.topic_id, v.viewed_at, v.last_viewed_at FROM topic_views v"
             " JOIN topics t ON t.id = v.topic_id WHERE t.course_id = ?",
             one,
         ),
@@ -200,11 +200,6 @@ def _import_topic_data(
             "INSERT OR REPLACE INTO topic_completions (completed_at, topic_id) VALUES (?, ?)",
             "completed_at",
         ),
-        (
-            "views",
-            "INSERT OR REPLACE INTO topic_views (viewed_at, topic_id) VALUES (?, ?)",
-            "viewed_at",
-        ),
         ("edited_notes", "UPDATE notes SET edited_at = ? WHERE topic_id = ?", "edited_at"),
     )
     for key, sql, column in single_rows:
@@ -212,6 +207,16 @@ def _import_topic_data(
             topic_id = topic_map.get(str(item.get("topic_id")))
             if topic_id:
                 conn.execute(sql, (str(item.get(column) or utcnow()), topic_id))
+    for item in _items(raw, "views"):
+        topic_id = topic_map.get(str(item.get("topic_id")))
+        if topic_id:
+            viewed_at = str(item.get("viewed_at") or utcnow())
+            last_viewed_at = str(item.get("last_viewed_at") or viewed_at)
+            conn.execute(
+                "INSERT OR REPLACE INTO topic_views (topic_id, viewed_at, last_viewed_at)"
+                " VALUES (?, ?, ?)",
+                (topic_id, viewed_at, last_viewed_at),
+            )
     for item in _items(raw, "personal_notes"):
         topic_id = topic_map.get(str(item.get("topic_id")))
         if topic_id:

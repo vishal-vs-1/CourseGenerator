@@ -15,6 +15,7 @@ import type { TopicReaderProps } from "./TopicReader";
 vi.mock("../../api", () => ({
   api: {
     setTopicComplete: vi.fn(),
+    setTopicRead: vi.fn(),
     listHighlights: vi.fn(),
     getPersonalNote: vi.fn(),
     savePersonalNote: vi.fn(),
@@ -42,6 +43,15 @@ function makeTopic(overrides: Partial<TopicSummary> = {}): TopicSummary {
     topic_quiz_latest_score: null,
     topic_quiz_count: 0,
     manually_completed: false,
+    reading_status: "not_started",
+    coverage_pct: null,
+    wrong_count: 0,
+    read: false,
+    completed_at: null,
+    first_viewed_at: null,
+    last_viewed_at: null,
+    last_practiced_at: null,
+    weak: false,
     ...overrides,
   };
 }
@@ -103,7 +113,7 @@ function renderReader(props: TopicReaderProps) {
 
 beforeEach(() => {
   vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
-  vi.mocked(api.setTopicComplete).mockResolvedValue({
+  vi.mocked(api.setTopicRead).mockResolvedValue({
     ok: true,
     topic_id: "t1",
     completed: true,
@@ -119,6 +129,7 @@ beforeEach(() => {
     content: "",
     updated_at: null,
   });
+  vi.mocked(api.getTopicReferences).mockResolvedValue({ topic_id: "t1", items: [] });
 });
 
 afterEach(() => {
@@ -183,44 +194,43 @@ describe("TopicReader mark complete", () => {
   it("optimistically toggles completion and confirms through the API", async () => {
     let resolveComplete: (value: { ok: boolean; topic_id: string; completed: boolean }) => void =
       () => undefined;
-    vi.mocked(api.setTopicComplete).mockReturnValueOnce(
+    vi.mocked(api.setTopicRead).mockReturnValueOnce(
       new Promise((resolve) => {
         resolveComplete = resolve;
       }),
     );
-    const props = makeProps({ topic: makeTopic({ manually_completed: false }) });
+    const props = makeProps({ topic: makeTopic({ manually_completed: false, read: false }) });
     renderReader(props);
 
-    const button = screen.getByRole("button", { name: "Mark complete" });
+    const button = screen.getByRole("button", { name: "Mark as read" });
     expect(button).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(button);
 
     // Optimistic state appears immediately while the request is in flight.
-    expect(screen.getByRole("button", { name: "Completed" })).toBeDisabled();
-    expect(api.setTopicComplete).toHaveBeenCalledWith("course-1", "t1", true);
-    expect(screen.getByText("Marked complete by you")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark as read" })).toBeDisabled();
+    expect(api.setTopicRead).toHaveBeenCalledWith("course-1", "t1", true);
 
     await act(async () => {
       resolveComplete({ ok: true, topic_id: "t1", completed: true });
     });
 
     await waitFor(() => expect(props.onTopicStatusChanged).toHaveBeenCalledTimes(1));
-    expect(props.onToast).toHaveBeenCalledWith("Topic marked complete", "success");
-    expect(screen.getByRole("button", { name: "Completed" })).not.toBeDisabled();
+    expect(props.onToast).toHaveBeenCalledWith("Marked as read", "success");
+    expect(screen.getByRole("button", { name: "Mark as read" })).not.toBeDisabled();
   });
 
   it("rolls back and reports an error toast when the API fails", async () => {
     let rejectComplete: (reason: Error) => void = () => undefined;
-    vi.mocked(api.setTopicComplete).mockReturnValueOnce(
+    vi.mocked(api.setTopicRead).mockReturnValueOnce(
       new Promise((_resolve, reject) => {
         rejectComplete = reject;
       }),
     );
-    const props = makeProps({ topic: makeTopic({ manually_completed: false }) });
+    const props = makeProps({ topic: makeTopic({ manually_completed: false, read: false }) });
     renderReader(props);
 
-    fireEvent.click(screen.getByRole("button", { name: "Mark complete" }));
-    expect(screen.getByRole("button", { name: "Completed" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Mark as read" }));
+    expect(screen.getByRole("button", { name: "Mark as read" })).toBeInTheDocument();
 
     await act(async () => {
       rejectComplete(new Error("server down"));
@@ -228,11 +238,11 @@ describe("TopicReader mark complete", () => {
 
     await waitFor(() =>
       expect(props.onToast).toHaveBeenCalledWith(
-        "Couldn't update topic status: server down",
+        "Couldn't update reading status: server down",
         "error",
       ),
     );
-    expect(screen.getByRole("button", { name: "Mark complete" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Mark as read" })).toHaveAttribute(
       "aria-pressed",
       "false",
     );
@@ -241,27 +251,25 @@ describe("TopicReader mark complete", () => {
 
   it("shows the manually completed state from the topic and unmarks on click", async () => {
     const props = makeProps({
-      topic: makeTopic({ status: "complete", manually_completed: true }),
+      topic: makeTopic({ status: "complete", manually_completed: true, read: true }),
     });
     renderReader(props);
 
-    expect(screen.getByRole("button", { name: "Completed" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Mark as read" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    expect(screen.getByText("Marked complete by you")).toBeInTheDocument();
-    expect(screen.getByText(/You marked this topic complete/)).toBeInTheDocument();
 
-    vi.mocked(api.setTopicComplete).mockResolvedValueOnce({
+    vi.mocked(api.setTopicRead).mockResolvedValueOnce({
       ok: true,
       topic_id: "t1",
       completed: false,
     });
-    fireEvent.click(screen.getByRole("button", { name: "Completed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark as read" }));
     await waitFor(() =>
-      expect(api.setTopicComplete).toHaveBeenCalledWith("course-1", "t1", false),
+      expect(api.setTopicRead).toHaveBeenCalledWith("course-1", "t1", false),
     );
-    expect(await screen.findByRole("button", { name: "Mark complete" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Mark as read" })).toBeInTheDocument();
   });
 });
 
@@ -307,7 +315,7 @@ describe("TopicReader reading position and focus mode", () => {
     Object.defineProperty(window, "scrollY", { configurable: true, value: 600 });
 
     renderReader(makeProps({ note: makeNote(), topic: makeTopic({ id: "t-save" }) }));
-    await waitFor(() => expect(api.getPersonalNote).toHaveBeenCalled());
+    await screen.findByText("Summary of the topic.");
 
     act(() => {
       window.dispatchEvent(new Event("scroll"));
@@ -316,17 +324,200 @@ describe("TopicReader reading position and focus mode", () => {
     await waitFor(
       () => {
         const raw = window.localStorage.getItem("cg-scroll:course-1");
-        expect(raw).toContain('"t-save":0.5');
+        expect(raw).toContain('"ratio":0.5');
       },
       { timeout: 1500 },
     );
   });
 
-  it("keeps the focus-mode toggle visible and reports clicks", () => {
+  it("keeps the focus-mode toggle in the More menu and reports clicks", async () => {
     const onToggleFocusMode = vi.fn();
     renderReader(makeProps({ focusMode: false, onToggleFocusMode }));
-    const toggle = screen.getByRole("button", { name: "Focus mode" });
-    fireEvent.click(toggle);
+    fireEvent.click(screen.getByLabelText("More reading actions"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Focus mode" }));
     expect(onToggleFocusMode).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows reading minutes near the lesson heading when available", () => {
+    renderReader(makeProps({ note: makeNote(), minutes: 6 }));
+    expect(screen.getByText("6 min read")).toBeInTheDocument();
+  });
+
+  it("retries restoring the saved position after notes arrive", async () => {
+    window.localStorage.setItem("cg-scroll:course-1", JSON.stringify({ t1: 0.5 }));
+    const scrollTo = vi.mocked(window.scrollTo);
+    scrollTo.mockClear();
+    Object.defineProperty(document.documentElement, "scrollHeight", {
+      configurable: true,
+      value: 2000,
+    });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+
+    const base = makeProps({ topic: makeTopic({ id: "t1" }), note: null, notesLoaded: true });
+    const { rerender } = renderReader(base);
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    rerender(
+      <MemoryRouter>
+        <TopicReader {...makeProps({ topic: makeTopic({ id: "t1" }), note: makeNote() })} />
+      </MemoryRouter>,
+    );
+    await waitFor(() =>
+      expect(scrollTo).toHaveBeenCalledWith({ top: 600, behavior: "auto" }),
+    );
+  });
+
+  it("flushes the outgoing topic's snapshot instead of querying the next topic DOM", async () => {
+    Object.defineProperty(document.documentElement, "scrollHeight", {
+      configurable: true,
+      value: 2000,
+    });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 600 });
+
+    const oldTopic = makeTopic({ id: "t-old", title: "Old topic" });
+    const { rerender } = renderReader(
+      makeProps({
+        topic: oldTopic,
+        note: makeNote({ topic_id: "t-old" }),
+      }),
+    );
+    await screen.findByText("Summary of the topic.");
+
+    // The next topic renders and scrolls to the top before the old effect cleanup runs.
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 0 });
+    rerender(
+      <MemoryRouter>
+        <TopicReader
+          {...makeProps({
+            topic: makeTopic({ id: "t-new", title: "New topic" }),
+            note: makeNote({ topic_id: "t-new" }),
+          })}
+        />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      const raw = window.localStorage.getItem("cg-scroll:course-1");
+      expect(raw).not.toBeNull();
+      const saved = JSON.parse(raw ?? "{}") as Record<string, { ratio: number }>;
+      expect(saved["t-old"]?.ratio).toBeCloseTo(0.5, 2);
+    });
+  });
+
+  it("anchors reading positions to examples and key takeaways sections", async () => {
+    Object.defineProperty(document.documentElement, "scrollHeight", {
+      configurable: true,
+      value: 3000,
+    });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 900 });
+
+    const note = makeNote({
+      topic_id: "t-anchor",
+      examples: [{ title: "Worked", body: "Example body" }],
+    });
+    renderReader(
+      makeProps({ topic: makeTopic({ id: "t-anchor" }), note }),
+    );
+    await screen.findByText("Summary of the topic.");
+
+    const metrics: Record<string, { top: number; height: number }> = {
+      "note-section-0": { top: 100, height: 500 },
+      "note-examples": { top: 800, height: 600 },
+      "note-key-takeaways": { top: 1500, height: 500 },
+    };
+    for (const [id, rect] of Object.entries(metrics)) {
+      const element = document.getElementById(id);
+      expect(element).not.toBeNull();
+      element!.getBoundingClientRect = () =>
+        ({
+          x: 0,
+          y: rect.top - window.scrollY,
+          top: rect.top - window.scrollY,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          width: 0,
+          height: rect.height,
+          toJSON: () => ({}),
+        }) as DOMRect;
+    }
+
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+    });
+    await waitFor(
+      () => {
+        const raw = window.localStorage.getItem("cg-scroll:course-1");
+        const saved = JSON.parse(raw ?? "{}") as Record<
+          string,
+          { sectionId?: string; sectionRatio?: number }
+        >;
+        expect(saved["t-anchor"]?.sectionId).toBe("note-examples");
+        expect(saved["t-anchor"]?.sectionRatio).toBeCloseTo(100 / 600, 2);
+      },
+      { timeout: 1500 },
+    );
+
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 1600 });
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+    });
+    await waitFor(
+      () => {
+        const raw = window.localStorage.getItem("cg-scroll:course-1");
+        const saved = JSON.parse(raw ?? "{}") as Record<string, { sectionId?: string }>;
+        expect(saved["t-anchor"]?.sectionId).toBe("note-key-takeaways");
+      },
+      { timeout: 1500 },
+    );
+  });
+});
+
+describe("TopicReader sources panel", () => {
+  it("renders a single topic-sources panel and opens/lazy-loads it from More", async () => {
+    renderReader(makeProps({ note: makeNote(), topic: makeTopic() }));
+    expect(document.querySelectorAll("#topic-sources")).toHaveLength(1);
+
+    fireEvent.click(screen.getByLabelText("More reading actions"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Sources & references" }));
+
+    await waitFor(() =>
+      expect(api.getTopicReferences).toHaveBeenCalledWith("course-1", "t1"),
+    );
+    const panel = document.getElementById("topic-sources");
+    expect(panel).toBeInstanceOf(HTMLDetailsElement);
+    expect((panel as HTMLDetailsElement).open).toBe(true);
+    // Matches the other reader disclosures: rotating chevron and no detached
+    // card gap after the Highlights row.
+    expect(panel).toHaveClass("group", "border-t");
+    expect(panel?.querySelector("summary svg")).not.toBeNull();
+  });
+
+  it("closes the More menu on Escape and outside click", async () => {
+    renderReader(makeProps({ note: makeNote(), topic: makeTopic() }));
+    fireEvent.click(screen.getByLabelText("More reading actions"));
+    expect(
+      await screen.findByRole("menu", { name: "More reading actions" }),
+    ).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("menu", { name: "More reading actions" }),
+      ).not.toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByLabelText("More reading actions"));
+    expect(
+      await screen.findByRole("menu", { name: "More reading actions" }),
+    ).toBeInTheDocument();
+    fireEvent.pointerDown(document.body);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("menu", { name: "More reading actions" }),
+      ).not.toBeInTheDocument(),
+    );
   });
 });

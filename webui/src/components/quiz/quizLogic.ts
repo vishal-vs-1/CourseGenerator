@@ -34,7 +34,8 @@ export type PracticeMode = "exam" | "instant";
 export type PracticePoolMode = "all" | "missed" | "unseen";
 
 /** Session length choices: quick 10, standard 20, or every eligible question. */
-export type PracticeSize = 10 | 20 | 0;
+/** Session length: 0 means all eligible; positive values are 1-100 custom. */
+export type PracticeSize = number;
 
 /** Saved practice-builder selections persisted per course. */
 export interface SavedPractice {
@@ -426,7 +427,7 @@ function isPracticePoolMode(value: unknown): value is PracticePoolMode {
 
 /** Narrow an untrusted value to a valid practice session size. */
 function isPracticeSize(value: unknown): value is PracticeSize {
-  return value === 10 || value === 20 || value === 0;
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100;
 }
 
 /**
@@ -549,15 +550,22 @@ export function writeSavedPractice(courseId: string, practice: SavedPractice): v
  *   Ids of the weak topics in their original order.
  */
 export function weakTopicIds(
-  topics: readonly Pick<TopicProgress, "id" | "answered" | "accuracy">[],
+  topics: readonly (Pick<TopicProgress, "id" | "answered" | "accuracy"> & {
+    weak?: boolean;
+    missed?: number;
+  })[],
 ): string[] {
   return topics
-    .filter(
-      (topic) =>
+    .filter((topic) => {
+      if (typeof topic.weak === "boolean") return topic.weak;
+      // Fallback for cached payloads: require a current miss + low accuracy.
+      return (
         topic.answered > 0 &&
+        (topic.missed ?? 0) > 0 &&
         topic.accuracy !== null &&
-        topic.accuracy < WEAK_TOPIC_ACCURACY_THRESHOLD,
-    )
+        topic.accuracy < WEAK_TOPIC_ACCURACY_THRESHOLD
+      );
+    })
     .map((topic) => topic.id);
 }
 
@@ -634,20 +642,16 @@ export function scopeChipClass(
   scopeKind: SessionScopeKind | string | null | undefined,
 ): string {
   switch (scopeKind) {
-    case "full_course":
-      return "tint-green";
-    case "mixed_sample":
-      return "tint-indigo";
-    case "single_topic":
-    case "multi_topic":
-      return "tint-amber";
     case "missed":
     case "retry":
+      // Missed/retry attempts need attention; other scopes are routine labels.
       return "tint-rose";
+    case "full_course":
+    case "mixed_sample":
+    case "single_topic":
+    case "multi_topic":
     case "unseen":
-      return "tint-neutral";
     default:
-      // Unknown or legacy scopes stay neutral instead of claiming a meaning.
       return "tint-neutral";
   }
 }

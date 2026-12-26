@@ -38,64 +38,17 @@ export interface CoverPreset {
   swatch: string;
 }
 
-/* Editorial, low-neon ranges matching the calm study-desk palette. */
+/* Muted, desaturated identity presets (no bright gradients). From/mid/swatch
+ * stay dark enough for AA white glyphs; keep values aligned with the fallback
+ * palettes in courseTheme.ts. */
 export const COVER_PRESETS: readonly CoverPreset[] = [
-  {
-    key: "indigo",
-    label: "Indigo",
-    from: "#312e81",
-    mid: "#4338ca",
-    to: "#6d28d9",
-    swatch: "#4f46e5",
-  },
-  {
-    key: "emerald",
-    label: "Emerald",
-    from: "#064e3b",
-    mid: "#047857",
-    to: "#0f766e",
-    swatch: "#059669",
-  },
-  {
-    key: "rose",
-    label: "Rose",
-    from: "#881337",
-    mid: "#be123c",
-    to: "#e11d48",
-    swatch: "#e11d48",
-  },
-  {
-    key: "amber",
-    label: "Amber",
-    from: "#78350f",
-    mid: "#b45309",
-    to: "#d97706",
-    swatch: "#d97706",
-  },
-  {
-    key: "violet",
-    label: "Violet",
-    from: "#4c1d95",
-    mid: "#6d28d9",
-    to: "#a21caf",
-    swatch: "#7c3aed",
-  },
-  {
-    key: "teal",
-    label: "Teal",
-    from: "#134e4a",
-    mid: "#0f766e",
-    to: "#0891b2",
-    swatch: "#0d9488",
-  },
-  {
-    key: "slate",
-    label: "Slate",
-    from: "#1e293b",
-    mid: "#334155",
-    to: "#475569",
-    swatch: "#475569",
-  },
+  { key: "indigo", label: "Slate blue", from: "#55657f", mid: "#62748f", to: "#7083a0", swatch: "#62748f" },
+  { key: "emerald", label: "Sage", from: "#4f7268", mid: "#597b70", to: "#6c9083", swatch: "#597b70" },
+  { key: "rose", label: "Clay", from: "#7b625a", mid: "#8b7168", to: "#9a8076", swatch: "#8b7168" },
+  { key: "amber", label: "Sand", from: "#7c6a57", mid: "#83715d", to: "#9a8771", swatch: "#83715d" },
+  { key: "violet", label: "Mauve", from: "#74607a", mid: "#846f8a", to: "#947f9a", swatch: "#846f8a" },
+  { key: "teal", label: "Steel", from: "#576f7b", mid: "#617883", to: "#768e99", swatch: "#617883" },
+  { key: "slate", label: "Slate", from: "#5d6884", mid: "#687491", to: "#7c88a5", swatch: "#687491" },
 ];
 
 /** Lookup map kept private so callers use the validated helper below. */
@@ -150,8 +103,17 @@ export function coverGradientFor(
   title: string,
   coverColor: string | null | undefined,
 ): string {
+  // Flat muted fill: no decorative gradient stops.
+  return coverSolidFor(title, coverColor);
+}
+
+/** Flat muted identity colour for small course icons (consistent across screens). */
+export function coverSolidFor(
+  title: string,
+  coverColor: string | null | undefined,
+): string {
   const palette = coverPaletteFor(title, coverColor);
-  return `radial-gradient(110% 130% at 10% 0%, rgb(255 255 255 / 0.22), transparent 55%), radial-gradient(90% 110% at 100% 100%, rgb(0 0 0 / 0.28), transparent 60%), linear-gradient(135deg, ${palette.from}, ${palette.mid}, ${palette.to})`;
+  return palette.mid;
 }
 
 /**

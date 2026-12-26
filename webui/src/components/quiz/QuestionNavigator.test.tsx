@@ -36,6 +36,10 @@ describe("QuestionNavigator", () => {
       expect(label).toHaveClass("text-[11px]");
       expect(label.parentElement).toHaveClass("min-w-0", "px-1");
     }
+    // Inner padding keeps the current-question ring and flag badge inside the
+    // scroll container instead of clipping them at its edge.
+    const firstQuestion = screen.getByRole("button", { name: /Question 1:/ });
+    expect(firstQuestion.parentElement).toHaveClass("p-1.5", "overflow-y-auto");
   });
 
   it("jumps to a question and invokes the next-unanswered action", () => {
@@ -52,12 +56,25 @@ describe("QuestionNavigator", () => {
     expect(onNextUnanswered).toHaveBeenCalled();
   });
 
-  it("toggles the mobile navigator button state", () => {
+  it("starts collapsed on mobile and toggles the panel open and closed", () => {
     render(<QuestionNavigator {...makeProps({ currentIndex: 1 })} />);
-    const toggle = screen.getByRole("button", { name: /Questions · 0\/10 answered/ });
+    const toggle = screen.getByRole("button", { name: /Questions/ });
+    // Collapsed by default on mobile; desktop still forces visibility via lg:block.
+    expect(toggle).toHaveClass("lg:hidden");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("Show");
+    const panel = screen.getByRole("complementary", { name: "Question navigator" });
+    expect(panel).toHaveClass("hidden", "lg:block");
+
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(toggle).toHaveTextContent("Hide");
+    expect(panel).toHaveClass("block", "lg:block");
+    expect(panel).not.toHaveClass("hidden");
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("Show");
+    expect(panel).toHaveClass("hidden");
   });
 });

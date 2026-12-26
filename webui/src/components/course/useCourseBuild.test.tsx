@@ -8,13 +8,13 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../../api";
-import type { SettingsStatus } from "../../types";
+import type { CourseDetail, SettingsStatus } from "../../types";
 import { usableSavedModel, useCourseBuild } from "./useCourseBuild";
 import type { UseCourseBuildArgs } from "./useCourseBuild";
 
 vi.mock("../../api", () => ({
   api: {
-    getFreshSettings: vi.fn(),
+    getSettings: vi.fn(),
     startBuild: vi.fn(),
     cancelBuild: vi.fn(),
   },
@@ -33,6 +33,13 @@ function makeSettings(storedModel: string | null, models: string[]): SettingsSta
     model_error: "",
     configured: Boolean(storedModel && models.includes(storedModel)),
   };
+}
+
+/** Mock both local settings and the background gateway catalog refresh. */
+function mockSettings(storedModel: string | null, models: string[]) {
+  const payload = makeSettings(storedModel, models);
+  vi.mocked(api.getSettings).mockResolvedValue(payload);
+  return payload;
 }
 
 /** Hook args with a no-op loader/notifier for build-action tests. */
@@ -64,9 +71,7 @@ describe("usableSavedModel", () => {
 
 describe("useCourseBuild saved default", () => {
   it("never offers a stale saved model when Build is clicked", async () => {
-    vi.mocked(api.getFreshSettings).mockResolvedValue(
-      makeSettings("muse-ember-1.1-free", ["muse-ember-1.1", "other"]),
-    );
+    mockSettings("muse-ember-1.1-free", ["muse-ember-1.1", "other"]);
     const args = makeArgs();
     const { result } = renderHook(() => useCourseBuild(args));
 
@@ -85,9 +90,7 @@ describe("useCourseBuild saved default", () => {
   });
 
   it("pre-selects a listed saved default and sends it explicitly", async () => {
-    vi.mocked(api.getFreshSettings).mockResolvedValue(
-      makeSettings("muse-ember-1.1", ["muse-ember-1.1", "other"]),
-    );
+    mockSettings("muse-ember-1.1", ["muse-ember-1.1", "other"]);
     const args = makeArgs();
     const { result } = renderHook(() => useCourseBuild(args));
 
@@ -104,9 +107,7 @@ describe("useCourseBuild saved default", () => {
   });
 
   it("offers a listed saved default when a chosen model disappeared before submit", async () => {
-    vi.mocked(api.getFreshSettings).mockResolvedValue(
-      makeSettings("muse-ember-1.1", ["muse-ember-1.1", "other"]),
-    );
+    mockSettings("muse-ember-1.1", ["muse-ember-1.1", "other"]);
     vi.mocked(api.startBuild).mockRejectedValueOnce(
       new Error("model other is not available on the gateway"),
     );
@@ -124,5 +125,52 @@ describe("useCourseBuild saved default", () => {
         mode: "build",
       });
     });
+  });
+
+  it("loads saved defaults from local settings without triggering a catalog refresh", async () => {
+    mockSettings("muse-ember-1.1", ["muse-ember-1.1", "other"]);
+    const { result } = renderHook(() => useCourseBuild(makeArgs()));
+
+    await waitFor(() => {
+      expect(result.current.buildModel).toBe("muse-ember-1.1");
+    });
+    expect(result.current.buildModelValid).toBe(true);
+    expect(api.getSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-reads local settings after a failed build and clears a stale selection", async () => {
+    mockSettings("muse-ember-1.1", ["muse-ember-1.1", "other"]);
+    const initial = makeArgs();
+    const { result, rerender } = renderHook(
+      (args: UseCourseBuildArgs) => useCourseBuild(args),
+      { initialProps: initial },
+    );
+    await waitFor(() => {
+      expect(result.current.buildModel).toBe("muse-ember-1.1");
+    });
+    act(() => result.current.onBuildModelChange("other"));
+    expect(api.getSettings).toHaveBeenCalledTimes(1);
+
+    // The backend synced the catalog when the build failed; the local settings
+    // endpoint now omits the expired model. No gateway refresh call is made.
+    mockSettings("muse-ember-1.1", ["muse-ember-1.1"]);
+    rerender({
+      ...initial,
+      detail: {
+        building: false,
+        build_progress: {
+          status: "failed",
+          started_at: "2026-12-24T10:00:00Z",
+          finished_at: "2026-12-24T10:00:05Z",
+        },
+      } as CourseDetail,
+    });
+
+    await waitFor(() => {
+      expect(result.current.buildModels).toEqual(["muse-ember-1.1"]);
+    });
+    expect(result.current.buildModel).toBe("");
+    expect(result.current.buildModelValid).toBe(false);
+    expect(api.getSettings).toHaveBeenCalledTimes(2);
   });
 });

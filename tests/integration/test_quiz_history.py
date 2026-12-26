@@ -8,6 +8,7 @@ detection, and backup round-trips.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -479,7 +480,20 @@ def test_build_snapshot_includes_stage_elapsed_and_eta(tmp_path: Path) -> None:
                 cancelled: Any = None,
             ) -> BuildReport:
                 assert progress is not None
-                progress("extract", 1, 1, "Extracting topics")
+                progress("extract", 0, 1, "Preparing sources for extraction")
+                progress("extract", 1, 1, "Topic extraction complete")
+                progress("merge", 0, 1, "Merging topics across sources")
+                progress("merge", 1, 1, "Topics merged")
+                progress("outline", 0, 1, "Ordering the course outline")
+                progress("outline", 1, 1, "Outline ready")
+                # All stage totals must be known for a determinate overall percent.
+                progress("quiz", 0, 2, "Writing quiz questions (0/2)")
+                progress("notes", 0, 4, "Writing notes (0/4)")
+                time.sleep(0.05)
+                progress("notes", 1, 4, "Writing notes (1/4)")
+                time.sleep(0.05)
+                # Three consecutive observations on the current stage yield ETA.
+                progress("notes", 2, 4, "Writing notes (2/4)")
                 self.started.set()
                 assert self.release.wait(timeout=5)
                 return BuildReport(topics=1, notes=1, questions=1)
@@ -503,13 +517,16 @@ def test_build_snapshot_includes_stage_elapsed_and_eta(tmp_path: Path) -> None:
             running = manager.snapshot(course.id)
             assert running is not None
             assert running["status"] == "running"
-            assert running["current_stage"] == "extract"
-            assert running["percent"] == 30
+            assert running["current_stage"] == "notes"
+            # Actual work units: extract/merge/outline (3) + notes half (2) = 5 of 9.
+            assert running["percent"] == round(100 * 5 / 9)
+            assert running["indeterminate"] is False
+            assert running["work_done"] == 5
+            assert running["work_total"] == 9
             assert isinstance(running["elapsed_seconds"], int)
             assert running["elapsed_seconds"] >= 0
             assert running["eta_seconds"] is not None
             assert running["eta_seconds"] >= 0
-            # Existing snapshot keys stay intact.
             assert {"started_at", "updated_at", "steps", "model", "mode"} <= set(running)
         finally:
             slow.release.set()
@@ -521,7 +538,7 @@ def test_build_snapshot_includes_stage_elapsed_and_eta(tmp_path: Path) -> None:
         assert done["eta_seconds"] is None
         assert isinstance(done["elapsed_seconds"], int)
         assert done["elapsed_seconds"] >= 0
-        assert done["current_stage"] == "extract"
+        assert done["current_stage"] == "notes"
         assert done["finished_at"] is not None
     finally:
         db.close()

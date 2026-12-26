@@ -6,9 +6,10 @@
  *   material until edited) and the material composer tiles/dropzone.
  * - Own the staged-materials queue (multiple source types, duplicate checks
  *   across the queue, per-item remove/clear, validation errors).
- * - Own the collapsed Advanced options (Visual OCR enabled/timing/height),
- *   prefilled from `cg-create-prefs`/`defaultVisualEnabled` and remembered for
- *   the next creation.
+ * - Own the visible Extract slide text checkbox and the collapsed Advanced
+ *   options (OCR timing/height under OCR details), prefilled from
+ *   `cg-create-prefs`/`defaultVisualEnabled` and remembered for the next
+ *   creation.
  * - On submit: create the course, persist prefs, apply OCR settings, add each
  *   staged material sequentially with per-item progress, toast success/error
  *   summaries, call `onCreated(courseId)` and, when a YouTube URL expands to a
@@ -32,7 +33,6 @@ import {
   Plus,
   SlidersHorizontal,
   Trash2,
-  Upload,
   X,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -74,8 +74,8 @@ export interface CreateCourseModalProps {
   onClose: () => void;
   /** Called with the new course id once creation + material adds finish. */
   onCreated: (courseId: string) => void;
-  /** Import a backup JSON file instead of creating from scratch. */
-  onImport: (file: File) => Promise<void>;
+  /** Kept optional for compatibility; backup import lives in the library menu. */
+  onImport?: (file: File) => Promise<void>;
   /** Optional toast sink for success/partial-failure summaries. */
   onToast?: (message: string, tone?: "success" | "info" | "error") => void;
   /** Server default for Visual OCR when no stored preference exists. */
@@ -88,13 +88,13 @@ interface ItemProgress {
   message?: string;
 }
 
-/** Chip tint per material type (matches the dashboard/source palette). */
+/** Material type labels stay neutral; type icons carry identity without rainbow chips. */
 const TYPE_CHIP: Record<MaterialType, string> = {
-  youtube: "tint-rose",
-  pdf: "tint-amber",
-  video: "tint-indigo",
-  website: "tint-sky",
-  audio: "tint-violet",
+  youtube: "tint-neutral",
+  pdf: "tint-neutral",
+  video: "tint-neutral",
+  website: "tint-neutral",
+  audio: "tint-neutral",
   text: "tint-neutral",
 };
 
@@ -109,7 +109,6 @@ const STATUS_CLASSES: Record<ItemProgress["status"], string> = {
 interface CreateCourseDialogProps {
   onRequestClose: () => void;
   onCreated: (courseId: string) => void;
-  onImport: (file: File) => Promise<void>;
   onToast?: (message: string, tone?: "success" | "info" | "error") => void;
   defaultVisualEnabled: boolean;
   onSubmittingChange: (submitting: boolean) => void;
@@ -129,7 +128,6 @@ interface CreateCourseDialogProps {
 function CreateCourseDialog({
   onRequestClose,
   onCreated,
-  onImport,
   onToast,
   defaultVisualEnabled,
   onSubmittingChange,
@@ -140,7 +138,6 @@ function CreateCourseDialog({
   const titleErrorId = `${baseId}-title-error`;
   const advancedId = `${baseId}-advanced`;
   const titleInputRef = useRef<HTMLInputElement | null>(null);
-  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   // Read stored prefs once per open; stored choices override the server default.
   const [initialPrefs] = useState(() =>
@@ -167,7 +164,6 @@ function CreateCourseDialog({
   const [itemErrors, setItemErrors] = useState<Record<string, string>>({});
   const [progress, setProgress] = useState<Record<string, ItemProgress>>({});
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const [importing, setImporting] = useState(false);
 
   // Auto-suggest the title while the user has not typed their own.
   const suggestion = useMemo(() => suggestCourseTitle(staged), [staged]);
@@ -246,23 +242,6 @@ function CreateCourseDialog({
     setStaged([]);
     setItemErrors({});
     setSubmitError(null);
-  }
-
-  /**
-   * Import a backup picked from the footer link; host failures (e.g. invalid
-   * JSON) surface inline in the modal because the host re-throws them.
-   */
-  async function handleImportFile(file: File) {
-    if (importing || submittingRef.current) return;
-    setImporting(true);
-    setSubmitError(null);
-    try {
-      await onImport(file);
-    } catch (error: unknown) {
-      setSubmitError(errorMessageOf(error));
-    } finally {
-      setImporting(false);
-    }
   }
 
   /** Create the course, apply settings, then add every staged material. */
@@ -411,21 +390,15 @@ function CreateCourseDialog({
     activeIndex !== null && staged.length > 0
       ? staged[Math.min(activeIndex, staged.length - 1)]
       : null;
-  const visualSummary = visualEnabled
-    ? `Visual OCR on · ${visualTiming === "during" ? "during ingestion" : "after notes"} · ${visualHeight}p`
-    : "Visual OCR off";
+  const advancedSummary = visualEnabled
+    ? `OCR: ${visualTiming === "during" ? "during ingestion" : "after notes"} · ${visualHeight}p`
+    : "OCR timing and quality";
 
   return (
     <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
       <header className="border-line flex items-start gap-3 border-b px-5 py-4 sm:px-6">
         <div className="min-w-0 flex-1">
-          <h2 className="text-ink mt-0.5 text-xl font-semibold tracking-tight">
-            Create a course
-          </h2>
-          <p className="text-muted mt-1 text-xs leading-relaxed">
-            Name it, stage any mix of material, and start studying. Everything can be changed
-            later in Course settings.
-          </p>
+          <h2 className="text-ink mt-0.5 text-xl font-semibold tracking-tight">New course</h2>
         </div>
         <button
           type="button"
@@ -478,7 +451,7 @@ function CreateCourseDialog({
         </div>
 
         <div>
-          <h3 className="text-ink mb-2 text-sm font-semibold">Add material</h3>
+          <h3 className="text-ink mb-2 text-sm font-semibold">Material</h3>
           <MaterialComposer
             key={composerKey}
             activeType={activeType}
@@ -489,25 +462,18 @@ function CreateCourseDialog({
           />
         </div>
 
-        <section aria-label="Staged materials" className="space-y-2">
+        {staged.length > 0 ? (
+        <section aria-label="Materials" className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-ink text-sm font-semibold">
-              Materials to add{" "}
-              <span className="text-muted font-normal">({staged.length})</span>
+              Materials <span className="text-muted font-normal">({staged.length})</span>
             </h3>
-            {staged.length > 0 && !submitting ? (
+            {!submitting ? (
               <button type="button" className="btn-quiet ml-auto text-xs" onClick={clearStaged}>
                 Clear all
               </button>
             ) : null}
           </div>
-
-          {staged.length === 0 ? (
-            <p className="border-line bg-surface2/40 text-muted rounded-lg border border-dashed px-3 py-2.5 text-xs leading-relaxed">
-              No materials staged yet. Add as many as you like above, or create the course now and
-              add material later.
-            </p>
-          ) : (
             <>
               {submitting ? (
                 <div
@@ -555,14 +521,18 @@ function CreateCourseDialog({
                         </span>
                         <span className="min-w-0 flex-1">
                           <span
-                            className="text-ink block truncate text-xs font-medium"
+                            className="text-ink focus-visible:ring-accent block truncate rounded text-xs font-medium focus-visible:ring-2 focus-visible:outline-none"
                             title={label}
+                            aria-label={label}
+                            tabIndex={0}
                           >
                             {label}
                           </span>
                           <span
-                            className="text-muted block truncate text-xs"
+                            className="text-muted focus-visible:ring-accent block truncate rounded text-xs focus-visible:ring-2 focus-visible:outline-none"
                             title={details}
+                            aria-label={details}
+                            tabIndex={0}
                           >
                             {details}
                           </span>
@@ -623,8 +593,24 @@ function CreateCourseDialog({
                 })}
               </ul>
             </>
-          )}
         </section>
+        ) : null}
+
+        <label className="border-line bg-surface2/40 flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5">
+          <input
+            type="checkbox"
+            className="accent-accent mt-0.5 h-4 w-4 rounded"
+            checked={visualEnabled}
+            disabled={submitting}
+            onChange={(event) => setVisualEnabled(event.target.checked)}
+          />
+          <span>
+            <span className="text-ink block text-sm font-medium">Extract slide text</span>
+            <span className="text-muted block text-xs leading-relaxed">
+              Read on-screen slide text and scanned PDF pages.
+            </span>
+          </span>
+        </label>
 
         <section aria-label="Advanced options">
           <button
@@ -642,7 +628,7 @@ function CreateCourseDialog({
             />
             <span className="min-w-0 flex-1">
               <span className="text-ink block text-sm font-medium">Advanced options</span>
-              <span className="text-muted block text-xs">{visualSummary}</span>
+              <span className="text-muted block text-xs">{advancedSummary}</span>
             </span>
             <ChevronDown
               className={`text-muted h-4 w-4 shrink-0 transition-transform ${advancedOpen ? "rotate-180" : ""}`}
@@ -656,89 +642,46 @@ function CreateCourseDialog({
               id={advancedId}
               className="border-line bg-surface2/40 mt-2 space-y-3 rounded-lg border p-3.5"
             >
-              <label className="flex cursor-pointer items-start gap-2.5">
-                <input
-                  type="checkbox"
-                  className="accent-accent mt-0.5 h-4 w-4 rounded"
-                  checked={visualEnabled}
-                  disabled={submitting}
-                  onChange={(event) => setVisualEnabled(event.target.checked)}
-                />
-                <span>
-                  <span className="text-ink block text-sm font-medium">Visual OCR</span>
-                  <span className="text-muted block text-xs leading-relaxed">
-                    Read slide text from video frames and scanned PDF pages. Slower, but useful
-                    for slide-heavy courses.
-                  </span>
-                </span>
-              </label>
-              <div className="flex flex-wrap gap-3">
-                <label className="text-muted text-xs">
-                  OCR timing
-                  <select
-                    aria-label="OCR timing"
-                    className="input mt-1 block !w-auto !py-1.5 text-xs"
-                    value={visualTiming}
-                    disabled={submitting || !visualEnabled}
-                    onChange={(event) => setVisualTiming(event.target.value as VisualTiming)}
-                  >
-                    <option value="during">During ingestion</option>
-                    <option value="after">After notes (on request)</option>
-                  </select>
-                </label>
-                <label className="text-muted text-xs">
-                  Video frame height
-                  <select
-                    aria-label="OCR video height"
-                    className="input mt-1 block !w-auto !py-1.5 text-xs"
-                    value={visualHeight}
-                    disabled={submitting || !visualEnabled}
-                    onChange={(event) => setVisualHeight(Number(event.target.value))}
-                  >
-                    {VISUAL_HEIGHTS.map((height) => (
-                      <option key={height} value={height}>
-                        {height}p
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <p className="text-faint text-xs leading-relaxed">
-                Remembered for your next course; change these anytime in Course settings.
-              </p>
+              <details className="text-muted text-xs">
+                <summary className="cursor-pointer">OCR details</summary>
+                <div className="mt-2 flex flex-wrap gap-3">
+                  <label className="text-muted text-xs">
+                    Timing
+                    <select
+                      aria-label="OCR timing"
+                      className="input mt-1 block !w-auto !py-1.5 text-xs"
+                      value={visualTiming}
+                      disabled={submitting || !visualEnabled}
+                      onChange={(event) => setVisualTiming(event.target.value as VisualTiming)}
+                    >
+                      <option value="during">During ingestion</option>
+                      <option value="after">After notes (on request)</option>
+                    </select>
+                  </label>
+                  <label className="text-muted text-xs">
+                    Video quality
+                    <select
+                      aria-label="OCR video height"
+                      className="input mt-1 block !w-auto !py-1.5 text-xs"
+                      value={visualHeight}
+                      disabled={submitting || !visualEnabled}
+                      onChange={(event) => setVisualHeight(Number(event.target.value))}
+                    >
+                      {VISUAL_HEIGHTS.map((height) => (
+                        <option key={height} value={height}>
+                          {height}p
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </details>
             </div>
           ) : null}
         </section>
       </div>
 
       <footer className="border-line bg-surface flex flex-wrap items-center gap-2 border-t px-5 py-3.5 sm:px-6">
-        <input
-          ref={importInputRef}
-          type="file"
-          accept="application/json,.json"
-          className="hidden"
-          disabled={submitting || importing}
-          aria-label="Import backup file"
-          onChange={(event) => {
-            const file = event.target.files?.[0] ?? null;
-            event.target.value = "";
-            if (file) void handleImportFile(file);
-          }}
-        />
-        <button
-          type="button"
-          className="btn-quiet text-xs"
-          disabled={submitting || importing}
-          title="Import a full course backup (.json) instead"
-          onClick={() => importInputRef.current?.click()}
-        >
-          {importing ? (
-            <Spinner className="h-3.5 w-3.5" />
-          ) : (
-            <Upload className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-          )}
-          Import backup
-        </button>
         <div className="ml-auto flex items-center gap-2">
           <button
             type="button"
@@ -759,7 +702,7 @@ function CreateCourseDialog({
             ) : (
               <Plus className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
             )}
-            Create course
+            Create
           </button>
         </div>
       </footer>
@@ -785,7 +728,6 @@ export function CreateCourseModal({
   open,
   onClose,
   onCreated,
-  onImport,
   onToast,
   defaultVisualEnabled = false,
 }: CreateCourseModalProps) {
@@ -806,13 +748,12 @@ export function CreateCourseModal({
     <AnimatedModal
       open={open}
       onClose={handleRequestClose}
-      ariaLabel="Create a course"
+      ariaLabel="New course"
       className="panel flex max-h-[min(92vh,52rem)] max-w-2xl flex-col overflow-hidden"
     >
       <CreateCourseDialog
         onRequestClose={handleRequestClose}
         onCreated={onCreated}
-        onImport={onImport}
         onToast={onToast}
         defaultVisualEnabled={defaultVisualEnabled}
         onSubmittingChange={handleSubmittingChange}

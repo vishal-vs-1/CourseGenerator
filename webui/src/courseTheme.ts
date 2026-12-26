@@ -24,24 +24,22 @@ export interface CoursePalette {
   to: string;
 }
 
-/* Curated, editorial cover ranges (no neon): each triple spans a harmonious
-   hue shift so covers read as rich multi-stop gradients without extra assets. */
-const PALETTES: CoursePalette[] = [
-  { from: "#3730a3", mid: "#4f46e5", to: "#7c3aed" },
-  { from: "#0f766e", mid: "#0d9488", to: "#0e7490" },
-  { from: "#9a3412", mid: "#c2410c", to: "#d97706" },
-  { from: "#831843", mid: "#9d174d", to: "#be185d" },
-  { from: "#1e40af", mid: "#2563eb", to: "#0891b2" },
-  { from: "#312e81", mid: "#3730a3", to: "#1d4ed8" },
-  { from: "#365314", mid: "#4d7c0f", to: "#0f766e" },
-  { from: "#7c2d12", mid: "#9a3412", to: "#b45309" },
-  { from: "#7f1d1d", mid: "#9f1239", to: "#be123c" },
-  { from: "#0c4a6e", mid: "#075985", to: "#0f766e" },
-  { from: "#581c87", mid: "#6d28d9", to: "#4338ca" },
-  { from: "#78350f", mid: "#9a3412", to: "#9d174d" },
+/* Desaturated identity colours shared by every course surface (library card,
+ * row, continue banner, and course header). Kept muted so covers read as
+ * small icons rather than decorative gradients. Mid stops stay dark enough
+ * for AA white monogram glyphs (theme.test.ts checks every stop). */
+export const COURSE_PALETTES: readonly CoursePalette[] = [
+  { from: "#55657f", mid: "#62748f", to: "#7083a0" },
+  { from: "#4f7268", mid: "#597b70", to: "#6c9083" },
+  { from: "#7c6a57", mid: "#83715d", to: "#9a8771" },
+  { from: "#74607a", mid: "#846f8a", to: "#947f9a" },
+  { from: "#5d6884", mid: "#687491", to: "#7c88a5" },
+  { from: "#667058", mid: "#6e775f", to: "#868f77" },
+  { from: "#7b625a", mid: "#8b7168", to: "#9a8076" },
+  { from: "#576f7b", mid: "#617883", to: "#768e99" },
 ];
 
-/** Deterministic non-negative hash so palette/pattern choices stay stable. */
+/** Deterministic non-negative hash so palette choices stay stable. */
 function titleHash(title: string): number {
   let hash = 0;
   for (const char of title) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
@@ -49,17 +47,16 @@ function titleHash(title: string): number {
 }
 
 /**
- * Stable rich cover gradient chosen from the course title.
+ * Stable muted identity colour chosen from the course title.
  *
  * Args:
  *   title: Course title used only as a deterministic hash key.
  *
  * Returns:
- *   A fresh `{ from, mid, to }` object of hex colours; `from`/`to` keep the
- *   original `{ from, to }` contract for existing callers.
+ *   A fresh `{ from, mid, to }` object of muted hex colours.
  */
 export function coursePalette(title: string): CoursePalette {
-  return { ...PALETTES[titleHash(title) % PALETTES.length] };
+  return { ...COURSE_PALETTES[titleHash(title) % COURSE_PALETTES.length] };
 }
 
 /** Two-letter monogram used as lightweight course cover art. */
@@ -70,70 +67,19 @@ export function monogram(title: string): string {
   return (words[0][0] + words[1][0]).toUpperCase();
 }
 
-/* Subtle white-on-transparent geometric tiles layered over the cover
-   gradient; encoded as inline SVG so cards need no extra assets. */
-const PATTERNS: { svg: string; size: string }[] = [
-  {
-    svg: "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><path d='M0 32 32 0M-8 8 8-8M24 40 40 24' stroke='#fff' stroke-opacity='.16' stroke-width='1.2'/></svg>",
-    size: "32px 32px",
-  },
-  {
-    svg: "<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'><circle cx='6' cy='6' r='1.6' fill='#fff' fill-opacity='.2'/><circle cx='20' cy='20' r='1.6' fill='#fff' fill-opacity='.2'/></svg>",
-    size: "28px 28px",
-  },
-  {
-    svg: "<svg xmlns='http://www.w3.org/2000/svg' width='72' height='72' viewBox='0 0 72 72'><g fill='none' stroke='#fff' stroke-opacity='.15' stroke-width='1.3'><circle cx='36' cy='36' r='12'/><circle cx='36' cy='36' r='24'/><circle cx='36' cy='36' r='36'/></g></svg>",
-    size: "72px 72px",
-  },
-  {
-    svg: "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40' viewBox='0 0 40 40'><path d='M0 20 10 10l10 10-10 10zM20 20 30 10l10 10-10 10z' fill='none' stroke='#fff' stroke-opacity='.16' stroke-width='1.2'/></svg>",
-    size: "40px 40px",
-  },
-  {
-    svg: "<svg xmlns='http://www.w3.org/2000/svg' width='36' height='36' viewBox='0 0 36 36'><path d='M18 12v12M12 18h12' stroke='#fff' stroke-opacity='.16' stroke-width='1.3' stroke-linecap='round'/><circle cx='18' cy='18' r='10' fill='none' stroke='#fff' stroke-opacity='.1'/></svg>",
-    size: "36px 36px",
-  },
-  {
-    svg: "<svg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'><path d='M0 24q12-12 24 0t24 0M0 48q12-12 24 0t24 0' fill='none' stroke='#fff' stroke-opacity='.14' stroke-width='1.3'/></svg>",
-    size: "48px 48px",
-  },
-  {
-    svg: "<svg xmlns='http://www.w3.org/2000/svg' width='36' height='36' viewBox='0 0 36 36'><path d='M36 0H0v36' fill='none' stroke='#fff' stroke-opacity='.1' stroke-width='1'/></svg>",
-    size: "36px 36px",
-  },
-  {
-    svg: "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M0 24 24 0M0 0l24 24' stroke='#fff' stroke-opacity='.085' stroke-width='1'/></svg>",
-    size: "24px 24px",
-  },
-  {
-    svg: "<svg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'><g fill='none' stroke='#fff' stroke-opacity='.14' stroke-width='1.2' stroke-linecap='round'><path d='M-12 64C10 40 36 40 56 60s42 18 64-10'/><path d='M-12 78C14 54 38 54 56 72s42 14 62-12'/><path d='M-6 46C14 26 36 28 54 46s40 16 58-10'/><path d='M10 18c12 8 22 8 34 0s22-8 34 0'/></g></svg>",
-    size: "96px 96px",
-  },
-  {
-    svg: "<svg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 44 44'><g fill='none' stroke='#fff' stroke-opacity='.14' stroke-width='1.2'><path d='M0 44A44 44 0 0 1 44 0'/><path d='M11 44A33 33 0 0 1 44 11'/><path d='M22 44A22 22 0 0 1 44 22'/></g><circle cx='11' cy='11' r='1.4' fill='#fff' fill-opacity='.2'/></svg>",
-    size: "44px 44px",
-  },
-];
-
 export interface CoursePattern {
-  /** Index of the deterministic geometry variant. */
+  /** Kept for API compatibility; decorative patterns were removed. */
   variant: number;
-  /** CSS background-image data URI for the subtle cover overlay. */
+  /** Always "none": covers no longer render patterned overlays. */
   backgroundImage: string;
-  /** Tile size keeping the pattern light at any cover width. */
+  /** Always "auto". */
   backgroundSize: string;
 }
 
-/** Deterministic subtle geometric overlay chosen from the course title. */
+/** Patterned covers were removed in the 2026 simplification; return no overlay. */
 export function coursePattern(title: string): CoursePattern {
-  const hash = titleHash(title);
-  const variant = hash % PATTERNS.length;
-  const pattern = PATTERNS[variant];
-  return {
-    variant,
-    backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(pattern.svg)}")`,
-    backgroundSize: pattern.size,
-  };
+  titleHash(title);
+  return { variant: 0, backgroundImage: "none", backgroundSize: "auto" };
 }
 
 /** localStorage prefix for the zero-migration "last opened" pointer. */

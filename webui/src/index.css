@@ -3,11 +3,11 @@
 /*
  * Course Generator design system.
  *
- * Personality: a quiet study desk. Warm paper and warm-black neutrals carry
- * the surface hierarchy; one ink-blue accent marks interactive and active states, and
- * semantic tints appear only where meaning needs them. The accent is not green
- * on purpose: green means "correct" in quizzes. Every value comes from
- * a fixed scale so pages never hand-pick a color, size, or shadow.
+ * Personality: a calm personal study app. Cool neutral surfaces carry the
+ * hierarchy; one restrained blue accent marks interactive and active states.
+ * Green is reserved for correct answers / successful completion, amber for
+ * warnings needing attention, and routine in-progress states stay neutral.
+ * Every value comes from a fixed scale so pages never hand-pick a colour.
  *
  * Token names are a stable public contract for components and tests; only the
  * palette values change between light and [data-theme="dark"].
@@ -16,34 +16,34 @@
   color-scheme: light;
 
   /* Surfaces, from page canvas up through raised, elevated panels. */
-  --canvas: #f7f4ee;
+  --canvas: #f7f8fa;
   --surface: #ffffff;
-  --surface-2: #f0ebe2;
+  --surface-2: #f0f2f5;
   --surface-elevated: #ffffff;
-  --hover: #e9e2d7;
-  --line: #e2dbcf;
-  --line-strong: #cec5b5;
+  --hover: #e8ebf0;
+  --line: #e2e5ea;
+  --line-strong: #cdd2da;
 
   /* Text: primary, secondary, supporting, decorative. --faint stays >= AA
      (4.5:1) on canvas, surface, and surface-2 in this theme. */
-  --ink: #1c1915;
-  --ink-2: #302b24;
-  --ink-0: #49423a;
-  --muted: #5f574c;
-  --faint: #6b6256;
+  --ink: #171a20;
+  --ink-2: #2b303a;
+  --ink-0: #454c58;
+  --muted: #586170;
+  --faint: #626b79;
 
-  --track: #e2dbcf;
-  --track-2: #cec5b5;
+  --track: #e2e5ea;
+  --track-2: #cdd2da;
 
-  /* One accent, used sparingly. accent-2 deepens on hover so white button
-     labels keep AA contrast. theme.test.ts checks these pairs. */
-  --accent: #23527c;
-  --accent-2: #1a4167;
-  --accent-ink: #1a4167;
+  /* One restrained blue accent, used sparingly. accent-2 deepens on hover so
+     white button labels keep AA contrast. theme.test.ts checks these pairs. */
+  --accent: #285ab5;
+  --accent-2: #1f4692;
+  --accent-ink: #1f4692;
   --accent-contrast: #ffffff;
-  --accent-soft: #e8eff6;
-  --accent-line: #bfd2e4;
-  --ring: rgb(35 82 124 / 0.24);
+  --accent-soft: #eaf0fb;
+  --accent-line: #c5d6f2;
+  --ring: rgb(40 90 181 / 0.24);
 
   /* Code stays dark in both themes so snippets keep their contrast. */
   --code-bg: #16181d;
@@ -53,34 +53,35 @@
 
   /* Semantic state and destructive-action colors. --rose-ink is one step
      darker than --error so error text passes AA on --rose-bg tint panels. */
-  --success: #15803d;
-  --error: #dc2626;
-  --danger: #dc2626;
-  --danger-hover: #b91c1c;
+  --success: #18754a;
+  --error: #c33232;
+  --danger: #c33232;
+  --danger-hover: #a52828;
   --danger-contrast: #ffffff;
 
-  /* Semantic tints: paired background / ink / line shades. */
-  --green-bg: #f0fdf4;
-  --green-ink: #15803d;
-  --green-line: #bbf7d0;
-  --amber-bg: #fffbeb;
-  --amber-ink: #b45309;
-  --amber-line: #fde68a;
-  --rose-bg: #fef2f2;
-  --rose-ink: #b91c1c;
-  --rose-line: #fecaca;
-  --sky-bg: #f0f9ff;
-  --sky-ink: #0369a1;
-  --sky-line: #bae6fd;
-  --cyan-bg: #ecfeff;
-  --cyan-ink: #0e7490;
-  --cyan-line: #a5f3fc;
-  --violet-bg: #f5f3ff;
-  --violet-ink: #6d28d9;
-  --violet-line: #ddd6fe;
-  --fuchsia-bg: #fdf4ff;
-  --fuchsia-ink: #a21caf;
-  --fuchsia-line: #f5d0fe;
+  /* Semantic tints: paired background / ink / line shades. Routine info uses
+     the neutral/blue surface tokens instead of extra decorative colours. */
+  --green-bg: #edf7f1;
+  --green-ink: #18754a;
+  --green-line: #c9e4d5;
+  --amber-bg: #fdf5e8;
+  --amber-ink: #945c0b;
+  --amber-line: #eed8b0;
+  --rose-bg: #fdf0f0;
+  --rose-ink: #b22d2d;
+  --rose-line: #f1cccc;
+  --sky-bg: #eef3fa;
+  --sky-ink: #3d5f8f;
+  --sky-line: #d3deec;
+  --cyan-bg: #eef4f6;
+  --cyan-ink: #3e6470;
+  --cyan-line: #d2e1e6;
+  --violet-bg: #f1f2f6;
+  --violet-ink: #4d5a7a;
+  --violet-line: #d9ddea;
+  --fuchsia-bg: #f4f1f6;
+  --fuchsia-ink: #655075;
+  --fuchsia-line: #e1d9e8;
 
   /* Elevation: a quiet slate shadow (contact + restrained ambient) plus a top
      specular hairline that reads subtly in both themes. */
@@ -103,30 +104,30 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --canvas: #12110f;
-  --surface: #1a1815;
-  --surface-2: #24211c;
-  --surface-elevated: #1f1c18;
-  --hover: #2c2822;
-  --line: #35302a;
-  --line-strong: #4a4339;
+  --canvas: #101214;
+  --surface: #181b1f;
+  --surface-2: #21252b;
+  --surface-elevated: #1d2126;
+  --hover: #282d34;
+  --line: #30353c;
+  --line-strong: #434a54;
 
-  --ink: #f0ebe3;
-  --ink-2: #dcd5ca;
-  --ink-0: #c4bcaf;
-  --muted: #b0a79a;
-  --faint: #a39a8d;
+  --ink: #f1f3f5;
+  --ink-2: #d6dbe2;
+  --ink-0: #b6bec9;
+  --muted: #a4acb8;
+  --faint: #9aa3b0;
 
-  --track: #35302a;
-  --track-2: #4a4339;
+  --track: #30353c;
+  --track-2: #434a54;
 
-  --accent: #8db9dd;
-  --accent-2: #a9cbe7;
-  --accent-ink: #b9d5ec;
-  --accent-contrast: #12110f;
-  --accent-soft: rgb(141 185 221 / 0.14);
-  --accent-line: rgb(141 185 221 / 0.34);
-  --ring: rgb(141 185 221 / 0.32);
+  --accent: #9bbeff;
+  --accent-2: #b8d0ff;
+  --accent-ink: #b8d0ff;
+  --accent-contrast: #101214;
+  --accent-soft: rgb(155 190 255 / 0.13);
+  --accent-line: rgb(155 190 255 / 0.32);
+  --ring: rgb(155 190 255 / 0.3);
 
   --code-bg: #0d0e11;
   --code-bar: #16181d;
@@ -135,33 +136,33 @@
 
   /* Dark destructive controls keep a deep red fill so white text stays AA;
      semantic error text uses the brighter --error/--rose-ink value. */
-  --success: #4ade80;
-  --error: #f87171;
-  --danger: #dc2626;
-  --danger-hover: #b91c1c;
+  --success: #64c99b;
+  --error: #fb8585;
+  --danger: #c33232;
+  --danger-hover: #a52828;
   --danger-contrast: #ffffff;
 
-  --green-bg: rgb(74 222 128 / 0.12);
-  --green-ink: #4ade80;
-  --green-line: rgb(74 222 128 / 0.28);
-  --amber-bg: rgb(251 191 36 / 0.12);
-  --amber-ink: #fcd34d;
-  --amber-line: rgb(251 191 36 / 0.28);
-  --rose-bg: rgb(248 113 113 / 0.12);
-  --rose-ink: #f87171;
-  --rose-line: rgb(248 113 113 / 0.3);
-  --sky-bg: rgb(56 189 248 / 0.12);
-  --sky-ink: #7dd3fc;
-  --sky-line: rgb(56 189 248 / 0.28);
-  --cyan-bg: rgb(34 211 238 / 0.12);
-  --cyan-ink: #67e8f9;
-  --cyan-line: rgb(34 211 238 / 0.28);
-  --violet-bg: rgb(167 139 250 / 0.12);
-  --violet-ink: #c4b5fd;
-  --violet-line: rgb(167 139 250 / 0.28);
-  --fuchsia-bg: rgb(232 121 249 / 0.12);
-  --fuchsia-ink: #f0abfc;
-  --fuchsia-line: rgb(232 121 249 / 0.28);
+  --green-bg: rgb(100 201 155 / 0.12);
+  --green-ink: #64c99b;
+  --green-line: rgb(100 201 155 / 0.28);
+  --amber-bg: rgb(232 181 102 / 0.12);
+  --amber-ink: #e8b566;
+  --amber-line: rgb(232 181 102 / 0.28);
+  --rose-bg: rgb(251 133 133 / 0.12);
+  --rose-ink: #fb8585;
+  --rose-line: rgb(251 133 133 / 0.3);
+  --sky-bg: rgb(155 190 255 / 0.1);
+  --sky-ink: #b8d0ff;
+  --sky-line: rgb(155 190 255 / 0.24);
+  --cyan-bg: rgb(164 198 208 / 0.1);
+  --cyan-ink: #b9d0d8;
+  --cyan-line: rgb(164 198 208 / 0.22);
+  --violet-bg: rgb(170 178 198 / 0.1);
+  --violet-ink: #c8cfdf;
+  --violet-line: rgb(170 178 198 / 0.22);
+  --fuchsia-bg: rgb(190 172 202 / 0.1);
+  --fuchsia-ink: #d8c6e2;
+  --fuchsia-line: rgb(190 172 202 / 0.22);
 
   --shadow-panel:
     0 1px 2px rgb(0 0 0 / 0.35),
@@ -199,6 +200,7 @@
   --color-accent: var(--accent);
   --color-accent2: var(--accent-2);
   --color-accentink: var(--accent-ink);
+  --color-accent-contrast: var(--accent-contrast);
   --color-accentsoft: var(--accent-soft);
   --color-accentline: var(--accent-line);
   --color-greenink: var(--green-ink);
@@ -233,6 +235,13 @@
     @apply bg-canvas text-ink antialiased;
     font-family: var(--font-sans);
     font-feature-settings: "cv11", "ss01";
+    overflow-x: clip;
+  }
+  img,
+  svg,
+  video,
+  canvas {
+    max-width: 100%;
   }
 
   /* App content is one layer; portals keep their own z-indexes. */
@@ -247,16 +256,14 @@
   h4 {
     text-wrap: balance;
   }
-  /* Titles and headings read like a book; buttons, labels, and numbers stay
-     in the sans face. */
+  /* Application chrome uses Inter; Newsreader is reserved for actual reading
+     content (note prose and lesson titles inside the reader). */
   h1,
-  h2 {
-    font-family: var(--font-serif);
-    letter-spacing: -0.012em;
-  }
+  h2,
   h3,
   h4 {
-    letter-spacing: -0.01em;
+    font-family: var(--font-sans);
+    letter-spacing: -0.012em;
   }
   p {
     text-wrap: pretty;
@@ -1149,12 +1156,24 @@
     }
   }
 
+  /* Reader focus mode hides the global header (CoursePage toggles the body
+     class) so the reading pane owns the viewport. */
+  body.reader-focus-mode .app-header {
+    display: none;
+  }
+
   /* Horizontal strips that scroll by touch or wheel without a visible bar. */
   .no-scrollbar {
     scrollbar-width: none;
   }
   .no-scrollbar::-webkit-scrollbar {
     display: none;
+  }
+
+  /* Lesson titles inside the reading pane use Newsreader; app chrome stays Inter. */
+  .reader-title {
+    font-family: var(--font-serif);
+    letter-spacing: -0.012em;
   }
 
   /* Crisp paper surface for the center reading pane. */
@@ -1298,10 +1317,20 @@
   .btn-primary:active:not(:disabled),
   .btn-ghost:active:not(:disabled),
   .btn-danger:active:not(:disabled),
-  .btn-danger-ghost:active:not(:disabled) {
+  .btn-danger-ghost:active:not(:disabled),
+  /* Tailwind hover transforms from JSX settle flat; token-boundary matching
+     keeps group-hover/state indicators (e.g. chevron rotation) intact. */
+  [class^="hover:-translate"]:hover,
+  [class*=" hover:-translate"]:hover,
+  [class^="hover:translate"]:hover,
+  [class*=" hover:translate"]:hover,
+  [class^="hover:scale"]:hover,
+  [class*=" hover:scale"]:hover {
     transform: none !important;
   }
+  /* Keep the tooltip anchored without a 2px hover jump. */
   .tooltip::after {
+    transform: translate(-50%, 0) !important;
     transition: none !important;
   }
   .cg-confetti-layer,

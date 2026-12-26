@@ -32,7 +32,7 @@ const STATUS_META: Record<BuildRun["status"], { label: string; chip: string }> =
   complete: { label: "Complete", chip: "tint-green" },
   failed: { label: "Failed", chip: "tint-rose" },
   cancelled: { label: "Cancelled", chip: "tint-neutral" },
-  running: { label: "Running", chip: "tint-indigo" },
+  running: { label: "Running", chip: "tint-neutral" },
 };
 
 /** Normalize an unknown thrown value into a displayable message. */

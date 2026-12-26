@@ -1,19 +1,20 @@
 /* Shared presentational pieces: state badges, spinner, banners, source titles. */
 
-import { FileCode2, FileText, Globe, Headphones, Play, X } from "lucide-react";
-import { useState } from "react";
+import { ChevronDown, FileCode2, FileText, Globe, Headphones, Info, Play, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import type { ReactNode } from "react";
 
 import type { SourceItem } from "../types";
 
-/* Pipeline states collapse onto five meanings instead of a rainbow:
-   queued (amber), working (sky), analyzing (indigo), done (green), failed (rose). */
+/* Ordinary in-progress pipeline states stay neutral; green is reserved for
+   completed work and rose for failures. */
 const JOB_STYLES: Record<string, string> = {
-  pending: "tint-amber",
-  media_pending: "tint-sky",
-  ingested: "tint-sky",
-  extracted: "tint-indigo",
-  enriched: "tint-indigo",
-  ocr_pending: "tint-violet",
+  pending: "tint-neutral",
+  media_pending: "tint-neutral",
+  ingested: "tint-neutral",
+  extracted: "tint-neutral",
+  enriched: "tint-neutral",
+  ocr_pending: "tint-neutral",
   topics_done: "tint-green",
   dead: "tint-rose",
 };
@@ -36,8 +37,8 @@ export function JobBadge({ state }: { state: string }) {
 
 const ORIGIN_STYLES: Record<string, { label: string; style: string }> = {
   video: { label: "From course", style: "tint-neutral" },
-  extension: { label: "Extension", style: "tint-violet" },
-  gapfill: { label: "Gap-fill", style: "tint-amber" },
+  extension: { label: "Extension", style: "tint-neutral" },
+  gapfill: { label: "Gap-fill", style: "tint-neutral" },
 };
 
 export function OriginBadge({ origin }: { origin: string }) {
@@ -296,4 +297,290 @@ export function citationText(ref: { ts: string | null; page: number | null } | n
   if (ref.ts) return ref.ts;
   if (ref.page !== null) return `p.${ref.page}`;
   return "";
+}
+
+
+/** Explicit metric kinds so progress bars never blur reading, coverage, accuracy, mastery. */
+export type MetricKind = "reading" | "coverage" | "accuracy" | "mastery";
+
+const METRIC_META: Record<MetricKind, { label: string; fill: string }> = {
+  reading: { label: "Reading", fill: "bg-accent" },
+  coverage: { label: "Coverage", fill: "bg-accent" },
+  accuracy: { label: "Accuracy", fill: "bg-greenink" },
+  mastery: { label: "Mastery", fill: "bg-greenink" },
+};
+
+/**
+ * Labeled metric bar with an explicit metric kind (never a generic percentage).
+ *
+ * Args:
+ *   kind: Which measurement this bar represents.
+ *   value: Percentage (0-100), or null when the metric has no value yet.
+ *   detail: Optional supporting text shown to the right (for example "3 of 5").
+ *   label: Optional override of the default metric label.
+ */
+export function MetricProgress({
+  kind,
+  value,
+  detail,
+  label,
+}: {
+  kind: MetricKind;
+  value: number | null;
+  detail?: string;
+  label?: string;
+}) {
+  const meta = METRIC_META[kind];
+  const clamped = value === null ? 0 : Math.max(0, Math.min(100, value));
+  return (
+    <div>
+      <div className="mb-1 flex items-center justify-between gap-2 text-xs">
+        <span className="text-muted min-w-0 truncate">{label ?? meta.label}</span>
+        <span className="text-ink2 shrink-0 font-medium tabular-nums">
+          {value === null ? "—" : `${Math.round(clamped)}%`}
+          {detail ? <span className="text-muted font-normal"> · {detail}</span> : null}
+        </span>
+      </div>
+      <div
+        className="bg-track h-1.5 overflow-hidden rounded-full"
+        role="progressbar"
+        aria-label={label ?? meta.label}
+        aria-valuenow={value === null ? undefined : Math.round(clamped)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        <div
+          className={`${meta.fill} h-full rounded-full transition-[width] duration-500 ease-out`}
+          style={{ width: `${clamped}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Accessible info popover for unfamiliar settings. Hover and keyboard focus
+ * open it transiently; click or tap pins it open so the first click after a
+ * hover/focus does not close it immediately. A second click, an outside press,
+ * or Escape dismisses it. Essential errors/warnings should stay visible instead.
+ *
+ * Args:
+ *   label: Accessible name for the info trigger button.
+ *   children: Tooltip content.
+ *
+ * Returns:
+ *   An inline info button with its popover when open.
+ */
+export function InfoHint({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const rootRef = useRef<HTMLSpanElement>(null);
+  // Click/tap pins the hint so hover/focus transitions cannot immediately
+  // unpin it; tracked in a ref so event handlers never read stale render state.
+  const pinnedRef = useRef(false);
+
+  useEffect(() => {
+    if (!open) return;
+    function dismiss() {
+      pinnedRef.current = false;
+      setOpen(false);
+    }
+    function onOutsidePress(event: Event) {
+      if (rootRef.current?.contains(event.target as Node)) return;
+      dismiss();
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") dismiss();
+    }
+    // Listen to mouse, pointer, touch, and click presses so every input type
+    // dismisses the popover when interaction lands outside.
+    document.addEventListener("mousedown", onOutsidePress);
+    document.addEventListener("pointerdown", onOutsidePress);
+    document.addEventListener("touchstart", onOutsidePress);
+    document.addEventListener("click", onOutsidePress);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onOutsidePress);
+      document.removeEventListener("pointerdown", onOutsidePress);
+      document.removeEventListener("touchstart", onOutsidePress);
+      document.removeEventListener("click", onOutsidePress);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  function closeUnlessPinned() {
+    if (!pinnedRef.current) setOpen(false);
+  }
+
+  return (
+    <span ref={rootRef} className="relative inline-flex align-middle">
+      <button
+        type="button"
+        className="text-muted hover:bg-hover hover:text-ink focus-ring inline-flex h-5 w-5 items-center justify-center rounded-full transition"
+        aria-label={label}
+        aria-expanded={open}
+        aria-controls={id}
+        onMouseEnter={() => setOpen(true)}
+        onMouseLeave={closeUnlessPinned}
+        onFocus={() => setOpen(true)}
+        onBlur={closeUnlessPinned}
+        onClick={() => {
+          if (pinnedRef.current) {
+            pinnedRef.current = false;
+            setOpen(false);
+          } else {
+            pinnedRef.current = true;
+            setOpen(true);
+          }
+        }}
+      >
+        <Info className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />
+      </button>
+      {open ? (
+        <span
+          id={id}
+          role="tooltip"
+          className="border-line bg-surface text-ink2 z-50 w-56 rounded-lg border p-2.5 text-xs leading-relaxed shadow-lg"
+          style={{ position: "absolute", top: "100%", left: "50%", transform: "translateX(-50%)", marginTop: 4 }}
+        >
+          {children}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** One settings row: label + optional info hint on the left, control/value right. */
+export function SettingRow({
+  label,
+  hint,
+  info,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  info?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="border-line flex flex-wrap items-center gap-3 border-b py-3 last:border-b-0">
+      <div className="min-w-0 flex-1">
+        <div className="text-ink flex items-center gap-1.5 text-sm font-medium">
+          <span>{label}</span>
+          {info ? <InfoHint label={`About ${label}`}>{info}</InfoHint> : null}
+        </div>
+        {hint ? <p className="text-muted mt-0.5 text-xs leading-relaxed">{hint}</p> : null}
+      </div>
+      {children ? <div className="flex shrink-0 items-center gap-2">{children}</div> : null}
+    </div>
+  );
+}
+
+/** Consistent checkbox row used by settings and quiz setup. */
+export function CheckboxRow({
+  checked,
+  onChange,
+  label,
+  description,
+  info,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  description?: string;
+  info?: ReactNode;
+  disabled?: boolean;
+}) {
+  return (
+    <label className={`flex items-start gap-2.5 py-1 text-sm ${disabled ? "opacity-60" : "cursor-pointer"}`}>
+      <input
+        type="checkbox"
+        className="accent-accent mt-0.5 h-4 w-4 shrink-0 rounded"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <span className="min-w-0">
+        <span className="text-ink flex items-center gap-1.5 font-medium">
+          {label}
+          {info ? <InfoHint label={`About ${label}`}>{info}</InfoHint> : null}
+        </span>
+        {description ? (
+          <span className="text-muted mt-0.5 block text-xs leading-relaxed">{description}</span>
+        ) : null}
+      </span>
+    </label>
+  );
+}
+
+/**
+ * Accessible collapsible section with a rotating chevron. Supports both
+ * uncontrolled state and controlled `open`/`onToggle` wiring, plus a native
+ * button trigger so lazy-loading can react to the toggle itself.
+ *
+ * Args:
+ *   title: Visible section trigger label.
+ *   summary: Optional compact status shown to the right of the title.
+ *   open: Controlled open state; omit for uncontrolled behavior.
+ *   defaultOpen: Initial open state when uncontrolled.
+ *   onToggle: Called with the next open state whenever the trigger is pressed.
+ *   children: Section body, mounted only while expanded.
+ *   className: Extra classes for the wrapper.
+ *
+ * Returns:
+ *   A collapsible region with an aria-expanded trigger.
+ */
+export function CollapsibleSection({
+  title,
+  summary,
+  open,
+  defaultOpen = false,
+  onToggle,
+  children,
+  className = "",
+}: {
+  title: string;
+  summary?: ReactNode;
+  open?: boolean;
+  defaultOpen?: boolean;
+  onToggle?: (open: boolean) => void;
+  children: ReactNode;
+  className?: string;
+}) {
+  const [internalOpen, setInternalOpen] = useState(defaultOpen);
+  const controlled = open !== undefined;
+  const isOpen = controlled ? open : internalOpen;
+  const bodyId = useId();
+
+  function toggle() {
+    const next = !isOpen;
+    if (!controlled) setInternalOpen(next);
+    onToggle?.(next);
+  }
+
+  return (
+    <div className={`group ${className}`}>
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        aria-controls={bodyId}
+        onClick={toggle}
+        className="hover:bg-hover flex w-full cursor-pointer items-center gap-2 rounded-lg px-1 py-1.5 text-left"
+      >
+        <ChevronDown
+          className={`text-muted h-4 w-4 shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`}
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+        <span className="text-ink min-w-0 flex-1 text-sm font-medium">{title}</span>
+        {summary ? <span className="text-muted shrink-0 text-xs">{summary}</span> : null}
+      </button>
+      {isOpen ? (
+        <div id={bodyId} className="pt-2">
+          {children}
+        </div>
+      ) : null}
+    </div>
+  );
 }

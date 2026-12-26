@@ -46,6 +46,15 @@ function makeTopic(id: string, status: TopicSummary["status"]): TopicSummary {
     topic_quiz_latest_score: null,
     topic_quiz_count: 0,
     manually_completed: false,
+    reading_status: "not_started",
+    coverage_pct: null,
+    wrong_count: 0,
+    read: false,
+    completed_at: null,
+    first_viewed_at: null,
+    last_viewed_at: null,
+    last_practiced_at: null,
+    weak: false,
   };
 }
 
@@ -120,7 +129,7 @@ describe("useCourseReader topic views", () => {
     expect(api.markTopicViewed).toHaveBeenCalledTimes(1);
   });
 
-  it("skips topics that are already started or complete, and skips non-Learn tabs", async () => {
+  it("refreshes last-viewed for revisited topics but skips non-Learn tabs", async () => {
     renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
       wrapper: Wrapper,
       initialProps: makeArgs({
@@ -137,13 +146,32 @@ describe("useCourseReader topic views", () => {
     });
     renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
       wrapper: Wrapper,
-      initialProps: makeArgs({ view: "generate" }),
+      initialProps: makeArgs({ view: "materials" }),
     });
 
     await waitFor(() => {
       expect(api.getBookmarks).toHaveBeenCalled();
     });
-    expect(api.markTopicViewed).not.toHaveBeenCalled();
+    expect(api.markTopicViewed).toHaveBeenCalledWith(COURSE_ID, "t2");
+    expect(api.markTopicViewed).toHaveBeenCalledWith(COURSE_ID, "t3");
+    expect(api.markTopicViewed).not.toHaveBeenCalledWith(COURSE_ID, "t1");
+  });
+
+  it("refreshes last-viewed again after leaving Learn and returning to the same topic", async () => {
+    const args = makeArgs();
+    const { rerender } = renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: args,
+    });
+    await waitFor(() => {
+      expect(api.markTopicViewed).toHaveBeenCalledTimes(1);
+    });
+
+    rerender({ ...args, view: "practice" });
+    rerender({ ...args, view: "learn" });
+    await waitFor(() => {
+      expect(api.markTopicViewed).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("does not reload detail when the view POST fails and retries on refresh", async () => {
@@ -192,5 +220,28 @@ describe("useCourseReader reading-position scroll fallback", () => {
       initialProps: makeArgs(),
     });
     expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
+  });
+});
+
+describe("useCourseReader sources jump", () => {
+  it("opens the single references panel, triggers lazy loading, and scrolls it into view", () => {
+    const panel = document.createElement("details");
+    panel.id = "topic-sources";
+    document.body.appendChild(panel);
+    const scrollIntoView = vi.fn();
+    panel.scrollIntoView = scrollIntoView;
+    const toggle = vi.fn();
+    panel.addEventListener("toggle", toggle);
+
+    const { result } = renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: makeArgs(),
+    });
+    result.current.jumpToSources();
+
+    expect(panel.open).toBe(true);
+    expect(toggle).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+    panel.remove();
   });
 });

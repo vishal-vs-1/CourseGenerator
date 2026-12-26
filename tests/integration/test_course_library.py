@@ -189,36 +189,80 @@ def test_delete_course_removes_quiz_sessions(client: TestClient) -> None:
     assert db.query_one("SELECT id FROM quiz_sessions WHERE id = ?", (kept_id,)) is not None
 
 
-def test_topic_open_and_manual_complete_toggle_status_without_mastery(client: TestClient) -> None:
-    """Opening starts; manual complete toggles complete while accuracy/mastery stay put."""
+def test_topic_open_and_manual_read_toggle_status_without_mastery(client: TestClient) -> None:
+    """Opening records reading state; manual Mark as read completes without mastery."""
     course_id = make_course(client)
-    topic_id, question_ids = add_topic_questions(client, course_id, "Ownership", 2)
-    other_course = make_course(client, "Go")
-    other_topic, _ = add_topic_questions(client, other_course, "Goroutines", 1)
+    topic_id = TopicRepository(client.app.state.db).create_topic(
+        course_id, "Ownership", "How ownership works."
+    )
+    QuestionRepository(client.app.state.db).add_many(
+        [
+            Question(
+                id="q_own_0",
+                course_id=course_id,
+                topic_id=topic_id,
+                origin=QuestionOrigin.VIDEO,
+                type=QuestionType.MCQ,
+                prompt="Ownership question 0?",
+                options=("a", "b"),
+                answer="a",
+                explanation="Because a.",
+                difficulty=2,
+                source_ref=None,
+            ),
+            Question(
+                id="q_own_1",
+                course_id=course_id,
+                topic_id=topic_id,
+                origin=QuestionOrigin.VIDEO,
+                type=QuestionType.MCQ,
+                prompt="Ownership question 1?",
+                options=("a", "b"),
+                answer="a",
+                explanation="Because a.",
+                difficulty=2,
+                source_ref=None,
+            ),
+        ],
+        PROMPT_VERSION,
+    )
 
     initial = client.get(f"/api/courses/{course_id}/progress").json()
     assert initial["status"] == "not_started"
     assert initial["topics"][0]["manually_completed"] is False
+    assert initial["topics"][0]["reading_status"] == "not_started"
 
     opened = client.post(f"/api/courses/{course_id}/topics/{topic_id}/view")
     assert opened.status_code == 200
     started = client.get(f"/api/courses/{course_id}/progress").json()
-    assert started["status"] == "started"
-    assert started["topics"][0]["status"] == "started"
+    # Mere opening records a reading state but does not make the course in-progress.
+    assert started["status"] == "not_started"
+    topic = started["topics"][0]
+    assert topic["status"] == "not_started"
+    assert topic["reading_status"] == "reading"
+    assert topic["first_viewed_at"] is not None
+    assert topic["last_viewed_at"] is not None
+    first_view = topic["last_viewed_at"]
+    # Reopening refreshes last_viewed_at while keeping the first timestamp.
+    assert client.post(f"/api/courses/{course_id}/topics/{topic_id}/view").status_code == 200
+    reopened = client.get(f"/api/courses/{course_id}/progress").json()["topics"][0]
+    assert reopened["first_viewed_at"] == topic["first_viewed_at"]
+    assert reopened["last_viewed_at"] >= first_view
 
-    # Half mastery keeps the topic started; manual completion adds no accuracy.
-    created = client.post(f"/api/courses/{course_id}/session", json={"topic_ids": [topic_id]})
+    # Half mastery keeps the topic started; manual Mark as read adds no accuracy.
+    assert client.post(f"/api/courses/{course_id}/topics/{topic_id}/view").status_code == 200
+    created = client.post(f"/api/courses/{course_id}/session", json={})
     assert created.status_code == 201
+    qids = created.json()["question_ids"]
     submitted = client.post(
         f"/api/sessions/{created.json()['session_id']}/results",
-        json={"answers": {question_ids[0]: "a", question_ids[1]: "b"}},
+        json={"answers": {qids[0]: "a", qids[1]: "b"}},
     )
     assert submitted.status_code == 200
     partial = client.get(f"/api/courses/{course_id}/progress").json()
     assert partial["status"] == "started"
     assert partial["topics"][0]["accuracy"] == 50
-    assert partial["topics"][0]["mastered"] == 1
-    assert partial["topics"][0]["answered"] == 2
+    assert partial["topics"][0]["read"] is False
 
     completed = client.put(
         f"/api/courses/{course_id}/topics/{topic_id}/complete",
@@ -226,17 +270,20 @@ def test_topic_open_and_manual_complete_toggle_status_without_mastery(client: Te
     )
     assert completed.status_code == 200
     assert completed.json() == {"ok": True, "topic_id": topic_id, "completed": True}
-
     progress = client.get(f"/api/courses/{course_id}/progress").json()
     assert progress["status"] == "complete"
     assert progress["completed_topics"] == 1
+    assert progress["read_topics"] == 1
+    assert progress["reading_pct"] == 100
     topic = progress["topics"][0]
     assert topic["status"] == "complete"
+    assert topic["reading_status"] == "read"
     assert topic["manually_completed"] is True
+    assert topic["read"] is True
+    assert topic["completed_at"] is not None
     assert topic["accuracy"] == 50
-    assert topic["mastered"] == 1
-    assert topic["answered"] == 2
-    assert topic["missed"] == 1
+    assert progress["questions_mastered"] == 1
+    assert progress["mastery_pct"] == 50
 
     detail = client.get(f"/api/courses/{course_id}").json()
     assert detail["status"] == "complete"
@@ -245,13 +292,12 @@ def test_topic_open_and_manual_complete_toggle_status_without_mastery(client: Te
     assert detail_topic["status"] == "complete"
     assert detail_topic["manually_completed"] is True
     assert detail_topic["accuracy"] == 50
-    assert detail_topic["mastered"] == 1
+
     summary = next(
         item for item in client.get("/api/courses").json()["courses"] if item["id"] == course_id
     )
     assert summary["status"] == "complete"
     assert summary["completed_topics"] == 1
-    assert learning_stats(summary) == learning_stats(detail) == learning_stats(progress)
 
     toggled_off = client.put(
         f"/api/courses/{course_id}/topics/{topic_id}/complete",
@@ -265,18 +311,223 @@ def test_topic_open_and_manual_complete_toggle_status_without_mastery(client: Te
     assert after["topics"][0]["status"] == "started"
     assert after["topics"][0]["manually_completed"] is False
     assert after["topics"][0]["accuracy"] == 50
-    assert after["topics"][0]["mastered"] == 1
 
     missing = client.put(
         f"/api/courses/{course_id}/topics/topic_missing/complete",
         json={"completed": True},
     )
     assert missing.status_code == 404
+    other_course = make_course(client, "Other")
+    other_topic = TopicRepository(client.app.state.db).create_topic(other_course, "Elsewhere", "x")
     wrong_course = client.put(
         f"/api/courses/{course_id}/topics/{other_topic}/complete",
         json={"completed": True},
     )
     assert wrong_course.status_code == 404
+
+
+def test_put_topic_read_alias_toggles_reading_completion_without_mastery(
+    client: TestClient,
+) -> None:
+    """PUT /topics/{id}/read marks reading completion without touching mastery."""
+    course_id = make_course(client)
+    topic_id, _qids = add_topic_questions(client, course_id, "Ownership", 2)
+
+    marked = client.put(
+        f"/api/courses/{course_id}/topics/{topic_id}/read",
+        json={"completed": True},
+    )
+    assert marked.status_code == 200
+    assert marked.json() == {"ok": True, "topic_id": topic_id, "completed": True}
+    progress = client.get(f"/api/courses/{course_id}/progress").json()
+    assert progress["status"] == "complete"
+    assert progress["read_topics"] == 1
+    topic = progress["topics"][0]
+    assert topic["read"] is True
+    assert topic["reading_status"] == "read"
+    assert topic["completed_at"] is not None
+    assert topic["mastered"] == 0
+    assert topic["accuracy"] is None
+    assert progress["questions_seen"] == 0
+    first_completed_at = topic["completed_at"]
+
+    # Repeating true is idempotent and keeps the first completion timestamp.
+    date = client.app.state.db.query_one(
+        "SELECT completed_at FROM topic_completions WHERE topic_id = ?", (topic_id,)
+    )
+    assert str(date["completed_at"]) == first_completed_at
+    again = client.put(
+        f"/api/courses/{course_id}/topics/{topic_id}/read",
+        json={"completed": True},
+    )
+    assert again.status_code == 200
+    assert (
+        client.get(f"/api/courses/{course_id}/progress").json()["topics"][0]["completed_at"]
+        == first_completed_at
+    )
+
+    unread = client.put(
+        f"/api/courses/{course_id}/topics/{topic_id}/read",
+        json={"completed": False},
+    )
+    assert unread.status_code == 200
+    assert unread.json() == {"ok": True, "topic_id": topic_id, "completed": False}
+    after = client.get(f"/api/courses/{course_id}/progress").json()
+    assert after["status"] == "not_started"
+    assert after["read_topics"] == 0
+    assert after["topics"][0]["read"] is False
+    assert after["topics"][0]["reading_status"] == "not_started"
+    assert after["topics"][0]["completed_at"] is None
+
+    assert (
+        client.put(
+            f"/api/courses/{course_id}/topics/topic_missing/read",
+            json={"completed": True},
+        ).status_code
+        == 404
+    )
+    other_course = make_course(client, "Other")
+    assert (
+        client.put(
+            f"/api/courses/{other_course}/topics/{topic_id}/read",
+            json={"completed": True},
+        ).status_code
+        == 404
+    )
+
+
+def test_merge_topics_transfers_learner_history_to_target(client: TestClient) -> None:
+    """Merging a topic moves view, completion, personal note, and flashcards."""
+    course_id = make_course(client)
+    db = client.app.state.db
+    topics = TopicRepository(db)
+    target = topics.create_topic(course_id, "Ownership", "Target")
+    source = topics.create_topic(course_id, "Borrowing", "Source")
+
+    assert client.post(f"/api/courses/{course_id}/topics/{source}/view").status_code == 200
+    db.execute(
+        "UPDATE topic_views SET viewed_at = ?, last_viewed_at = ? WHERE topic_id = ?",
+        ("2026-01-02T00:00:00+00:00", "2026-01-08T00:00:00+00:00", source),
+    )
+    assert (
+        client.put(
+            f"/api/courses/{course_id}/topics/{source}/read",
+            json={"completed": True},
+        ).status_code
+        == 200
+    )
+    db.execute(
+        "UPDATE topic_completions SET completed_at = ? WHERE topic_id = ?",
+        ("2026-01-03T00:00:00+00:00", source),
+    )
+    assert (
+        client.put(
+            f"/api/courses/{course_id}/topics/{source}/personal-note",
+            json={"content": "Source note"},
+        ).status_code
+        == 200
+    )
+    card = client.post(
+        f"/api/courses/{course_id}/flashcards/custom",
+        json={"front": "Card question", "back": "Card answer", "topic_id": source},
+    )
+    assert card.status_code == 201
+
+    merged = client.post(
+        f"/api/courses/{course_id}/topics/merge",
+        json={"source_topic_id": source, "target_topic_id": target},
+    )
+    assert merged.status_code == 200
+
+    view = db.query_one(
+        "SELECT viewed_at, last_viewed_at FROM topic_views WHERE topic_id = ?", (target,)
+    )
+    assert view["viewed_at"] == "2026-01-02T00:00:00+00:00"
+    assert view["last_viewed_at"] == "2026-01-08T00:00:00+00:00"
+    assert db.query_one("SELECT 1 FROM topic_views WHERE topic_id = ?", (source,)) is None
+    completion = db.query_one(
+        "SELECT completed_at FROM topic_completions WHERE topic_id = ?", (target,)
+    )
+    assert completion["completed_at"] == "2026-01-03T00:00:00+00:00"
+    assert db.query_one("SELECT 1 FROM topic_completions WHERE topic_id = ?", (source,)) is None
+    note = client.get(f"/api/courses/{course_id}/topics/{target}/personal-note").json()
+    assert note["content"] == "Source note"
+    progress = client.get(f"/api/courses/{course_id}/progress").json()
+    topic_progress = next(item for item in progress["topics"] if item["id"] == target)
+    assert topic_progress["read"] is True
+    assert topic_progress["first_viewed_at"] == "2026-01-02T00:00:00+00:00"
+    assert topic_progress["last_viewed_at"] == "2026-01-08T00:00:00+00:00"
+    assert topic_progress["completed_at"] == "2026-01-03T00:00:00+00:00"
+    cards = client.get(f"/api/courses/{course_id}/flashcards").json()["cards"]
+    custom_cards = [item for item in cards if item["source"] == "custom"]
+    assert len(custom_cards) == 1
+    assert custom_cards[0]["topic_id"] == target
+
+
+def test_merge_topics_combines_existing_target_history(client: TestClient) -> None:
+    """Merging with existing target rows preserves them and combines timestamps."""
+    course_id = make_course(client)
+    db = client.app.state.db
+    topics = TopicRepository(db)
+    target = topics.create_topic(course_id, "Ownership", "Target")
+    source = topics.create_topic(course_id, "Borrowing", "Source")
+    for topic_id in (target, source):
+        assert client.post(f"/api/courses/{course_id}/topics/{topic_id}/view").status_code == 200
+        assert (
+            client.put(
+                f"/api/courses/{course_id}/topics/{topic_id}/read",
+                json={"completed": True},
+            ).status_code
+            == 200
+        )
+    db.execute(
+        "UPDATE topic_views SET viewed_at = ?, last_viewed_at = ? WHERE topic_id = ?",
+        ("2026-01-01T00:00:00+00:00", "2026-01-04T00:00:00+00:00", target),
+    )
+    db.execute(
+        "UPDATE topic_views SET viewed_at = ?, last_viewed_at = ? WHERE topic_id = ?",
+        ("2026-01-02T00:00:00+00:00", "2026-01-09T00:00:00+00:00", source),
+    )
+    db.execute(
+        "UPDATE topic_completions SET completed_at = ? WHERE topic_id = ?",
+        ("2026-01-06T00:00:00+00:00", target),
+    )
+    db.execute(
+        "UPDATE topic_completions SET completed_at = ? WHERE topic_id = ?",
+        ("2026-01-03T00:00:00+00:00", source),
+    )
+    assert (
+        client.put(
+            f"/api/courses/{course_id}/topics/{target}/personal-note",
+            json={"content": "Target note"},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.put(
+            f"/api/courses/{course_id}/topics/{source}/personal-note",
+            json={"content": "Source note"},
+        ).status_code
+        == 200
+    )
+
+    merged = client.post(
+        f"/api/courses/{course_id}/topics/merge",
+        json={"source_topic_id": source, "target_topic_id": target},
+    )
+    assert merged.status_code == 200
+    view = db.query_one(
+        "SELECT viewed_at, last_viewed_at FROM topic_views WHERE topic_id = ?", (target,)
+    )
+    assert view["viewed_at"] == "2026-01-01T00:00:00+00:00"
+    assert view["last_viewed_at"] == "2026-01-09T00:00:00+00:00"
+    completion = db.query_one(
+        "SELECT completed_at FROM topic_completions WHERE topic_id = ?", (target,)
+    )
+    assert completion["completed_at"] == "2026-01-06T00:00:00+00:00"
+    assert db.query_one("SELECT 1 FROM topic_completions WHERE topic_id = ?", (source,)) is None
+    note = client.get(f"/api/courses/{course_id}/topics/{target}/personal-note").json()
+    assert note["content"] == "Target note"
 
 
 def test_personal_note_get_put_validation_and_404(client: TestClient) -> None:

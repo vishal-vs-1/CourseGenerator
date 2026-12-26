@@ -23,6 +23,23 @@ orchestration), `llm/gateway.py` (HTTP adapter) and `llm/runtime.py`
 (runtime-switchable wrapper), `ports/` (`LLMPort`, `Researcher`), `web/app.py`
 (FastAPI JSON API + SPA serving), `webui/` (SPA source).
 
+## Permission and interaction rules
+
+1. **Do not edit files without explicit user permission.** Answering a question,
+   reviewing code, or diagnosing an issue never authorizes changes. Do not start
+   fixing, refactoring, or implementing anything until the user explicitly asks
+   for that change.
+2. **Questions get answers only.** If the user asks a question — including
+   whether something was implemented correctly, what was changed, or whether an
+   issue was caused — answer the question directly. Do not start editing or
+   fixing issues you mention unless the user asks you to fix them.
+3. **Do not commit or push without explicit permission.** Never run `git commit`
+   or `git push` unless the user explicitly grants permission for that commit/
+   push. Leave changes uncommitted and report the working-tree status instead.
+4. **Report issues, then wait for direction.** If you discover a problem while
+   answering a question, explain what is wrong and wait for the user to decide
+   whether and how it should be fixed.
+
 ## Non-negotiable rules
 
 1. **Follow SOLID.** Every module has one reason to change, depends on ports rather

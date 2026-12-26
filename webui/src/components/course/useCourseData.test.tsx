@@ -13,7 +13,6 @@ import type {
   CourseDetail,
   Note,
   NotesPayload,
-  QuizPayload,
   TopicSummary,
 } from "../../types";
 import { recordLastVisited } from "../../courseTheme";
@@ -57,6 +56,15 @@ function makeTopic(id: string, hasNote = false): TopicSummary {
     topic_quiz_latest_score: null,
     topic_quiz_count: 0,
     manually_completed: false,
+    reading_status: "not_started",
+    coverage_pct: null,
+    wrong_count: 0,
+    read: false,
+    completed_at: null,
+    first_viewed_at: null,
+    last_viewed_at: null,
+    last_practiced_at: null,
+    weak: false,
   };
 }
 
@@ -118,6 +126,12 @@ function makeDetail(overrides: Partial<CourseDetail> = {}): CourseDetail {
     questions_seen: 0,
     questions_missed: 0,
     mastery_pct: null,
+    read_topics: 0,
+    mastered_topics: 0,
+    reading_pct: 0,
+    coverage_pct: null,
+    accuracy_pct: null,
+    weak_topic_count: 0,
     full_quiz_best_score: null,
     full_quiz_latest_score: null,
     full_quiz_count: 0,
@@ -170,15 +184,6 @@ function notesPayload(notes: Record<string, Note>): NotesPayload {
   };
 }
 
-const QUIZ: QuizPayload = {
-  course: { id: COURSE_ID, title: "Test Course" },
-  topics: [{ id: "t1", title: "Topic t1" }],
-  topic_counts: { t1: { questions: 2, unseen: 2, missed: 0 } },
-  counts: { all: 2, unseen: 2, missed: 0 },
-  questions: [],
-  sources: [],
-};
-
 /** Provide router context with :courseId for useParams/useSearchParams. */
 function makeWrapper(initialEntry: string) {
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -195,11 +200,10 @@ function makeWrapper(initialEntry: string) {
 beforeEach(() => {
   vi.mocked(api.getCourse).mockResolvedValue(makeDetail());
   vi.mocked(api.getNotes).mockResolvedValue(notesPayload({ t1: makeNote("t1") }));
-  vi.mocked(api.getQuiz).mockResolvedValue(QUIZ);
 });
 
 describe("useCourseData", () => {
-  it("loads detail, notes, and quiz counts on mount", async () => {
+  it("loads detail and notes on the Learn view without fetching the quiz payload", async () => {
     const { result } = renderHook(() => useCourseData(), {
       wrapper: makeWrapper(`/courses/${COURSE_ID}`),
     });
@@ -214,6 +218,7 @@ describe("useCourseData", () => {
     expect(result.current.notesMap.t1.summary).toBe("Initial note");
     expect(result.current.notesError).toBeNull();
     expect(result.current.topicQuizCount).toBe(2);
+    expect(api.getQuiz).not.toHaveBeenCalled();
     expect(result.current.view).toBe("learn");
   });
 
@@ -266,7 +271,7 @@ describe("useCourseData", () => {
     expect(result.current.notesMap.t1?.summary).toBe("Recovered");
   });
 
-  it("refreshes detail, notes, and quiz counts together from onRefresh", async () => {
+  it("refreshes detail and notes together from onRefresh", async () => {
     const { result } = renderHook(() => useCourseData(), {
       wrapper: makeWrapper(`/courses/${COURSE_ID}`),
     });
@@ -288,18 +293,18 @@ describe("useCourseData", () => {
 
     expect(api.getCourse).toHaveBeenCalledTimes(1);
     expect(api.getNotes).toHaveBeenCalledTimes(1);
-    expect(api.getQuiz).toHaveBeenCalledTimes(1);
+    expect(api.getQuiz).not.toHaveBeenCalled();
     expect(result.current.detail?.course.title).toBe("Renamed Course");
     expect(result.current.refreshing).toBe(false);
   });
 
-  it("normalizes legacy ?tab=settings to generate and writes canonical tabs", async () => {
+  it("normalizes legacy ?tab=settings to materials and writes canonical tabs", async () => {
     const { result } = renderHook(() => useCourseData(), {
       wrapper: makeWrapper(`/courses/${COURSE_ID}?tab=settings`),
     });
     await waitFor(() => {
-      expect(result.current.tabParam).toBe("generate");
-      expect(result.current.view).toBe("generate");
+      expect(result.current.tabParam).toBe("materials");
+      expect(result.current.view).toBe("materials");
     });
 
     act(() => result.current.setView("materials"));
@@ -418,5 +423,118 @@ describe("useCourseData", () => {
       },
       { timeout: 3000 },
     );
+  });
+
+  it("does not live-refresh notes while a build runs on a non-Learn tab", async () => {
+    const buildingDetail = makeDetail({
+      building: true,
+      build_progress: makeProgress({
+        steps: [
+          {
+            key: "notes",
+            label: "Writing notes",
+            done: 1,
+            total: 2,
+            percent: 50,
+            state: "running",
+            message: "",
+          },
+        ],
+      }),
+      topics: [makeTopic("t1", true)],
+    });
+    vi.mocked(api.getCourse).mockResolvedValue(buildingDetail);
+    const { result } = renderHook(() => useCourseData(), {
+      wrapper: makeWrapper(`/courses/${COURSE_ID}?tab=practice`),
+    });
+    await waitFor(() => expect(result.current.detail?.building).toBe(true));
+    await waitFor(() => expect(result.current.view).toBe("practice"));
+    expect(api.getNotes).not.toHaveBeenCalled();
+
+    vi.mocked(api.getCourse).mockResolvedValue(
+      makeDetail({
+        building: true,
+        build_progress: makeProgress({
+          steps: [
+            {
+              key: "notes",
+              label: "Writing notes",
+              done: 2,
+              total: 2,
+              percent: 100,
+              state: "complete",
+              message: "",
+            },
+          ],
+        }),
+        topics: [makeTopic("t1", true), makeTopic("t2", true)],
+      }),
+    );
+    await act(async () => {
+      await result.current.load();
+    });
+    await waitFor(() =>
+      expect(result.current.detail?.topics).toHaveLength(2),
+    );
+    expect(api.getNotes).not.toHaveBeenCalled();
+  });
+
+  it("cancels live notes refreshes after leaving Learn", async () => {
+    const buildingDetail = makeDetail({
+      building: true,
+      build_progress: makeProgress({
+        steps: [
+          {
+            key: "notes",
+            label: "Writing notes",
+            done: 1,
+            total: 2,
+            percent: 50,
+            state: "running",
+            message: "",
+          },
+        ],
+      }),
+      topics: [makeTopic("t1", true)],
+    });
+    vi.mocked(api.getCourse).mockResolvedValue(buildingDetail);
+    const { result } = renderHook(() => useCourseData(), {
+      wrapper: makeWrapper(`/courses/${COURSE_ID}`),
+    });
+    await waitFor(() => expect(result.current.detail?.building).toBe(true));
+    await waitFor(() => expect(result.current.notesLoaded).toBe(true));
+    await waitFor(() => expect(result.current.notesLoading).toBe(false));
+    vi.mocked(api.getNotes).mockClear();
+
+    act(() => result.current.setView("practice"));
+    await waitFor(() => expect(result.current.view).toBe("practice"));
+
+    vi.mocked(api.getCourse).mockResolvedValue(
+      makeDetail({
+        building: true,
+        build_progress: makeProgress({
+          steps: [
+            {
+              key: "notes",
+              label: "Writing notes",
+              done: 2,
+              total: 2,
+              percent: 100,
+              state: "complete",
+              message: "",
+            },
+          ],
+        }),
+        topics: [makeTopic("t1", true), makeTopic("t2", true)],
+      }),
+    );
+    await act(async () => {
+      await result.current.load();
+    });
+    await waitFor(() => expect(result.current.detail?.topics).toHaveLength(2));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(api.getNotes).not.toHaveBeenCalled();
   });
 });

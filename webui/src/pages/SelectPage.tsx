@@ -629,13 +629,13 @@ export default function SelectPage() {
                         <span className="tabular-nums">{formatClock(duration)}</span>
                       ) : null}
                       {isShort ? (
-                        <span className="chip tint-amber !px-1.5 !py-0 text-xs">Short</span>
+                        <span className="chip tint-neutral !px-1.5 !py-0 text-xs">Short</span>
                       ) : null}
                       {isLong ? (
-                        <span className="chip tint-sky !px-1.5 !py-0 text-xs">Long</span>
+                        <span className="chip tint-neutral !px-1.5 !py-0 text-xs">Long</span>
                       ) : null}
                       {already ? (
-                        <span className="chip tint-green !px-2 !py-0 text-xs">
+                        <span className="chip tint-neutral !px-2 !py-0 text-xs">
                           Already in course
                         </span>
                       ) : null}

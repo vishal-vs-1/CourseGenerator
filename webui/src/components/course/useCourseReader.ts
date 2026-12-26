@@ -15,7 +15,7 @@ import { api } from "../../api";
 import { recordLastVisited } from "../../courseTheme";
 import type { CourseDetail, Note, TopicSummary } from "../../types";
 import type { FallbackPrompt } from "./ModelFallbackModal";
-import { readReadingPosition } from "./readingPosition";
+import { readReadingPositionDetail } from "./readingPosition";
 import type { View } from "./useCourseData";
 import { useScrollSpy } from "./useScrollSpy";
 
@@ -82,7 +82,7 @@ export function useCourseReader({
   fallbackPrompt,
 }: UseCourseReaderArgs) {
   const navigate = useNavigate();
-  const viewedTopicsRef = useRef<Set<string>>(new Set());
+  const lastViewedTopicRef = useRef<string | null>(null);
   const [focusMode, setFocusMode] = useState(false);
   const [startingQuiz, setStartingQuiz] = useState(false);
   const [topicQuery, setTopicQuery] = useState("");
@@ -217,19 +217,23 @@ export function useCourseReader({
     }
   }, [courseId, hasDetail, selectedTopic?.id, selectedTopic?.title]);
 
-  // Opening a topic in the reader is recorded server-side so it (and the
-  // course) immediately count as Started without any quiz attempts. The ref
-  // prevents duplicate POSTs for the same topic across detail refreshes.
+  // Every time a topic is opened on Learn (including returning to Learn or
+  // revisiting the same topic after leaving), refresh first/last-viewed
+  // timestamps. The ref prevents duplicate POSTs from polled detail refreshes
+  // for the same selection, and resets while Learn is not showing.
   useEffect(() => {
-    if (view !== "learn" || showQuickSetup || !selectedTopic) return;
-    if ((selectedTopic.status ?? "not_started") !== "not_started") return;
-    if (viewedTopicsRef.current.has(selectedTopic.id)) return;
-    viewedTopicsRef.current.add(selectedTopic.id);
+    if (view !== "learn" || showQuickSetup || !selectedTopic) {
+      lastViewedTopicRef.current = null;
+      return;
+    }
+    const viewKey = `${courseId}:${selectedTopic.id}`;
+    if (lastViewedTopicRef.current === viewKey) return;
+    lastViewedTopicRef.current = viewKey;
     void api
       .markTopicViewed(courseId, selectedTopic.id)
       .then(() => reloadCourse())
       .catch(() => {
-        viewedTopicsRef.current.delete(selectedTopic.id);
+        if (lastViewedTopicRef.current === viewKey) lastViewedTopicRef.current = null;
       });
   }, [courseId, reloadCourse, selectedTopic, showQuickSetup, view]);
 
@@ -239,8 +243,8 @@ export function useCourseReader({
   // topic id so readers are not interrupted.
   useEffect(() => {
     if (view !== "learn" || !selectedTopic) return;
-    const savedRatio = readReadingPosition(courseId, selectedTopic.id);
-    if (savedRatio === null || savedRatio <= 0) {
+    const saved = readReadingPositionDetail(courseId, selectedTopic.id);
+    if (!saved || saved.ratio <= 0) {
       window.scrollTo({ top: 0, behavior: "auto" });
     }
   }, [courseId, selectedTopic?.id, view]);
@@ -315,9 +319,10 @@ export function useCourseReader({
     }
   }
 
-  /** Switch to the Generate tab and scroll to the Visual OCR card. */
+  /** Open Materials and ask the generation panel to scroll OCR settings into view. */
   function onOpenVisualSettings() {
-    setView("generate");
+    setView("materials");
+    window.dispatchEvent(new Event("cg:open-generate"));
     // Give the Settings view a frame to mount before scrolling to the card.
     window.setTimeout(() => {
       document
@@ -329,7 +334,13 @@ export function useCourseReader({
   /** Open the references panel and scroll it into view from the right rail. */
   function jumpToSources() {
     const panel = document.getElementById("topic-sources");
-    if (panel instanceof HTMLDetailsElement) panel.open = true;
+    if (panel instanceof HTMLDetailsElement) {
+      const wasOpen = panel.open;
+      panel.open = true;
+      // Programmatic open may not synthesize `toggle` in every environment;
+      // dispatch once so TopicReferences still starts its lazy load.
+      if (!wasOpen) panel.dispatchEvent(new Event("toggle"));
+    }
     panel?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 

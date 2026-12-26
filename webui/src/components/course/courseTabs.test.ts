@@ -10,16 +10,18 @@ import {
 } from "./courseTabs";
 
 describe("parseCourseView", () => {
-  it("resolves all five canonical workspace views", () => {
-    expect(COURSE_VIEWS).toEqual(["learn", "materials", "generate", "practice", "more"]);
+  it("resolves the three canonical workspace views", () => {
+    expect(COURSE_VIEWS).toEqual(["learn", "practice", "materials"]);
     for (const view of COURSE_VIEWS) {
       expect(parseCourseView(view)).toBe(view);
     }
   });
 
-  it("maps legacy ?tab=sources and ?tab=settings onto their new tabs", () => {
+  it("maps legacy tabs onto Materials", () => {
     expect(parseCourseView("sources")).toBe("materials");
-    expect(parseCourseView("settings")).toBe("generate");
+    expect(parseCourseView("settings")).toBe("materials");
+    expect(parseCourseView("generate")).toBe("materials");
+    expect(parseCourseView("more")).toBe("materials");
   });
 
   it("defaults missing or unknown tab params to learn", () => {
@@ -33,7 +35,9 @@ describe("parseCourseView", () => {
 describe("legacyTabTarget", () => {
   it("returns canonical targets only for legacy aliases", () => {
     expect(legacyTabTarget("sources")).toBe("materials");
-    expect(legacyTabTarget("settings")).toBe("generate");
+    expect(legacyTabTarget("settings")).toBe("materials");
+    expect(legacyTabTarget("generate")).toBe("materials");
+    expect(legacyTabTarget("more")).toBe("materials");
     expect(legacyTabTarget("learn")).toBeNull();
     expect(legacyTabTarget("materials")).toBeNull();
     expect(legacyTabTarget(null)).toBeNull();
@@ -53,8 +57,8 @@ describe("tabParamForView", () => {
 
   it("writes canonical tab params for every non-learn view", () => {
     expect(tabParamForView("materials", null)).toBe("materials");
-    expect(tabParamForView("generate", "settings")).toBe("generate");
     expect(tabParamForView("practice", "learn")).toBe("practice");
-    expect(tabParamForView("more", "learn")).toBe("more");
+    expect(parseCourseView("generate")).toBe("materials");
+    expect(parseCourseView("more")).toBe("materials");
   });
 });

@@ -21,6 +21,7 @@ from fastapi import APIRouter, File, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from ...courses.duplicates import find_duplicate_topics
 from ...domain.enums import SourceKind
 from ...exporter import dump_course, import_course
 from ...render.anki import render_anki, render_anki_tsv
@@ -84,12 +85,21 @@ def _detail_topic_json(topic: Any, progress_item: dict[str, Any], has_note: bool
         "subtopics": len(topic.subtopics),
         "has_note": has_note,
         "status": progress_item.get("status", "not_started"),
+        "reading_status": progress_item.get("reading_status", "not_started"),
         "accuracy": progress_item.get("accuracy"),
+        "coverage_pct": progress_item.get("coverage_pct"),
         "answered": progress_item.get("answered", 0),
         "total": progress_item.get("total", 0),
         "mastered": progress_item.get("mastered", 0),
         "missed": progress_item.get("missed", 0),
+        "wrong_count": progress_item.get("wrong_count", 0),
         "manually_completed": bool(progress_item.get("manually_completed", False)),
+        "read": bool(progress_item.get("read", False)),
+        "completed_at": progress_item.get("completed_at"),
+        "first_viewed_at": progress_item.get("first_viewed_at"),
+        "last_viewed_at": progress_item.get("last_viewed_at"),
+        "last_practiced_at": progress_item.get("last_practiced_at"),
+        "weak": bool(progress_item.get("weak", False)),
         "topic_quiz_best_score": progress_item.get("topic_quiz_best_score"),
         "topic_quiz_latest_score": progress_item.get("topic_quiz_latest_score"),
         "topic_quiz_count": progress_item.get("topic_quiz_count", 0),
@@ -319,10 +329,16 @@ def build_courses_router(container: AppContainer) -> APIRouter:
         """
         course = container.courses.get(course_id)
         rows = container.jobs.list_for_course(course_id)
-        note_ids = set(container.notes.list_for_course(course_id))
+        notes_by_topic = container.notes.list_for_course(course_id)
+        note_ids = set(notes_by_topic)
         status_data = topic_status_data(container, course_id)
         merged, _question_list, _progress_by_topic, course_status = status_data[:4]
-        progress = course_progress(container, course_id, precomputed=status_data)
+        progress = course_progress(
+            container,
+            course_id,
+            precomputed=status_data,
+            notes_by_topic=notes_by_topic,
+        )
         progress_topics = {item["id"]: item for item in progress["topics"]}
         return {
             "course": {"id": course.id, "title": course.title},
@@ -333,7 +349,9 @@ def build_courses_router(container: AppContainer) -> APIRouter:
             "status": course_status,
             "completed_topics": progress["completed_topics"],
             **{key: progress[key] for key in COURSE_LEARNING_STAT_FIELDS},
-            "generation": generation_info(container, course_id, len(merged), rows),
+            "generation": generation_info(
+                container, course_id, len(merged), rows, notes_by_topic=notes_by_topic
+            ),
             "build_progress": container.builds.snapshot(course_id),
             "topics": [
                 _detail_topic_json(
@@ -343,6 +361,7 @@ def build_courses_router(container: AppContainer) -> APIRouter:
                 )
                 for topic in merged
             ],
+            "duplicate_topics": find_duplicate_topics(merged),
             "visual_enabled": course.visual_enabled,
             "visual_timing": course.visual_timing,
             "visual_height": course.visual_height,
@@ -387,7 +406,18 @@ def build_courses_router(container: AppContainer) -> APIRouter:
     def api_set_topic_complete(
         course_id: str, topic_id: str, body: _TopicComplete
     ) -> dict[str, Any]:
-        """Manually mark a topic complete/incomplete without touching mastery."""
+        """Manually mark a topic read/unread without touching mastery.
+
+        Kept under the historical ``/complete`` path for compatibility; this is
+        reading completion only and never grants quiz mastery.
+        """
+        container.courses.get(course_id)
+        container.course_topics.set_completed(course_id, topic_id, body.completed)
+        return {"ok": True, "topic_id": topic_id, "completed": body.completed}
+
+    @router.put("/api/courses/{course_id}/topics/{topic_id}/read")
+    def api_set_topic_read(course_id: str, topic_id: str, body: _TopicComplete) -> dict[str, Any]:
+        """Alias for Mark as read (reading completion independent of mastery)."""
         container.courses.get(course_id)
         container.course_topics.set_completed(course_id, topic_id, body.completed)
         return {"ok": True, "topic_id": topic_id, "completed": body.completed}

@@ -28,6 +28,7 @@ import {
   materialLabel,
   parsePageRange,
   parseYouTubeUrl,
+  pastedTextLabel,
   resolveInitialPrefs,
   saveCreatePrefs,
   suggestCourseTitle,
@@ -311,24 +312,44 @@ describe("validation", () => {
       "Choose a Markdown or text file.",
     );
     expect(
+      validateMaterial(makeItem({ type: "text", file: null, text: "   \n  " })),
+    ).toBe("Choose a Markdown or text file.");
+    expect(
       validateMaterial(makeItem({ type: "text", file: makeFile("notes.md", "text/markdown") })),
+    ).toBeNull();
+    expect(
+      validateMaterial(makeItem({ type: "text", file: null, text: "# Pasted notes" })),
     ).toBeNull();
     expect(
       validateMaterial(makeItem({ type: "text", file: makeFile("notes.exe", "application/octet-stream") })),
     ).toMatch(/Unsupported text format/);
 
+    const pasted = makeItem({ type: "text", file: null, text: "# Pasted notes\nBody" });
+    const pastedDuplicate = makeItem({
+      type: "text",
+      file: null,
+      text: "  # Pasted notes\r\nBody  ",
+    });
+    expect(duplicateOf([pasted], pastedDuplicate)?.id).toBe(pasted.id);
+    expect(
+      duplicateOf([pasted], makeItem({ type: "text", file: null, text: "# Different notes" })),
+    ).toBeNull();
+    expect(validateMaterial(pastedDuplicate, [pasted])).toBe(
+      "“Pasted notes” is already in your materials.",
+    );
+
     const first = makeItem({ type: "youtube", url: "https://youtu.be/abc123XYZ00" });
     const duplicate = makeItem({ type: "youtube", url: "https://www.youtube.com/watch?v=abc123XYZ00" });
     expect(validateMaterial(duplicate, [first])).toBe(
-      "That YouTube URL is already in the staged materials.",
+      "That YouTube URL is already in your materials.",
     );
     const site = makeItem({ type: "website", url: "https://example.com/a" });
     expect(
       validateMaterial(makeItem({ type: "website", url: "https://www.example.com/a/" }), [site]),
-    ).toBe("That website URL is already in the staged materials.");
+    ).toBe("That website URL is already in your materials.");
     const pdf = makeItem({ type: "pdf", file: makeFile("book.pdf", "application/pdf") });
     expect(validateMaterial(makeItem({ type: "pdf", file: makeFile("book.pdf", "application/pdf") }), [pdf])).toBe(
-      "“book.pdf” is already in the staged materials.",
+      "“book.pdf” is already in your materials.",
     );
   });
 
@@ -339,14 +360,14 @@ describe("validation", () => {
     expect(result.ok).toBe(false);
     expect(result.titleError).toBe("Enter a course name.");
     expect(result.itemErrors[duplicate.id]).toBe(
-      "That YouTube URL is already in the staged materials.",
+      "That YouTube URL is already in your materials.",
     );
     expect(result.itemErrors[first.id]).toBeUndefined();
     expect(result.summary).toBe("Enter a course name.");
 
     const itemOnly = validateDraft("Course", [first, duplicate]);
     expect(itemOnly.ok).toBe(false);
-    expect(itemOnly.summary).toBe("That YouTube URL is already in the staged materials.");
+    expect(itemOnly.summary).toBe("That YouTube URL is already in your materials.");
 
     const ok = validateDraft("Course", [first]);
     expect(ok).toEqual({ ok: true, titleError: null, itemErrors: {}, summary: null });
@@ -450,6 +471,14 @@ describe("queue labels and summaries", () => {
     expect(
       materialDetails(makeItem({ type: "website", url: "https://www.example.com/blog/post" })),
     ).toBe("example.com");
+
+    const pasted = makeItem({ type: "text", file: null, text: "# Rust Notes\nOwnership rules" });
+    expect(pastedTextLabel("# Rust Notes\nOwnership rules")).toBe("Rust Notes");
+    expect(materialLabel(pasted)).toBe("Rust Notes");
+    expect(materialDetails(pasted)).toBe("Pasted text · 28 characters");
+    expect(materialLabel(makeItem({ type: "text", file: null, text: "" }))).toBe(
+      "Text / Markdown file",
+    );
   });
 
   it("summarizes failures with the first error and remaining count", () => {
@@ -501,6 +530,20 @@ describe("addStagedMaterial", () => {
       addStagedMaterial("c1", makeItem({ type: "text", file: textFile })),
     ).resolves.toEqual({ kind: "added", title: "Text" });
     expect(api.uploadText).toHaveBeenCalledWith("c1", textFile);
+
+    vi.mocked(api.uploadText).mockClear();
+    await expect(
+      addStagedMaterial(
+        "c1",
+        makeItem({ type: "text", file: null, text: "# Pasted notes\nLine two" }),
+      ),
+    ).resolves.toEqual({ kind: "added", title: "Text" });
+    expect(api.uploadText).toHaveBeenCalledTimes(1);
+    const uploaded = vi.mocked(api.uploadText).mock.calls[0][1];
+    expect(uploaded).toBeInstanceOf(File);
+    expect(uploaded.name).toBe("pasted-text.md");
+    expect(uploaded.type).toBe("text/markdown");
+    expect(uploaded.size).toBeGreaterThan(0);
   });
 
   it("returns a playlist handoff payload for playlist YouTube URLs", async () => {
@@ -521,5 +564,9 @@ describe("addStagedMaterial", () => {
       addStagedMaterial("c1", makeItem({ type: "pdf", file: null })),
     ).rejects.toThrow("Choose a PDF file.");
     expect(api.uploadPdf).not.toHaveBeenCalled();
+    await expect(
+      addStagedMaterial("c1", makeItem({ type: "text", file: null, text: "   " })),
+    ).rejects.toThrow("Choose a Markdown or text file.");
+    expect(api.uploadText).not.toHaveBeenCalled();
   });
 });

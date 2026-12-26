@@ -27,6 +27,7 @@ from ...llm.prompts import PROMPT_VERSION, explain_messages
 from ...llm.schemas import ExplanationSchema
 from ...quiz.sampler import shuffled_options
 from ..deps import AppContainer
+from ..progress import fully_mastered_topic_ids
 from ..serializers import _answers_match, _question_json
 
 
@@ -123,18 +124,24 @@ def _grade_session(
     container: AppContainer,
     session_id: str,
     answers: dict[str, str],
-) -> tuple[Any, list[dict[str, Any]]]:
+) -> tuple[Any, list[dict[str, Any]], list[str]]:
     """Grade a session once; resubmissions return the stored grading.
 
     The first submit persists answers plus an immutable snapshot of the graded
     questions/chosen/correct entries and records question stats only (latest
-    mastery is the single source of truth). A later submit (double-click,
-    retry, different body) is a no-op that returns the stored outcomes,
-    preventing double-counted mastery stats.
+    mastery is the single source of truth). ``newly_mastered_topic_ids`` is
+    computed from the actual before/after full-question-mastery transition so
+    manual reading completion or previously mastered topics never re-trigger a
+    celebration, and persisted with the submission so GET results can replay
+    it without client sessionStorage. A later submit is a no-op returning
+    empty newly-mastered ids, preventing double-counted mastery stats.
     """
     if container.sessions.is_submitted(session_id):
-        return _grade_stored_session(container, session_id)
+        stored_session, stored_results = _grade_stored_session(container, session_id)
+        return stored_session, stored_results, []
     session = container.sessions.get(session_id)
+    course_id = container.sessions.get_course_id(session_id)
+    mastered_before = fully_mastered_topic_ids(container, course_id)
     results: list[dict[str, Any]] = []
     for question in _live_questions(container, session):
         chosen = answers.get(question.id, "")
@@ -155,14 +162,21 @@ def _grade_session(
         }
         for result in results
     ]
-    container.sessions.save_answers(session_id, answers, snapshot)
     for result in results:
         if not str(result["chosen"]).strip():
             # Skipped is not wrong: the question stays "unseen" for practice.
             continue
         # Mastery only: no automatic SM-2 scheduling or streak activity here.
         container.questions.record_answer(result["question"].id, result["correct"])
-    return session, results
+    mastered_after = fully_mastered_topic_ids(container, course_id)
+    newly_mastered = sorted(mastered_after - mastered_before)
+    container.sessions.save_answers(
+        session_id,
+        answers,
+        snapshot,
+        newly_mastered_topic_ids=newly_mastered,
+    )
+    return session, results, newly_mastered
 
 
 def _explain_text(
@@ -236,6 +250,7 @@ def build_sessions_router(container: AppContainer) -> APIRouter:
             "current_index": container.sessions.get_current_index(session.id),
             "flags": container.sessions.get_flags(session.id),
             "submitted": container.sessions.is_submitted(session.id),
+            "timer_expires_at": container.sessions.get_timer_expires_at(session.id),
         }
 
     @router.post("/api/sessions/{session_id}/draft")
@@ -257,18 +272,24 @@ def build_sessions_router(container: AppContainer) -> APIRouter:
         records stats; later submits return the stored grading unchanged (no
         double-counting).
         """
-        _session, results = _grade_session(container, session_id, body.answers)
-        return {"results": _serialize_results(results)}
+        _session, results, newly_mastered = _grade_session(container, session_id, body.answers)
+        return {
+            "results": _serialize_results(results),
+            "newly_mastered_topic_ids": newly_mastered,
+        }
 
     @router.get("/api/sessions/{session_id}/results")
     def api_get_results(session_id: str) -> dict[str, Any]:
-        """Stored frozen results (re-grading legacy rows; empty when unsubmitted)."""
+        """Stored frozen results and persisted mastery notice (empty until submitted)."""
         if not container.sessions.is_submitted(session_id):
             return {"results": [], "submitted": False}
         _session, graded = _grade_stored_session(container, session_id)
         return {
             "results": _serialize_results(graded),
             "submitted": True,
+            "newly_mastered_topic_ids": (
+                container.sessions.get_newly_mastered_topic_ids(session_id)
+            ),
         }
 
     @router.get("/api/sessions/{session_id}/explain/{question_id}")

@@ -14,14 +14,60 @@ import {
   useReducedMotion,
 } from "framer-motion";
 import { useEffect, useId, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 /** Default easing: crisp settle with zero rubbery bounce. */
 export const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 export const DURATION_MICRO = 0.15;
 export const DURATION_PANEL = 0.24;
-export const DURATION_RING = 0.65;
+
+/**
+ * Return the shared modal-panel transition, collapsing to zero duration when
+ * the user prefers reduced motion.
+ *
+ * Args:
+ *   reduce: Result of Framer Motion's `useReducedMotion` (true/false/null).
+ *
+ * Returns:
+ *   A Framer Motion transition object; `{ duration: 0 }` under reduced motion.
+ */
+export function panelTransition(reduce: boolean | null): {
+  duration: number;
+  ease?: [number, number, number, number];
+} {
+  return reduce ? { duration: 0 } : { duration: DURATION_PANEL, ease: EASE_OUT_EXPO };
+}
+
+/** Elements that can receive keyboard focus inside a dialog, in DOM order. */
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "area[href]",
+  "button:not([disabled])",
+  "input:not([disabled]):not([type='hidden'])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "iframe",
+  "object",
+  "embed",
+  "[contenteditable='true']",
+  "[tabindex]:not([tabindex='-1'])",
+].join(",");
+
+/**
+ * Collect keyboard-focusable controls inside a dialog, skipping hidden/inert
+ * nodes so the Tab trap never lands on invisible inputs.
+ */
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (element) =>
+      !element.hasAttribute("disabled") &&
+      !element.hasAttribute("hidden") &&
+      element.getAttribute("aria-hidden") !== "true" &&
+      element.tabIndex >= 0 &&
+      !element.closest("[hidden], [inert], .hidden"),
+  );
+}
 
 let bodyLockCount = 0;
 let previousBodyOverflow = "";
@@ -88,7 +134,7 @@ export function PageTransition({
       className={className}
       initial={reduce ? false : { opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: DURATION_PANEL, ease: EASE_OUT_EXPO }}
+      transition={panelTransition(reduce)}
     >
       {children}
     </motion.div>
@@ -114,7 +160,10 @@ export function StaggerGrid({
       variants={{
         hidden: {},
         visible: {
-          transition: { staggerChildren: reduce ? 0 : staggerDelay, delayChildren: 0.02 },
+          transition: {
+            staggerChildren: reduce ? 0 : staggerDelay,
+            delayChildren: reduce ? 0 : 0.02,
+          },
         },
       }}
     >
@@ -233,12 +282,71 @@ export function AnimatedModal({
   className?: string;
 }) {
   const reduce = useReducedMotion();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  // Capture the element that held focus before the portal commits its
+  // contents, so closing can return keyboard users to their trigger.
+  if (open && !wasOpenRef.current && typeof document !== "undefined") {
+    const active = document.activeElement;
+    restoreFocusRef.current =
+      active instanceof HTMLElement && active !== document.body ? active : null;
+  }
+  wasOpenRef.current = open;
+
   useEscapeToClose(open, onClose);
   useEffect(() => {
     if (!open) return;
     lockBodyScroll();
     return () => unlockBodyScroll();
   }, [open]);
+
+  // Move focus into the dialog when no child already chose an initial control,
+  // and restore the previously focused element once the dialog closes. Defer
+  // the initial focus one microtask so parent focus owners (ShortcutHelp) can
+  // capture the real trigger before this fallback runs.
+  useEffect(() => {
+    if (!open) return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || dialog.contains(document.activeElement)) return;
+      const focusables = getFocusableElements(dialog);
+      (focusables[0] ?? dialog).focus();
+    });
+    return () => {
+      cancelled = true;
+      const previous = restoreFocusRef.current;
+      if (previous && previous.isConnected) previous.focus();
+    };
+  }, [open]);
+
+  /** Keep Tab and Shift+Tab cycling inside the dialog's focusable controls. */
+  function handleDialogKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "Tab") return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const focusables = getFocusableElements(dialog);
+    if (focusables.length === 0) {
+      event.preventDefault();
+      dialog.focus();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey) {
+      if (active === first || active === dialog || !dialog.contains(active)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || active === dialog || !dialog.contains(active)) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
 
   return (
     <Portal>
@@ -255,14 +363,17 @@ export function AnimatedModal({
               aria-hidden="true"
             />
             <motion.div
+              ref={dialogRef}
               role="dialog"
               aria-modal="true"
               aria-label={ariaLabel}
+              tabIndex={-1}
+              onKeyDown={handleDialogKeyDown}
               className={`bg-surface relative z-10 w-full shadow-[var(--shadow-pop)] ${className}`}
               initial={reduce ? false : { opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
-              transition={{ duration: DURATION_PANEL, ease: EASE_OUT_EXPO }}
+              transition={panelTransition(reduce)}
             >
               {children}
             </motion.div>
@@ -358,78 +469,6 @@ export function CountUp({
   );
 }
 
-/** Animated SVG progress/mastery ring with gradient stroke and accessible label. */
-export function MasteryRing({
-  value,
-  size = 120,
-  strokeWidth = 10,
-  label,
-  sublabel,
-  ariaLabel,
-  className = "",
-}: {
-  value: number | null;
-  size?: number;
-  strokeWidth?: number;
-  label?: ReactNode;
-  sublabel?: ReactNode;
-  ariaLabel?: string;
-  className?: string;
-}) {
-  const reduce = useReducedMotion();
-  const gradientId = useId().replace(/:/g, "");
-  const pct = value === null ? 0 : Math.min(100, Math.max(0, value));
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const offset = circumference * (1 - pct / 100);
-  return (
-    <div
-      className={`relative inline-flex shrink-0 items-center justify-center ${className}`}
-      style={{ width: size, height: size }}
-      role="img"
-      aria-label={ariaLabel ?? `${Math.round(pct)}% mastery`}
-    >
-      <svg width={size} height={size} className="-rotate-90" aria-hidden="true">
-        <defs>
-          <linearGradient id={`ring-${gradientId}`} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="var(--accent)" />
-            <stop offset="100%" stopColor="var(--accent-2)" />
-          </linearGradient>
-        </defs>
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke="var(--line)"
-          strokeWidth={strokeWidth}
-        />
-        <motion.circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke={`url(#ring-${gradientId})`}
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          initial={reduce ? false : { strokeDashoffset: circumference }}
-          animate={{ strokeDashoffset: offset }}
-          transition={{ duration: reduce ? 0 : DURATION_RING, ease: EASE_OUT_EXPO }}
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-        <span className="text-ink font-semibold tabular-nums" style={{ fontSize: size * 0.22 }}>
-          {label ?? (value === null ? "—" : `${Math.round(pct)}%`)}
-        </span>
-        {sublabel ? (
-          <span className="text-muted mt-0.5 text-xs leading-tight">{sublabel}</span>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
 export interface SegmentedOption<T extends string> {
   value: T;
   label: ReactNode;
@@ -458,13 +497,14 @@ export function SlidingPill<T extends string>({
   size?: "sm" | "md";
 }) {
   const id = useId();
+  const reduce = useReducedMotion();
   const padding = size === "sm" ? "px-2.5 py-1 text-xs" : "px-3 py-1.5 text-xs";
   return (
     <LayoutGroup id={`pill-${id}`}>
       <div
         role="tablist"
         aria-label={ariaLabel}
-        className={`bg-surface2 border-line inline-flex items-center gap-0.5 rounded-lg border p-0.5 ${className}`}
+        className={`bg-surface2 border-line inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border p-0.5 ${className}`}
       >
         {options.map((option) => {
           const active = option.value === value;
@@ -479,7 +519,7 @@ export function SlidingPill<T extends string>({
               title={option.title}
               disabled={isDisabled}
               onClick={() => onChange(option.value)}
-              className={`relative rounded-md font-medium transition-colors disabled:opacity-50 ${padding} ${
+              className={`relative rounded-md font-medium whitespace-nowrap transition-colors disabled:opacity-50 ${padding} ${
                 active ? "text-ink" : "text-muted hover:text-ink"
               } ${optionClassName}`}
             >
@@ -487,7 +527,11 @@ export function SlidingPill<T extends string>({
                 <motion.span
                   layoutId={`pill-active-${id}`}
                   className="bg-surface absolute inset-0 rounded-md shadow-sm"
-                  transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                  transition={
+                    reduce
+                      ? { duration: 0 }
+                      : { type: "spring", stiffness: 420, damping: 34 }
+                  }
                 />
               ) : null}
               <span className="relative z-10 inline-flex items-center gap-1.5">
@@ -520,9 +564,14 @@ export function SlidingUnderline<T extends string>({
   disabled?: boolean;
 }) {
   const id = useId();
+  const reduce = useReducedMotion();
   return (
     <LayoutGroup id={`underline-${id}`}>
-      <div role="tablist" aria-label={ariaLabel} className={`flex items-center gap-5 ${className}`}>
+      <div
+        role="tablist"
+        aria-label={ariaLabel}
+        className={`flex max-w-full flex-wrap items-center gap-x-4 gap-y-1 sm:gap-x-5 ${className}`}
+      >
         {options.map((option) => {
           const active = option.value === value;
           const isDisabled = disabled || option.disabled;
@@ -535,7 +584,7 @@ export function SlidingUnderline<T extends string>({
               title={option.title}
               disabled={isDisabled}
               onClick={() => onChange(option.value)}
-              className={`relative -mb-px inline-flex items-center gap-1.5 border-b-2 border-transparent px-0.5 pb-2.5 text-sm font-medium transition-colors disabled:opacity-50 ${
+              className={`relative -mb-px inline-flex items-center gap-1.5 border-b-2 border-transparent px-0.5 pb-2.5 text-sm font-medium whitespace-nowrap transition-colors disabled:opacity-50 ${
                 active ? "text-ink" : "text-muted hover:text-ink"
               } ${optionClassName}`}
             >
@@ -544,7 +593,11 @@ export function SlidingUnderline<T extends string>({
                 <motion.span
                   layoutId={`underline-active-${id}`}
                   className="bg-accent absolute inset-x-0 -bottom-0.5 h-0.5 rounded-full"
-                  transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                  transition={
+                    reduce
+                      ? { duration: 0 }
+                      : { type: "spring", stiffness: 420, damping: 34 }
+                  }
                 />
               ) : null}
             </button>

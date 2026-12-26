@@ -172,8 +172,8 @@ beforeEach(() => {
 describe("CreateCourseModal", () => {
   it("renders the accessible dialog and validates the required course name", async () => {
     renderHarness();
-    const dialog = await screen.findByRole("dialog", { name: "Create a course" });
-    expect(within(dialog).getByRole("heading", { name: "Create a course" })).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog", { name: "New course" });
+    expect(within(dialog).getByRole("heading", { name: "New course" })).toBeInTheDocument();
 
     for (const label of ["YouTube", "PDF", "Video", "Website", "Audio", "Text / Markdown"]) {
       expect(within(dialog).getByRole("tab", { name: label })).toBeInTheDocument();
@@ -182,11 +182,44 @@ describe("CreateCourseModal", () => {
       "aria-selected",
       "true",
     );
-    expect(within(dialog).getByText(/No materials staged yet/i)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/No materials staged yet/i)).not.toBeInTheDocument();
+    // Material list stays hidden until at least one material is staged.
+    expect(within(dialog).queryByRole("region", { name: "Materials" })).not.toBeInTheDocument();
+    // Extract slide text is visible immediately; OCR timing lives in Advanced.
+    expect(within(dialog).getByRole("checkbox", { name: /Extract slide text/i })).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("OCR timing")).not.toBeInTheDocument();
 
-    fireEvent.click(within(dialog).getByRole("button", { name: /Create course/i }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
     expect(await within(dialog).findByText("Enter a course name.")).toBeInTheDocument();
     expect(api.createCourse).not.toHaveBeenCalled();
+  });
+
+  it("stages pasted text and uploads it as a Markdown File without a backend change", async () => {
+    const onCreated = vi.fn();
+    renderHarness({ onCreated });
+    await screen.findByRole("dialog", { name: "New course" });
+    fireEvent.change(screen.getByLabelText("Course name"), {
+      target: { value: "Rust Notes" },
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Text / Markdown" }));
+    fireEvent.change(screen.getByLabelText("Or paste text"), {
+      target: { value: "# Rust Notes\nOwnership rules" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
+
+    expect(screen.getByText("Rust Notes")).toBeInTheDocument();
+    expect(screen.getByText("Pasted text · 28 characters")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Materials" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith("new-1"));
+
+    expect(api.uploadText).toHaveBeenCalledTimes(1);
+    const uploaded = vi.mocked(api.uploadText).mock.calls[0][1];
+    expect(uploaded).toBeInstanceOf(File);
+    expect(uploaded.name).toBe("pasted-text.md");
+    expect(uploaded.type).toBe("text/markdown");
+    expect(uploaded.size).toBeGreaterThan(0);
   });
 
   it("stages multiple material types and adds them in order after creating the course", async () => {
@@ -197,10 +230,10 @@ describe("CreateCourseModal", () => {
     const titleInput = await screen.findByLabelText("Course name");
     fireEvent.change(titleInput, { target: { value: "Operating Systems" } });
 
-    fireEvent.change(screen.getByLabelText("YouTube URL"), {
+    fireEvent.change(screen.getByLabelText("Link"), {
       target: { value: "https://www.youtube.com/watch?v=abc123XYZ00" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Add to queue/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
 
     fireEvent.click(screen.getByRole("tab", { name: "PDF" }));
     const pdfFile = new File(["%PDF-1.4"], "operating-systems.pdf", {
@@ -212,20 +245,20 @@ describe("CreateCourseModal", () => {
     });
     fireEvent.change(screen.getByLabelText(/From page/i), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText(/To page/i), { target: { value: "5" } });
-    fireEvent.click(screen.getByRole("button", { name: /Add to queue/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
 
     fireEvent.click(screen.getByRole("tab", { name: "Website" }));
-    fireEvent.change(screen.getByLabelText("Website URL"), {
+    fireEvent.change(screen.getByLabelText("Link"), {
       target: { value: "https://example.com/blog/rust-ownership" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Add another" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
 
     fireEvent.click(screen.getByRole("tab", { name: "Text / Markdown" }));
     const notesFile = new File(["# Notes"], "lecture-notes.md", { type: "text/markdown" });
     fireEvent.change(screen.getByLabelText("Choose text file"), {
       target: { files: [notesFile] },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Add to queue/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
 
     expect(screen.getByText("(4)")).toBeInTheDocument();
     expect(screen.getByText("https://www.youtube.com/watch?v=abc123XYZ00")).toBeInTheDocument();
@@ -234,7 +267,7 @@ describe("CreateCourseModal", () => {
     expect(screen.getByText("https://example.com/blog/rust-ownership")).toBeInTheDocument();
     expect(screen.getByText("lecture-notes.md")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Create course/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith("new-1"));
 
     expect(api.createCourse).toHaveBeenCalledWith("Operating Systems", false);
@@ -281,17 +314,17 @@ describe("CreateCourseModal", () => {
     fireEvent.change(screen.getByLabelText("Choose PDF file"), {
       target: { files: [pdfFile] },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Add to queue/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
 
     await waitFor(() => expect(titleInput.value).toBe("Operating Systems 101"));
     expect(screen.getByText(/Suggested from your material/i)).toBeInTheDocument();
 
     // A second material does not replace the suggestion from the first.
     fireEvent.click(screen.getByRole("tab", { name: "YouTube" }));
-    fireEvent.change(screen.getByLabelText("YouTube URL"), {
+    fireEvent.change(screen.getByLabelText("Link"), {
       target: { value: "https://youtu.be/abc123XYZ00" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Add to queue/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
     expect(titleInput.value).toBe("Operating Systems 101");
   });
 
@@ -299,26 +332,26 @@ describe("CreateCourseModal", () => {
     renderHarness();
     const titleInput = (await screen.findByLabelText("Course name")) as HTMLInputElement;
     fireEvent.change(titleInput, { target: { value: "My Custom Title" } });
-    fireEvent.change(screen.getByLabelText("YouTube URL"), {
+    fireEvent.change(screen.getByLabelText("Link"), {
       target: { value: "https://youtu.be/abc123XYZ00" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Add to queue/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
     expect(titleInput.value).toBe("My Custom Title");
   });
 
   it("blocks duplicate YouTube URLs before submission", async () => {
     renderHarness();
-    const urlInput = await screen.findByLabelText("YouTube URL");
+    const urlInput = await screen.findByLabelText("Link");
     fireEvent.change(urlInput, {
       target: { value: "https://www.youtube.com/watch?v=abc123XYZ00" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Add to queue/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
 
     // Same video expressed as a youtu.be short link with a tracking param.
     fireEvent.change(urlInput, { target: { value: "https://youtu.be/abc123XYZ00?si=abc" } });
-    fireEvent.click(screen.getByRole("button", { name: /Add to queue/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
     expect(
-      await screen.findByText("That YouTube URL is already in the staged materials."),
+      await screen.findByText("That YouTube URL is already in your materials."),
     ).toBeInTheDocument();
     // The rejected duplicate did not clear the field or add a second row.
     expect((urlInput as HTMLInputElement).value).toBe("https://youtu.be/abc123XYZ00?si=abc");
@@ -327,7 +360,7 @@ describe("CreateCourseModal", () => {
 
     // A different video is accepted and clears the composer for the next URL.
     fireEvent.change(urlInput, { target: { value: "https://youtu.be/zzz999ZZZ99" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add another" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
     expect(screen.getByText("(2)")).toBeInTheDocument();
     expect((urlInput as HTMLInputElement).value).toBe("");
   });
@@ -339,7 +372,7 @@ describe("CreateCourseModal", () => {
     fireEvent.change(await screen.findByLabelText("Course name"), {
       target: { value: "Empty Course" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Create course/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith("new-1"));
     expect(api.createCourse).toHaveBeenCalledWith("Empty Course", false);
     expect(api.addYouTube).not.toHaveBeenCalled();
@@ -353,10 +386,10 @@ describe("CreateCourseModal", () => {
     fireEvent.change(await screen.findByLabelText("Course name"), {
       target: { value: "Pasted" },
     });
-    fireEvent.change(screen.getByLabelText("YouTube URL"), {
+    fireEvent.change(screen.getByLabelText("Link"), {
       target: { value: "https://youtu.be/abc123XYZ00" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Create course/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith("new-1"));
     expect(api.addYouTube).toHaveBeenCalledTimes(1);
@@ -368,8 +401,8 @@ describe("CreateCourseModal", () => {
     fireEvent.change(await screen.findByLabelText("Course name"), {
       target: { value: "Broken" },
     });
-    fireEvent.change(screen.getByLabelText("YouTube URL"), { target: { value: "not a link" } });
-    fireEvent.click(screen.getByRole("button", { name: /Create course/i }));
+    fireEvent.change(screen.getByLabelText("Link"), { target: { value: "not a link" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(api.createCourse).not.toHaveBeenCalled();
@@ -384,14 +417,14 @@ describe("CreateCourseModal", () => {
     fireEvent.change(await screen.findByLabelText("Course name"), {
       target: { value: "Broken" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Create course/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(await screen.findByText("title is required")).toBeInTheDocument();
-    expect(screen.getByRole("dialog", { name: "Create a course" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "New course" })).toBeInTheDocument();
     expect(onCreated).not.toHaveBeenCalled();
     expect(api.setCourseVisual).not.toHaveBeenCalled();
     expect(onToast).not.toHaveBeenCalled();
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Create course/i })).not.toBeDisabled(),
+      expect(screen.getByRole("button", { name: "Create" })).not.toBeDisabled(),
     );
   });
 
@@ -404,18 +437,18 @@ describe("CreateCourseModal", () => {
     fireEvent.change(await screen.findByLabelText("Course name"), {
       target: { value: "Partial" },
     });
-    fireEvent.change(screen.getByLabelText("YouTube URL"), {
+    fireEvent.change(screen.getByLabelText("Link"), {
       target: { value: "https://youtu.be/abc123XYZ00" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Add to queue/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
 
     fireEvent.click(screen.getByRole("tab", { name: "Website" }));
-    fireEvent.change(screen.getByLabelText("Website URL"), {
+    fireEvent.change(screen.getByLabelText("Link"), {
       target: { value: "https://example.com/blocked" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Add to queue/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
 
-    fireEvent.click(screen.getByRole("button", { name: /Create course/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith("new-1"));
 
     expect(api.addYouTube).toHaveBeenCalledTimes(1);
@@ -440,9 +473,9 @@ describe("CreateCourseModal", () => {
     fireEvent.change(await screen.findByLabelText("Course name"), {
       target: { value: "Playlist Course" },
     });
-    fireEvent.change(screen.getByLabelText("YouTube URL"), { target: { value: url } });
-    fireEvent.click(screen.getByRole("button", { name: /Add to queue/i }));
-    fireEvent.click(screen.getByRole("button", { name: /Create course/i }));
+    fireEvent.change(screen.getByLabelText("Link"), { target: { value: url } });
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
     expect(await screen.findByTestId("select-course")).toHaveTextContent("new-1");
     expect(screen.getByTestId("select-url")).toHaveTextContent(url);
@@ -461,10 +494,13 @@ describe("CreateCourseModal", () => {
     const onCreated = vi.fn();
     const first = renderHarness({ onCreated });
 
-    expect(await screen.findByRole("dialog", { name: "Create a course" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "New course" })).toBeInTheDocument();
+    // Extract slide text is always visible; timing/quality stay behind Advanced.
+    const visualCheckbox = screen.getByRole("checkbox", { name: /Extract slide text/i });
+    expect(visualCheckbox).not.toBeChecked();
     expect(screen.queryByLabelText("OCR timing")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Advanced options/i }));
-    const visualCheckbox = screen.getByRole("checkbox", { name: /Visual OCR/i });
+    fireEvent.click(screen.getByText("OCR details"));
     expect(visualCheckbox).not.toBeChecked();
     expect(screen.getByLabelText("OCR timing")).toBeDisabled();
     expect(screen.getByLabelText("OCR video height")).toBeDisabled();
@@ -476,7 +512,7 @@ describe("CreateCourseModal", () => {
     fireEvent.change(screen.getByLabelText("Course name"), {
       target: { value: "Prefs Course" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Create course/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith("new-1"));
 
     expect(api.createCourse).toHaveBeenCalledWith("Prefs Course", true);
@@ -490,26 +526,28 @@ describe("CreateCourseModal", () => {
 
     first.unmount();
     renderHarness({ defaultVisualEnabled: false });
-    await screen.findByRole("dialog", { name: "Create a course" });
+    await screen.findByRole("dialog", { name: "New course" });
     // Last used source type is restored.
     expect(screen.getByRole("tab", { name: "PDF" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("button", { name: /Advanced options/i }));
-    expect(screen.getByRole("checkbox", { name: /Visual OCR/i })).toBeChecked();
+    fireEvent.click(screen.getByText("OCR details"));
+    expect(screen.getByRole("checkbox", { name: /Extract slide text/i })).toBeChecked();
     expect(screen.getByLabelText("OCR timing")).toHaveValue("during");
     expect(screen.getByLabelText("OCR video height")).toHaveValue("720");
   });
 
   it("prefills Visual OCR from defaultVisualEnabled when no prefs are stored", async () => {
     renderHarness({ defaultVisualEnabled: true });
-    await screen.findByRole("dialog", { name: "Create a course" });
-    fireEvent.click(screen.getByRole("button", { name: /Advanced options/i }));
-    expect(screen.getByRole("checkbox", { name: /Visual OCR/i })).toBeChecked();
+    await screen.findByRole("dialog", { name: "New course" });
+    // Visible above Advanced options without expanding anything.
+    expect(screen.getByRole("checkbox", { name: /Extract slide text/i })).toBeChecked();
+    expect(screen.queryByLabelText("OCR timing")).not.toBeInTheDocument();
     expect(window.localStorage.getItem(CREATE_PREFS_KEY)).toBeNull();
   });
 
   it("previews a PDF through an object URL and revokes it on close/unmount", async () => {
     const view = renderHarness();
-    await screen.findByRole("dialog", { name: "Create a course" });
+    await screen.findByRole("dialog", { name: "New course" });
     fireEvent.click(screen.getByRole("tab", { name: "PDF" }));
     const pdfFile = new File(["%PDF-1.4"], "book.pdf", { type: "application/pdf" });
     fireEvent.change(screen.getByLabelText("Choose PDF file"), {
@@ -539,7 +577,7 @@ describe("CreateCourseModal", () => {
 
   it("auto-detects dropped PDF/video files, accepts captions, and removes queue items", async () => {
     renderHarness();
-    await screen.findByRole("dialog", { name: "Create a course" });
+    await screen.findByRole("dialog", { name: "New course" });
     const panel = screen.getByRole("tabpanel");
 
     const pdfFile = new File(["%PDF-1.4"], "dropped-guide.pdf", {
@@ -551,10 +589,10 @@ describe("CreateCourseModal", () => {
     expect(screen.getByRole("tab", { name: "PDF" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("dropped-guide.pdf")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Add to queue/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
     expect(screen.getByText(/· whole book/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove dropped-guide.pdf" }));
-    expect(screen.getByText(/No materials staged yet/i)).toBeInTheDocument();
+    expect(screen.queryByText(/No materials staged yet/i)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: "Video" }));
     const captionsFile = new File(["WEBVTT"], "lesson.vtt", { type: "text/vtt" });
@@ -574,7 +612,7 @@ describe("CreateCourseModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Hide preview" }));
     expect(revokeObjectURLMock).toHaveBeenCalledWith("blob:mock-preview");
 
-    fireEvent.click(screen.getByRole("button", { name: /Add to queue/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
     expect(screen.getByText("lesson.mp4")).toBeInTheDocument();
     expect(screen.getByText(/captions lesson.vtt/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove lesson.mp4" })).toBeInTheDocument();
@@ -594,11 +632,11 @@ describe("CreateCourseModal", () => {
     );
     renderHarness({ onClose, onCreated });
 
-    await screen.findByRole("dialog", { name: "Create a course" });
+    await screen.findByRole("dialog", { name: "New course" });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalledTimes(1);
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Create a course" })).not.toBeInTheDocument(),
+      expect(screen.queryByRole("dialog", { name: "New course" })).not.toBeInTheDocument(),
     );
 
     // Reopen: Escape from a focused input closes the dialog.
@@ -608,16 +646,16 @@ describe("CreateCourseModal", () => {
     fireEvent.keyDown(titleInput, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(2);
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Create a course" })).not.toBeInTheDocument(),
+      expect(screen.queryByRole("dialog", { name: "New course" })).not.toBeInTheDocument(),
     );
 
     // Reopen: while a create request is pending, Escape and Cancel are ignored.
     fireEvent.click(screen.getByRole("button", { name: "Open create dialog" }));
     const slowTitle = await screen.findByLabelText("Course name");
     fireEvent.change(slowTitle, { target: { value: "Slow Course" } });
-    fireEvent.click(screen.getByRole("button", { name: /Create course/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(api.createCourse).toHaveBeenCalledTimes(1));
-    const createButton = screen.getByRole("button", { name: /Create course/i });
+    const createButton = screen.getByRole("button", { name: "Create" });
     expect(createButton).toBeDisabled();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     fireEvent.keyDown(slowTitle, { key: "Escape" });
@@ -631,25 +669,9 @@ describe("CreateCourseModal", () => {
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith("new-1"));
   });
 
-  it("imports a backup from the footer link and surfaces host import errors inline", async () => {
-    const onImport = vi.fn().mockResolvedValueOnce(undefined);
-    const view = renderHarness({ onImport });
-    await screen.findByRole("dialog", { name: "Create a course" });
-    const backup = new File(["{}"], "backup.json", { type: "application/json" });
-    fireEvent.change(screen.getByLabelText("Import backup file"), {
-      target: { files: [backup] },
-    });
-    await waitFor(() => expect(onImport).toHaveBeenCalledWith(backup));
-    view.unmount();
-
-    const failingImport = vi.fn().mockRejectedValueOnce(new Error("backup is not valid JSON"));
-    renderHarness({ onImport: failingImport });
-    await screen.findByRole("dialog", { name: "Create a course" });
-    const badBackup = new File(["nope"], "bad.json", { type: "application/json" });
-    fireEvent.change(screen.getByLabelText("Import backup file"), {
-      target: { files: [badBackup] },
-    });
-    expect(await screen.findByText("backup is not valid JSON")).toBeInTheDocument();
-    expect(screen.getByRole("dialog", { name: "Create a course" })).toBeInTheDocument();
+  it("no longer shows backup import in the creation modal", async () => {
+    renderHarness();
+    await screen.findByRole("dialog", { name: "New course" });
+    expect(screen.queryByLabelText("Import backup file")).not.toBeInTheDocument();
   });
 });

@@ -102,8 +102,8 @@ def submit_answers(client: TestClient, session_id: str, answers: dict[str, str])
     return response.json()
 
 
-def test_opening_topic_marks_topic_and_course_started(client: TestClient) -> None:
-    """Opening a topic marks it and the course Started without touching mastery."""
+def test_opening_topic_records_views_without_starting_course(client: TestClient) -> None:
+    """Opening topics records first/last views without making the course started."""
     course_id = make_course(client)
     first_topic, _first_questions = add_topic_with_questions(client, course_id, 3, "Ownership")
     second_topic, _second_questions = add_topic_with_questions(client, course_id, 3, "Borrowing")
@@ -113,45 +113,47 @@ def test_opening_topic_marks_topic_and_course_started(client: TestClient) -> Non
     before = client.get(f"/api/courses/{course_id}/progress").json()
     assert before["status"] == "not_started"
     assert before["topics"][0]["status"] == "not_started"
+    assert before["topics"][0]["reading_status"] == "not_started"
 
     viewed = client.post(f"/api/courses/{course_id}/topics/{first_topic}/view")
     assert viewed.status_code == 200
     assert viewed.json() == {"ok": True, "topic_id": first_topic}
-    # Repeated opens and views from another course are harmless checks.
     assert client.post(f"/api/courses/{course_id}/topics/{first_topic}/view").status_code == 200
     assert client.post(f"/api/courses/{other_course}/topics/{first_topic}/view").status_code == 404
     assert client.post(f"/api/courses/{course_id}/topics/missing/view").status_code == 404
 
     progress = client.get(f"/api/courses/{course_id}/progress").json()
-    assert progress["status"] == "started"
+    # Mere opening is a reading state, not course progress.
+    assert progress["status"] == "not_started"
     assert progress["completed_topics"] == 0
-    # Opening is not quiz activity: mastery, counts, and accuracy stay empty.
+    assert progress["read_topics"] == 0
     assert progress["questions_seen"] == 0
     assert progress["questions_mastered"] == 0
-    assert progress["mastery_pct"] == 0
-    assert progress["sessions_submitted"] == 0
+    assert progress["accuracy_pct"] is None
     topics = {item["id"]: item for item in progress["topics"]}
-    assert topics[first_topic]["status"] == "started"
-    assert topics[first_topic]["accuracy"] is None
-    assert topics[first_topic]["answered"] == 0
-    assert topics[first_topic]["mastered"] == 0
+    first = topics[first_topic]
+    assert first["status"] == "not_started"
+    assert first["reading_status"] == "reading"
+    assert first["first_viewed_at"] is not None
+    assert first["last_viewed_at"] >= first["first_viewed_at"]
+    assert first["accuracy"] is None
+    assert first["answered"] == 0
     assert topics[second_topic]["status"] == "not_started"
+    assert topics[second_topic]["reading_status"] == "not_started"
 
     detail = client.get(f"/api/courses/{course_id}").json()
-    assert detail["status"] == "started"
-    assert detail["topics"][0]["status"] == "started"
-    assert detail["topics"][1]["status"] == "not_started"
+    assert detail["status"] == "not_started"
+    assert detail["topics"][0]["reading_status"] == "reading"
     summary = client.get("/api/courses").json()["courses"]
     by_id = {item["id"]: item for item in summary}
-    assert by_id[course_id]["status"] == "started"
+    assert by_id[course_id]["status"] == "not_started"
     assert by_id[other_course]["status"] == "not_started"
 
-    # Viewing the other course's own topic starts that course; its untouched
-    # topic stays not_started.
+    # Viewing another course's topic keeps that course not started as well.
     assert client.post(f"/api/courses/{other_course}/topics/{other_topic}/view").status_code == 200
     other_progress = client.get(f"/api/courses/{other_course}/progress").json()
-    assert other_progress["status"] == "started"
-    assert other_progress["topics"][0]["status"] == "started"
+    assert other_progress["status"] == "not_started"
+    assert other_progress["topics"][0]["reading_status"] == "reading"
 
     # Deleting a course cascades its topic_views rows via the schema FK.
     assert client.delete(f"/api/courses/{course_id}").status_code == 200
@@ -253,8 +255,10 @@ def test_progress_marks_started_and_complete_at_hundred_percent(client: TestClie
     submit_answers(client, third.json()["session_id"], third_answers)
 
     done = client.get(f"/api/courses/{course_id}/progress").json()
-    assert done["status"] == "complete"
-    assert done["completed_topics"] == 1
+    # Quiz mastery alone does not mark reading complete; status stays in progress.
+    assert done["status"] == "started"
+    assert done["completed_topics"] == 0
+    assert done["read_topics"] == 0
     assert done["best_score"] == 100
     assert done["full_quiz_best_score"] == 100
     assert done["full_quiz_latest_score"] == 100
@@ -262,10 +266,27 @@ def test_progress_marks_started_and_complete_at_hundred_percent(client: TestClie
     assert done["questions_mastered"] == 10
     assert done["questions_missed"] == 0
     assert done["mastery_pct"] == 100
+    assert done["accuracy_pct"] == 100
+    assert done["coverage_pct"] == 100
     assert done["sessions_submitted"] == 3
-    assert done["topics"][0]["status"] == "complete"
+    assert done["topics"][0]["status"] == "started"
     assert done["topics"][0]["accuracy"] == 100
     assert done["topics"][0]["missed"] == 0
+    assert done["topics"][0]["read"] is False
+
+    marked = client.put(
+        f"/api/courses/{course_id}/topics/{topic_id}/complete",
+        json={"completed": True},
+    )
+    assert marked.status_code == 200
+    complete = client.get(f"/api/courses/{course_id}/progress").json()
+    assert complete["status"] == "complete"
+    assert complete["completed_topics"] == 1
+    assert complete["read_topics"] == 1
+    assert complete["reading_pct"] == 100
+    assert complete["topics"][0]["status"] == "complete"
+    assert complete["topics"][0]["reading_status"] == "read"
+    assert complete["topics"][0]["accuracy"] == 100
 
     summary = client.get("/api/courses").json()["courses"][0]
     assert summary["status"] == "complete"
@@ -513,6 +534,37 @@ def test_course_list_summary_matches_detail_and_reuses_status_data(
     assert detail["mastery_pct"] == 100
     assert detail["sessions_submitted"] == 1
     assert detail["has_draft_session"] is False
+
+
+def test_course_detail_loads_course_notes_once(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Course detail reuses loaded notes for note ids, read time, and generation."""
+    course_id = make_course(client, "Notes count")
+    topic_id, _question_ids = add_topic_with_questions(client, course_id, 2)
+    NotesRepository(client.app.state.db).upsert(
+        Note(
+            topic_id=topic_id,
+            summary="word " * 20,
+            key_points=(),
+            diagram=None,
+            gaps={},
+            timestamps=(),
+            prompt_version=PROMPT_VERSION,
+        )
+    )
+    counts = {"notes": 0}
+    original_notes = NotesRepository.list_for_course
+
+    def counted_notes(repo: Any, cid: str) -> Any:
+        counts["notes"] += 1
+        return original_notes(repo, cid)
+
+    monkeypatch.setattr(NotesRepository, "list_for_course", counted_notes)
+    detail = client.get(f"/api/courses/{course_id}").json()
+    assert counts["notes"] == 1
+    assert detail["generation"]["notes_total"] == 1
+    assert detail["remaining_read_minutes"] >= 1
 
 
 def test_build_model_override_does_not_leak_into_explain_requests(
@@ -798,6 +850,13 @@ def test_full_course_export_import_restores_content_sessions_and_progress(
             sections=(NoteSection(heading="Rules", body="One owner at a time."),),
             examples=(NoteExample(title="Move", body="let b = a;"),),
         )
+    )
+    assert (
+        client.put(
+            f"/api/courses/{course_id}/topics/{topic_id}/complete",
+            json={"completed": True},
+        ).status_code
+        == 200
     )
     session = client.post(f"/api/courses/{course_id}/session", json={})
     assert session.status_code == 201

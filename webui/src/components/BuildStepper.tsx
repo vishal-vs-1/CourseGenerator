@@ -1,7 +1,9 @@
-/* Build-stage stepper shared by the course Generate tab, status strip, and
- * BuildDock. Clearly presents AI-generation progress: an overall percent bar,
- * "Currently working on" stage copy, elapsed/estimated remaining time in
- * mm:ss, and per-stage check/current/pending states with counters.
+/* Build-stage stepper shared by the course Generate dialog and BuildDock.
+ * Clearly presents AI-generation progress: an overall percent or
+ * indeterminate "Working…" state, "Currently working on" stage copy,
+ * elapsed/estimated remaining time in mm:ss (ETA hidden when null), failed/
+ * skipped item counts when positive, and per-stage check/current/pending
+ * states with counters.
  *
  * Boundaries: presentational only; reads a BuildProgress snapshot and runs a
  * local 1s ticker solely for the timestamp-based elapsed fallback. */
@@ -14,6 +16,8 @@ import {
   activeBuildStepLabel,
   buildElapsedSeconds,
   buildEtaSeconds,
+  formatBuildItemCounts,
+  formatBuildPercent,
   formatMmSs,
 } from "./course/buildProgressFormat";
 import { ProgressBar, Spinner } from "./ui";
@@ -69,6 +73,8 @@ export function BuildStepper({ progress, compact = false }: BuildStepperProps) {
       : stageLabel ?? progress.message ?? "Working…";
   const elapsed = formatMmSs(buildElapsedSeconds(progress, now));
   const eta = formatMmSs(buildEtaSeconds(progress));
+  const itemCounts = formatBuildItemCounts(progress);
+  const percentLabel = formatBuildPercent(progress);
   const currentLabel = running
     ? "Currently working on"
     : failed
@@ -80,7 +86,7 @@ export function BuildStepper({ progress, compact = false }: BuildStepperProps) {
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
         <span className="text-ink2 flex min-w-0 items-center gap-1.5">
           <span className="text-muted shrink-0 text-xs font-semibold">
-            Building
+            Generating
           </span>
           <span className="text-faint hidden shrink-0 sm:inline" aria-hidden="true">
             ·
@@ -90,7 +96,7 @@ export function BuildStepper({ progress, compact = false }: BuildStepperProps) {
           </span>
         </span>
         <span className="text-ink shrink-0 font-semibold tabular-nums" title="Overall progress">
-          {progress.percent}%
+          {percentLabel}
         </span>
       </div>
       {stageLabel && statusText !== stageLabel ? (
@@ -101,14 +107,20 @@ export function BuildStepper({ progress, compact = false }: BuildStepperProps) {
           {statusText}
         </p>
       ) : null}
-      <ProgressBar pct={progress.percent} />
+      {progress.indeterminate ? (
+        <div className="text-muted flex items-center gap-2 text-xs" role="status">
+          <Spinner className="h-3.5 w-3.5" /> Estimating progress on the current stage…
+        </div>
+      ) : (
+        <ProgressBar pct={progress.percent} />
+      )}
       <div className="text-muted flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums">
         <span title="Elapsed time since the build started">Elapsed {elapsed ?? "--:--"}</span>
-        {running ? (
+        {running && eta ? (
           <>
             <span aria-hidden="true">·</span>
-            <span title="Rough estimated time remaining">
-              Est. remaining {eta ?? "--:--"}
+            <span title="Estimated time remaining in the current stage">
+              Est. remaining {eta}
             </span>
           </>
         ) : null}
@@ -117,6 +129,19 @@ export function BuildStepper({ progress, compact = false }: BuildStepperProps) {
             <span aria-hidden="true">·</span>
             <span className="truncate">
               {currentStep.label} {currentStep.done}/{currentStep.total}
+            </span>
+          </>
+        ) : null}
+        {itemCounts ? (
+          <>
+            <span aria-hidden="true">·</span>
+            <span
+              className={
+                (progress.failed_items ?? 0) > 0 ? "text-roseink" : "text-amberink"
+              }
+              title="Items that failed or were skipped during this build"
+            >
+              {itemCounts}
             </span>
           </>
         ) : null}

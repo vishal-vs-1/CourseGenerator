@@ -5,9 +5,8 @@
  * collapsible <details> curriculum panel shown below the `lg` breakpoint.
  * Both share the same search/bookmark list through TopicNav and are purely
  * presentational: CoursePage owns query, bookmark, and selection state.
- * Each row shows learner status plus honest per-topic mastery
- * (mastered/total · %) and, when a single-topic quiz was submitted, its best
- * score as a subtle tagged pill.
+ * Each row shows only reading status, title, active state, and bookmark
+ * indicator; mastery percentages and quiz-score pills stay out of the list.
  *
  * Long courses (> TOPIC_GROUP_THRESHOLD topics) split into collapsible chunks
  * of TOPIC_GROUP_SIZE ("Topics 1–10", ...) whose collapsed state persists in
@@ -18,10 +17,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { Check, ChevronDown, Circle, Star } from "lucide-react";
 
-import { STATUS_META } from "../../courseTheme";
-import type { LearnerStatus } from "../../courseTheme";
 import type { TopicSummary } from "../../types";
-import { ProgressBar } from "../ui";
 import {
   groupTopics,
   readCollapsedGroups,
@@ -29,7 +25,6 @@ import {
   TOPIC_GROUP_SIZE,
   writeCollapsedGroups,
 } from "./groupTopics";
-import { TopicQuizTag } from "./TopicQuizTag";
 
 /** Shared props for the searchable, bookmark-filtered topic list. */
 export interface TopicNavProps {
@@ -49,140 +44,9 @@ export interface TopicNavProps {
   courseId?: string;
 }
 
-/** Display-ready, defensively defaulted view of one topic's mastery. */
-interface TopicMasteryView {
-  status: LearnerStatus;
-  statusLabel: string;
-  total: number;
-  answered: number;
-  mastered: number;
-  pct: number;
-  perfect: boolean;
-}
-
 /**
- * Normalize a topic's progress fields for display.
- *
- * Args:
- *   topic: Topic summary from course detail; new stats fields are defaulted
- *     so older cached payloads still render safely.
- *
- * Returns:
- *   Status label, question counts, mastery percentage, and perfect flag.
- */
-function topicMasteryView(topic: TopicSummary): TopicMasteryView {
-  const status: LearnerStatus = topic.status ?? "not_started";
-  const statusMeta = STATUS_META[status] ?? STATUS_META.not_started;
-  const total = Math.max(0, topic.total ?? 0);
-  const answered = Math.max(0, topic.answered ?? 0);
-  const mastered = Math.max(0, topic.mastered ?? 0);
-  const perfect = total > 0 && mastered >= total;
-  // The backend computes accuracy as mastered/total once any question is seen;
-  // fall back to the same formula for older cached detail payloads.
-  const pct =
-    topic.accuracy ??
-    (total > 0 && (answered > 0 || mastered > 0) ? Math.round((100 * mastered) / total) : 0);
-  return {
-    status,
-    statusLabel: statusMeta.label,
-    total,
-    answered,
-    mastered,
-    pct,
-    perfect,
-  };
-}
-
-/**
- * Render the compact status/mastery line under a topic title, plus the
- * single-topic quiz best tag and bookmark indicator when present.
- *
- * Args:
- *   mastery: Normalized mastery values for the topic.
- *   quizBest: Best single-topic quiz score, or null when never taken.
- *   bookmarked: Whether the topic is bookmarked.
- *   manuallyCompleted: Whether the learner explicitly marked the topic complete.
- *
- * Returns:
- *   A wrapping meta line sized for the narrow curriculum rail.
- */
-function TopicMeta({
-  mastery,
-  quizBest,
-  bookmarked,
-  manuallyCompleted,
-}: {
-  mastery: TopicMasteryView;
-  quizBest: number | null;
-  bookmarked: boolean;
-  manuallyCompleted: boolean;
-}) {
-  return (
-    <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs leading-snug">
-      {mastery.total === 0 ? (
-        <span className="text-muted" title="No quiz questions for this topic yet">
-          {manuallyCompleted ? "Complete" : "No questions"}
-        </span>
-      ) : mastery.perfect ? (
-        <span
-          className="text-greenink inline-flex items-center gap-1 font-medium tabular-nums"
-          title={`${mastery.mastered} of ${mastery.total} questions mastered`}
-        >
-          <span>{mastery.statusLabel}</span>
-          <span aria-hidden="true">·</span>
-          <Check className="h-3 w-3 shrink-0" strokeWidth={2.25} aria-hidden="true" />
-          <span>100%</span>
-        </span>
-      ) : mastery.status !== "not_started" ? (
-        <span
-          className={`tabular-nums ${
-            mastery.status === "complete" ? "text-greenink" : "text-amberink"
-          }`}
-          title={`${mastery.mastered} of ${mastery.total} questions mastered · ${mastery.answered} answered`}
-        >
-          {mastery.statusLabel} · {mastery.mastered}/{mastery.total} · {mastery.pct}%
-        </span>
-      ) : (
-        <span className="text-muted" title="Not started yet">
-          New
-        </span>
-      )}
-      {manuallyCompleted ? (
-        <span
-          className="text-greenink inline-flex items-center gap-0.5 font-medium"
-          title="Marked complete by you"
-        >
-          <Check className="h-3 w-3 shrink-0" strokeWidth={2.25} aria-hidden="true" />
-          Marked complete
-        </span>
-      ) : null}
-      {quizBest !== null ? <TopicQuizTag score={quizBest} /> : null}
-      {bookmarked ? (
-        <span
-          className="text-amberink inline-flex items-center"
-          role="img"
-          aria-label="Bookmarked"
-          title="Bookmarked"
-        >
-          <Star className="h-3 w-3 fill-current" strokeWidth={1.75} aria-hidden="true" />
-        </span>
-      ) : null}
-    </span>
-  );
-}
-
-/**
- * Render one curriculum row with its status/mastery badge and meta line.
- *
- * Args:
- *   topic: Topic summary to display.
- *   index: Zero-based position in the full course list (for numbering).
- *   isActive: Whether this row is the active topic.
- *   bookmarks: Bookmarked topic ids.
- *   onSelectTopic: Select handler passed through to the row button.
- *
- * Returns:
- *   A list item containing the topic selection button.
+ * Render one curriculum row: reading-status indicator, title, active state,
+ * and bookmark indicator only.
  */
 function TopicRow({
   topic,
@@ -197,10 +61,9 @@ function TopicRow({
   bookmarks: Set<string>;
   onSelectTopic: (topicId: string) => void;
 }) {
-  const mastery = topicMasteryView(topic);
-  const quizBest = topic.topic_quiz_best_score ?? null;
+  const read = Boolean(topic.read ?? topic.manually_completed);
+  const reading = topic.reading_status === "reading";
   const bookmarked = bookmarks.has(topic.id);
-  const manuallyCompleted = Boolean(topic.manually_completed);
   return (
     <li>
       <button
@@ -212,21 +75,20 @@ function TopicRow({
         }`}
       >
         <span
-          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-            mastery.status === "complete"
+          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${
+            read
               ? "bg-greenbg text-greenink"
-              : mastery.status === "started"
-                ? "bg-amberbg text-amberink"
-                : isActive
-                  ? "bg-accent text-[color:var(--accent-contrast)]"
-                  : "bg-surface2 text-muted"
+              : reading || isActive
+                ? "bg-accent text-[color:var(--accent-contrast)]"
+                : "bg-surface2 text-muted"
           }`}
+          title={read ? "Read" : reading ? "Reading" : "Not started"}
           aria-hidden="true"
         >
-          {mastery.status === "complete" ? (
-            <Check className="h-3 w-3" strokeWidth={1.75} />
-          ) : mastery.status === "started" ? (
-            <Circle className="h-2.5 w-2.5 fill-current" strokeWidth={1.75} />
+          {read ? (
+            <Check className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+          ) : reading ? (
+            <Circle className="h-2 w-2 fill-current" strokeWidth={1.75} />
           ) : (
             index + 1
           )}
@@ -240,13 +102,17 @@ function TopicRow({
           >
             {topic.title}
           </span>
-          <TopicMeta
-            mastery={mastery}
-            quizBest={quizBest}
-            bookmarked={bookmarked}
-            manuallyCompleted={manuallyCompleted}
-          />
         </span>
+        {bookmarked ? (
+          <span
+            className="text-amberink mt-0.5 inline-flex shrink-0 items-center"
+            role="img"
+            aria-label="Bookmarked"
+            title="Bookmarked"
+          >
+            <Star className="h-3 w-3 fill-current" strokeWidth={1.75} aria-hidden="true" />
+          </span>
+        ) : null}
       </button>
     </li>
   );
@@ -396,7 +262,7 @@ function TopicNav({
             const open = !collapsedGroups.has(group.index);
             const containsActive = group.topics.some((topic) => topic.id === activeTopicId);
             const completedInGroup = group.topics.filter(
-              (topic) => (topic.status ?? "not_started") === "complete",
+              (topic) => Boolean(topic.read ?? topic.manually_completed),
             ).length;
             const listId = `${idPrefix}-topic-group-${group.index}`;
             return (
@@ -475,9 +341,6 @@ export function TopicSidebar({
         <span className="text-muted text-xs font-medium tabular-nums">
           {completedTopics}/{totalTopics} complete
         </span>
-      </div>
-      <div className="mt-2.5">
-        <ProgressBar pct={totalTopics ? (completedTopics / totalTopics) * 100 : 0} />
       </div>
       <div className="mt-3">
         <TopicNav {...navProps} />

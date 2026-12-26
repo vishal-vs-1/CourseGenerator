@@ -31,12 +31,12 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import FIRST_EXCEPTION, Future, ThreadPoolExecutor, as_completed, wait
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from itertools import batched
-from typing import Any
+from typing import Any, cast
 
 from ..domain.enums import QuestionOrigin, SegmentKind
 from ..domain.errors import BuildCancelled, ConfigError
@@ -89,6 +89,8 @@ from .outline import order_topics
 
 logger = logging.getLogger(__name__)
 BuildProgressCallback = Callable[[str, int, int, str], None]
+# Optional hook on a progress callable: cumulative unique failed/skipped items.
+CountsCallback = Callable[[int, int], None]
 # Topics per batched quiz call: big enough to amortize calls, bounded so one
 # truncated response can never lose a whole batch of output.
 _BATCH_TOPICS = 10
@@ -124,11 +126,17 @@ class _BuildContext:
 
     Worker threads spawned for notes/quiz receive the same context instance so
     one failed stage can set ``local_cancel`` and stop its sibling promptly.
+    Unique item keys keep batched retries from double-counting failed/skipped
+    work in the optional counts callback.
     """
 
     progress: BuildProgressCallback | None = None
     cancelled: Callable[[], bool] | None = None
     local_cancel: threading.Event = field(default_factory=threading.Event)
+    report_counts: CountsCallback | None = None
+    failed_items: set[str] = field(default_factory=set)
+    skipped_items: set[str] = field(default_factory=set)
+    counts_lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 class CourseBuilder:
@@ -185,6 +193,7 @@ class CourseBuilder:
             emit=lambda stage, completed, total, message: self._emit(
                 stage, completed, total, message
             ),
+            report_failure=lambda source_id: self._record_items(failed=(f"extract:{source_id}",)),
             reference_cache=self._reference_cache,
         )
 
@@ -199,7 +208,12 @@ class CourseBuilder:
         cancelled: Callable[[], bool] | None,
     ) -> Iterator[_BuildContext]:
         """Install isolated progress/cancel callbacks for one builder call."""
-        context = _BuildContext(progress=progress, cancelled=cancelled)
+        counts_sink = getattr(progress, "report_counts", None)
+        context = _BuildContext(
+            progress=progress,
+            cancelled=cancelled,
+            report_counts=cast(CountsCallback, counts_sink) if callable(counts_sink) else None,
+        )
         previous = self._run_context()
         self._run_state.context = context
         try:
@@ -236,6 +250,37 @@ class CourseBuilder:
             callback(stage, completed, total, message)
         except Exception:  # progress is best-effort observability
             logger.debug("build progress callback failed", exc_info=True)
+
+    def _record_items(
+        self,
+        *,
+        failed: Iterable[str] = (),
+        skipped: Iterable[str] = (),
+    ) -> None:
+        """Record unique failed/skipped item keys and forward cumulative totals.
+
+        Progress callbacks keep their four-argument contract; a callback may
+        additionally expose ``report_counts(failed, skipped)`` to receive the
+        running cumulative counts (``BuildManager`` does).
+        """
+        context = self._run_context()
+        if context is None:
+            return
+        failed_keys = tuple(failed)
+        skipped_keys = tuple(skipped)
+        if not failed_keys and not skipped_keys:
+            return
+        with context.counts_lock:
+            before = (len(context.failed_items), len(context.skipped_items))
+            context.failed_items.update(failed_keys)
+            context.skipped_items.update(skipped_keys)
+            totals = (len(context.failed_items), len(context.skipped_items))
+        if totals == before or context.report_counts is None:
+            return
+        try:
+            context.report_counts(*totals)
+        except Exception:  # progress is best-effort observability
+            logger.debug("build counts callback failed", exc_info=True)
 
     def _check_cancelled(self) -> None:
         """Raise ``BuildCancelled`` when the owner or a sibling stage cancelled."""
@@ -669,6 +714,7 @@ class CourseBuilder:
             # the model only to have the manual-edit guard throw the result away.
             if topic.id in manual_ids or (existing is not None and existing.edited_at is not None):
                 skipped_manual += 1
+                self._record_items(skipped=(f"notes:{topic.id}",))
                 self._topics.clear_pending_work(topic.id, "notes")
                 continue
             # Untouched topics with current notes need no model call; notes
@@ -729,7 +775,13 @@ class CourseBuilder:
                         self._check_cancelled()
                         note = built.get(topic.id)
                         if note is None:
-                            count += _one(topic)
+                            try:
+                                count += _one(topic)
+                            except (ConfigError, BuildCancelled):
+                                raise
+                            except Exception:
+                                self._record_items(failed=(f"notes:{topic.id}",))
+                                raise
                         else:
                             self._notes.upsert(note)
                             count += 1

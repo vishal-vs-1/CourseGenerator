@@ -208,12 +208,30 @@ def test_single_topic_quiz_updates_only_its_topic_and_mastery(client: TestClient
     assert progress["best_score"] is None
 
     topics = {item["id"]: item for item in progress["topics"]}
-    assert topics[topic_one]["status"] == "complete"
+    # Quiz mastery alone is not reading completion; the topic is in progress.
+    assert topics[topic_one]["status"] == "started"
     assert topics[topic_one]["accuracy"] == 100
     assert topics[topic_one]["answered"] == 3
     assert topics[topic_one]["total"] == 3
     assert topics[topic_one]["mastered"] == 3
     assert topics[topic_one]["missed"] == 0
+    assert topics[topic_one]["read"] is False
+    # Manual Mark as read completes the reading side without changing mastery.
+    assert (
+        client.put(
+            f"/api/courses/{course_id}/topics/{topic_one}/complete",
+            json={"completed": True},
+        ).status_code
+        == 200
+    )
+    after_read = client.get(f"/api/courses/{course_id}/progress").json()
+    progress = after_read
+    read_topic = next(item for item in after_read["topics"] if item["id"] == topic_one)
+    assert read_topic["status"] == "complete"
+    assert read_topic["read"] is True
+    assert read_topic["accuracy"] == 100
+    assert read_topic["mastered"] == 3
+    topics = {item["id"]: item for item in after_read["topics"]}
     assert topics[topic_one]["topic_quiz_best_score"] == 100
     assert topics[topic_one]["topic_quiz_latest_score"] == 100
     assert topics[topic_one]["topic_quiz_count"] == 1
@@ -561,3 +579,165 @@ def test_progress_aggregates_include_sessions_beyond_twelve_item_cap(
     assert progress["questions_mastered"] == 0
     assert progress["questions_missed"] == 1
     assert progress["mastery_pct"] == 0
+
+
+def test_progress_keeps_answered_draft_beyond_twelve_submitted_cap(
+    client: TestClient,
+) -> None:
+    """An older answered draft stays in sessions even behind 12+ new submitted ones."""
+    course_id = make_course(client)
+    _topic_id, qids = add_topic_questions(client, course_id, "Ownership", 1)
+    draft_payload = client.post(f"/api/courses/{course_id}/session", json={})
+    assert draft_payload.status_code == 201
+    draft_id = str(draft_payload.json()["session_id"])
+    saved = client.post(f"/api/sessions/{draft_id}/draft", json={"answers": {qids[0]: "a"}})
+    assert saved.status_code == 200
+    # Make the draft older than every submitted session so the old total cap
+    # would have dropped it from history[:12].
+    client.app.state.db.execute(
+        "UPDATE quiz_sessions SET created_at = ? WHERE id = ?",
+        ("2000-01-01T00:00:00+00:00", draft_id),
+    )
+    submitted_ids = [submit_session(client, course_id, {}, correct=1) for _ in range(13)]
+
+    progress = client.get(f"/api/courses/{course_id}/progress").json()
+    sessions = progress["sessions"]
+    submitted = [item for item in sessions if item["submitted"]]
+    drafts = [item for item in sessions if not item["submitted"]]
+    assert len(submitted) == 12
+    assert len(drafts) == 1
+    assert drafts[0]["id"] == draft_id
+    assert drafts[0]["answered"] == 1
+    assert drafts[0]["has_draft"] is True
+    assert progress["has_draft_session"] is True
+    # Submitted history keeps newest-first order and drops only the 13th oldest.
+    assert [item["id"] for item in submitted] == list(reversed(submitted_ids[1:]))
+    assert submitted_ids[0] not in {item["id"] for item in submitted}
+    # Global newest-first ordering places the older draft after newer submissions.
+    assert sessions[-1]["id"] == draft_id
+
+
+def test_unassigned_question_totals_stay_consistent(client: TestClient) -> None:
+    """Coverage/accuracy include unassigned bank questions consistently."""
+    course_id = make_course(client)
+    _topic_id, qids = add_topic_questions(client, course_id, "Ownership", 2)
+    db = client.app.state.db
+    QuestionRepository(db).add_many(
+        [
+            Question(
+                id="q_unassigned",
+                course_id=course_id,
+                topic_id=None,
+                origin=QuestionOrigin.VIDEO,
+                type=QuestionType.MCQ,
+                prompt="Unassigned question?",
+                options=("a", "b", "c"),
+                answer="a",
+                explanation="Because a.",
+                difficulty=2,
+                source_ref=None,
+            )
+        ],
+        PROMPT_VERSION,
+    )
+    created = client.post(
+        f"/api/courses/{course_id}/session",
+        json={"question_ids": [qids[0], "q_unassigned"]},
+    )
+    assert created.status_code == 201
+    picked = [str(qid) for qid in created.json()["question_ids"]]
+    submitted = client.post(
+        f"/api/sessions/{created.json()['session_id']}/results",
+        json={"answers": {picked[0]: "a", picked[1]: "b"}},
+    )
+    assert submitted.status_code == 200
+    progress = client.get(f"/api/courses/{course_id}/progress").json()
+    assert progress["question_count"] == 3
+    assert progress["questions_seen"] == 2
+    assert progress["questions_mastered"] == 1
+    assert progress["questions_missed"] == 1
+    assert progress["mastery_pct"] == 33
+    assert progress["coverage_pct"] == 67
+    assert progress["accuracy_pct"] == 50
+    listing = client.get("/api/courses").json()["courses"]
+    summary = next(item for item in listing if item["id"] == course_id)
+    detail = client.get(f"/api/courses/{course_id}").json()
+    assert learning_stats(summary) == learning_stats(progress) == learning_stats(detail)
+
+
+def test_single_topic_session_survives_topic_deletion_and_unassigned_totals(
+    client: TestClient,
+) -> None:
+    """Deleting a persisted single-topic session's topic keeps progress readable."""
+    course_id = make_course(client)
+    topic_one, _qids_one = add_topic_questions(client, course_id, "Ownership", 2)
+    topic_two, _qids_two = add_topic_questions(client, course_id, "Borrowing", 1)
+    session_id = submit_session(client, course_id, {"topic_ids": [topic_one]})
+
+    deleted = client.delete(f"/api/courses/{course_id}/topics/{topic_one}")
+    assert deleted.status_code == 200
+    progress = client.get(f"/api/courses/{course_id}/progress").json()
+    entry = session_by_id(progress, session_id)
+    assert entry["scope_kind"] == "single_topic"
+    assert entry["scope_label"] == "Topic: Ownership"
+    assert entry["topic_ids"] == [topic_one]
+    assert entry["score"] == 100
+    assert [topic["id"] for topic in progress["topics"]] == [topic_two]
+    # Questions kept in the bank as unassigned still drive top-level totals.
+    assert progress["question_count"] == 3
+    assert progress["questions_seen"] == 2
+    assert progress["questions_mastered"] == 2
+    assert progress["coverage_pct"] == 67
+    assert progress["accuracy_pct"] == 100
+    assert client.get(f"/api/courses/{course_id}").status_code == 200
+    listing = client.get("/api/courses").json()["courses"]
+    assert any(item["id"] == course_id for item in listing)
+
+
+def test_single_topic_session_survives_when_only_its_topic_remains(
+    client: TestClient,
+) -> None:
+    """A sibling deletion must not drop the persisted single-topic quiz bucket."""
+    course_id = make_course(client)
+    topic_one, _qids_one = add_topic_questions(client, course_id, "Ownership", 1)
+    topic_two, _qids_two = add_topic_questions(client, course_id, "Borrowing", 1)
+    session_id = submit_session(client, course_id, {"topic_ids": [topic_one]})
+    assert client.delete(f"/api/courses/{course_id}/topics/{topic_two}").status_code == 200
+
+    progress = client.get(f"/api/courses/{course_id}/progress").json()
+    entry = session_by_id(progress, session_id)
+    assert entry["scope_kind"] == "single_topic"
+    assert entry["scope_label"] == "Topic: Ownership"
+    assert entry["topic_ids"] == [topic_one]
+    topic = progress["topics"][0]
+    assert topic["id"] == topic_one
+    assert topic["topic_quiz_best_score"] == 100
+    assert topic["topic_quiz_count"] == 1
+    assert client.get(f"/api/courses/{course_id}").status_code == 200
+
+
+def test_single_topic_session_survives_topic_merge(client: TestClient) -> None:
+    """Merging away a persisted single-topic session's topic never crashes progress."""
+    course_id = make_course(client)
+    topic_one, _qids_one = add_topic_questions(client, course_id, "Ownership", 1)
+    topic_two, _qids_two = add_topic_questions(client, course_id, "Borrowing", 2)
+    session_id = submit_session(client, course_id, {"topic_ids": [topic_two]})
+
+    merged = client.post(
+        f"/api/courses/{course_id}/topics/merge",
+        json={"source_topic_id": topic_two, "target_topic_id": topic_one},
+    )
+    assert merged.status_code == 200
+    progress = client.get(f"/api/courses/{course_id}/progress").json()
+    entry = session_by_id(progress, session_id)
+    assert entry["scope_kind"] == "single_topic"
+    assert entry["scope_label"] == "Topic: Borrowing"
+    assert entry["topic_ids"] == [topic_two]
+    assert entry["score"] == 100
+    assert progress["question_count"] == 3
+    assert progress["questions_seen"] == 2
+    assert progress["coverage_pct"] == 67
+    assert progress["accuracy_pct"] == 100
+    assert [topic["id"] for topic in progress["topics"]] == [topic_one]
+    assert client.get(f"/api/courses/{course_id}").status_code == 200
+    assert client.get("/api/courses").status_code == 200

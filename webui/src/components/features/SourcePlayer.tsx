@@ -609,12 +609,12 @@ export function SourcePlayer({ courseId, sources, reference, onClose }: SourcePl
               </span>
             ) : null}
             {timestampLabel ? (
-              <span className="chip tint-indigo !py-0 text-xs tabular-nums">
+              <span className="chip tint-neutral !py-0 text-xs tabular-nums">
                 {timestampLabel}
               </span>
             ) : null}
             {page !== null ? (
-              <span className="chip tint-violet !py-0 text-xs tabular-nums">p. {page}</span>
+              <span className="chip tint-neutral !py-0 text-xs tabular-nums">p. {page}</span>
             ) : null}
           </div>
         </div>

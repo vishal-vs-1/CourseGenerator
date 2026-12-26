@@ -70,10 +70,11 @@ class TopicRepository:
         return topic_id
 
     def mark_viewed(self, course_id: str, topic_id: str) -> None:
-        """Record that the learner opened a topic (idempotent).
+        """Record that the learner opened a topic (idempotent upsert).
 
-        Opening a topic marks it (and its course) as Started without touching
-        quiz mastery. The first view timestamp is kept on repeated opens.
+        Keeps the first ``viewed_at`` while refreshing ``last_viewed_at`` on
+        every reopen so "last studied" stays honest. Viewing never touches quiz
+        mastery.
 
         Args:
             course_id: Course the topic must belong to.
@@ -88,10 +89,34 @@ class TopicRepository:
         )
         if exists is None:
             raise LookupError(f"topic not found in course: {topic_id}")
+        now = utcnow()
         self._db.execute(
-            "INSERT OR IGNORE INTO topic_views (topic_id, viewed_at) VALUES (?, ?)",
-            (topic_id, utcnow()),
+            "INSERT INTO topic_views (topic_id, viewed_at, last_viewed_at)"
+            " VALUES (?, ?, ?)"
+            " ON CONFLICT(topic_id) DO UPDATE SET last_viewed_at = excluded.last_viewed_at",
+            (topic_id, now, now),
         )
+
+    def view_timestamps(self, course_id: str) -> dict[str, tuple[str, str]]:
+        """Map topic id -> ``(first_viewed_at, last_viewed_at)`` for a course."""
+        rows = self._db.query(
+            "SELECT v.topic_id, v.viewed_at, COALESCE(v.last_viewed_at, v.viewed_at) AS last_viewed"
+            " FROM topic_views v JOIN topics t ON t.id = v.topic_id"
+            " WHERE t.course_id = ?",
+            (course_id,),
+        )
+        return {
+            str(row["topic_id"]): (str(row["viewed_at"]), str(row["last_viewed"])) for row in rows
+        }
+
+    def completion_timestamps(self, course_id: str) -> dict[str, str]:
+        """Map manually completed (read) topic id -> completed_at timestamp."""
+        rows = self._db.query(
+            "SELECT c.topic_id, c.completed_at FROM topic_completions c"
+            " JOIN topics t ON t.id = c.topic_id WHERE t.course_id = ?",
+            (course_id,),
+        )
+        return {str(row["topic_id"]): str(row["completed_at"]) for row in rows}
 
     def viewed_topic_ids(self, course_id: str) -> set[str]:
         """Return ids of topics in ``course_id`` that were opened at least once.
@@ -160,8 +185,8 @@ class TopicRepository:
     def last_viewed_at(self, course_id: str) -> str | None:
         """Latest topic-open timestamp in a course, or None when never viewed."""
         row = self._db.query_one(
-            "SELECT MAX(v.viewed_at) AS last_viewed FROM topic_views v"
-            " JOIN topics t ON t.id = v.topic_id"
+            "SELECT MAX(COALESCE(v.last_viewed_at, v.viewed_at)) AS last_viewed"
+            " FROM topic_views v JOIN topics t ON t.id = v.topic_id"
             " WHERE t.course_id = ?",
             (course_id,),
         )

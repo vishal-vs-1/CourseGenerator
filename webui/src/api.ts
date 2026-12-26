@@ -71,6 +71,30 @@ export interface SessionCreateOptions {
   topicIds?: string[];
   mode?: "all" | "missed" | "unseen";
   questionIds?: string[];
+  timerSeconds?: number;
+}
+
+/**
+ * Refresh the gateway catalog at most once concurrently.
+ *
+ * App mount, Settings, and the Generate dialog all trigger this background
+ * refresh; sharing the in-flight request avoids stacking duplicate gateway
+ * fetches when the user navigates quickly.
+ */
+let refreshModelsInFlight: Promise<
+  { added: number; removed: number } & SettingsStatus
+> | null = null;
+
+function refreshGatewayModels(): Promise<{ added: number; removed: number } & SettingsStatus> {
+  if (!refreshModelsInFlight) {
+    refreshModelsInFlight = json<{ added: number; removed: number } & SettingsStatus>(
+      "/api/settings/models/refresh",
+      {},
+    ).finally(() => {
+      refreshModelsInFlight = null;
+    });
+  }
+  return refreshModelsInFlight;
 }
 
 export interface CourseUpdateInput {
@@ -155,6 +179,12 @@ export const api = {
     json<{ ok: boolean; topic_id: string; completed: boolean }>(
       `/api/courses/${courseId}/topics/${topicId}/complete`,
       { completed },
+      "PUT",
+    ),
+  setTopicRead: (courseId: string, topicId: string, read: boolean) =>
+    json<{ ok: boolean; topic_id: string; completed: boolean }>(
+      `/api/courses/${courseId}/topics/${topicId}/read`,
+      { completed: read },
       "PUT",
     ),
   getPersonalNote: (courseId: string, topicId: string) =>
@@ -345,10 +375,13 @@ export const api = {
     if (options?.topicIds) body.topic_ids = options.topicIds;
     if (options?.mode && options.mode !== "all") body.mode = options.mode;
     if (options?.questionIds?.length) body.question_ids = options.questionIds;
-    return json<{ session_id: string; seed: number; question_ids: string[] }>(
-      `/api/courses/${courseId}/session`,
-      body,
-    );
+    if (options?.timerSeconds) body.timer_seconds = options.timerSeconds;
+    return json<{
+      session_id: string;
+      seed: number;
+      question_ids: string[];
+      timer_expires_at?: string | null;
+    }>(`/api/courses/${courseId}/session`, body);
   },
   getSession: (sessionId: string) =>
     request<SessionPayload>(`/api/sessions/${sessionId}`),
@@ -369,7 +402,10 @@ export const api = {
       reason,
     }),
   submitResults: (sessionId: string, answers: Record<string, string>) =>
-    json<{ results: ResultItem[] }>(`/api/sessions/${sessionId}/results`, { answers }),
+    json<{ results: ResultItem[]; newly_mastered_topic_ids?: string[] }>(
+      `/api/sessions/${sessionId}/results`,
+      { answers },
+    ),
   getResults: (sessionId: string) =>
     request<SessionResults>(`/api/sessions/${sessionId}/results`),
   explain: (sessionId: string, questionId: string, style: string, answer: string) => {
@@ -493,25 +529,7 @@ export const api = {
 
   /* Settings */
   getSettings: () => request<SettingsStatus>("/api/settings"),
-  getFreshSettings: async (): Promise<SettingsStatus> => {
-    try {
-      return await request<{ added: number; removed: number } & SettingsStatus>(
-        "/api/settings/models/refresh",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: "{}",
-        },
-      );
-    } catch {
-      return request<SettingsStatus>("/api/settings");
-    }
-  },
-  refreshModels: () =>
-    json<{ added: number; removed: number } & SettingsStatus>(
-      "/api/settings/models/refresh",
-      {},
-    ),
+  refreshModels: () => refreshGatewayModels(),
   saveSettings: (apiKey: string, model: string, thinking?: string) =>
     json<SettingsStatus>("/api/settings", {
       api_key: apiKey,

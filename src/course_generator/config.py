@@ -196,6 +196,9 @@ class Settings:
     outline_mode: str = "deterministic"
     # Questions seen within this many recent sessions are excluded from new ones.
     no_repeat_sessions: int = 3
+    # A topic is weak only when it has at least one currently missed question
+    # and attempted-question accuracy below this percentage (configurable).
+    weak_topic_accuracy_pct: float = 90.0
     # Optional keyless web reference lookups during topic extraction. Disabled
     # on direct Settings construction (offline tests); env-loaded settings
     # enable it by default (COURSE_WEB_RESEARCH=0 turns it off).
@@ -267,6 +270,9 @@ class Settings:
             merge_max_links=_env_int("COURSE_MERGE_MAX_LINKS", 3),
             outline_mode=(os.environ.get("COURSE_OUTLINE_MODE") or "deterministic").lower(),
             no_repeat_sessions=_env_int("COURSE_NO_REPEAT_SESSIONS", 3),
+            weak_topic_accuracy_pct=max(
+                0.0, min(100.0, _env_float("COURSE_WEAK_TOPIC_THRESHOLD", 90.0))
+            ),
             web_research=_env_bool("COURSE_WEB_RESEARCH", True),
             max_upload_bytes=_env_int("COURSE_MAX_UPLOAD_MB", 512) * 1024 * 1024,
         )

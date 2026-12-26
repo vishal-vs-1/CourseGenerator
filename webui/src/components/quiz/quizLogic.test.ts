@@ -179,15 +179,22 @@ describe("weakTopicIds", () => {
   it("selects only seen topics whose accuracy is below 90%", () => {
     expect(WEAK_TOPIC_ACCURACY_THRESHOLD).toBe(90);
     const topics = [
-      { id: "unseen-zero", answered: 0, accuracy: 0 },
-      { id: "unseen-null", answered: 0, accuracy: null },
-      { id: "weak-low", answered: 2, accuracy: 50 },
-      { id: "weak-edge", answered: 4, accuracy: 89 },
-      { id: "ok-edge", answered: 4, accuracy: 90 },
-      { id: "perfect", answered: 4, accuracy: 100 },
-      { id: "seen-null-accuracy", answered: 3, accuracy: null },
+      { id: "unseen-zero", answered: 0, missed: 0, accuracy: 0 },
+      { id: "unseen-null", answered: 0, missed: 0, accuracy: null },
+      { id: "weak-low", answered: 2, missed: 1, accuracy: 50 },
+      { id: "weak-edge", answered: 4, missed: 1, accuracy: 89 },
+      { id: "ok-edge", answered: 4, missed: 0, accuracy: 90 },
+      { id: "perfect", answered: 4, missed: 0, accuracy: 100 },
+      { id: "seen-no-miss", answered: 3, missed: 0, accuracy: 100 },
+      { id: "seen-null-accuracy", answered: 3, missed: 1, accuracy: null },
     ];
     expect(weakTopicIds(topics)).toEqual(["weak-low", "weak-edge"]);
+    expect(
+      weakTopicIds([
+        { id: "server-weak", answered: 1, accuracy: 100, weak: true },
+        { id: "server-ok", answered: 1, missed: 1, accuracy: 0, weak: false },
+      ]),
+    ).toEqual(["server-weak"]);
   });
 
   it("returns an empty list when no topics are weak", () => {
@@ -198,10 +205,10 @@ describe("weakTopicIds", () => {
 
 describe("scopeChipClass", () => {
   it("maps full-course, sample, topic, and practice scopes to semantic tints", () => {
-    expect(scopeChipClass("full_course")).toBe("tint-green");
-    expect(scopeChipClass("mixed_sample")).toBe("tint-indigo");
-    expect(scopeChipClass("single_topic")).toBe("tint-amber");
-    expect(scopeChipClass("multi_topic")).toBe("tint-amber");
+    expect(scopeChipClass("full_course")).toBe("tint-neutral");
+    expect(scopeChipClass("mixed_sample")).toBe("tint-neutral");
+    expect(scopeChipClass("single_topic")).toBe("tint-neutral");
+    expect(scopeChipClass("multi_topic")).toBe("tint-neutral");
     expect(scopeChipClass("missed")).toBe("tint-rose");
     expect(scopeChipClass("retry")).toBe("tint-rose");
     expect(scopeChipClass("unseen")).toBe("tint-neutral");
@@ -341,6 +348,18 @@ describe("parseSavedPractice", () => {
     expect(
       parseSavedPractice(
         JSON.stringify({ mode: "all", size: 15, topicIds: [], feedback: "exam" }),
+        valid,
+      ),
+    ).toEqual({ mode: "all", size: 15, topicIds: valid, feedback: "exam", timed: false });
+    expect(
+      parseSavedPractice(
+        JSON.stringify({ mode: "all", size: 101, topicIds: [], feedback: "exam" }),
+        valid,
+      ),
+    ).toBeNull();
+    expect(
+      parseSavedPractice(
+        JSON.stringify({ mode: "all", size: -1, topicIds: [], feedback: "exam" }),
         valid,
       ),
     ).toBeNull();

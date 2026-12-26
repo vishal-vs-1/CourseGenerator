@@ -246,7 +246,7 @@ export function useCourseMaterials({
     try {
       await api.setCourseVisual(courseId, next, detail.visual_timing);
       await load();
-      notify(`Visual OCR ${next ? "enabled" : "disabled"}.`, "info");
+      notify(`Extract slide text ${next ? "enabled" : "disabled"}.`, "info");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -336,10 +336,10 @@ export function useCourseMaterials({
       const result = await api.retryDead(courseId);
       notify(
         result.retried > 0
-          ? `Visual OCR enabled — re-queued ${result.retried} failed source${
+          ? `Extract slide text enabled — re-queued ${result.retried} failed source${
               result.retried === 1 ? "" : "s"
             }.`
-          : "Visual OCR enabled — nothing failed to retry.",
+          : "Extract slide text enabled — nothing failed to retry.",
         result.retried > 0 ? "success" : "info",
       );
       await load();

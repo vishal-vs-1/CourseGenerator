@@ -1,8 +1,10 @@
-/* Pure build-progress helpers shared by BuildStepper, BuildDock,
- * GenerationCard, CourseStatusStrip, and live-notes detection.
+/* Pure build-progress helpers shared by BuildStepper, BuildDock, BuildCard,
+ * ActiveBuildsStrip, GenerationCard, CourseStatusStrip, and live-notes detection.
  *
  * Responsibilities:
  * - Format elapsed/ETA durations as mm:ss from BuildProgress fields.
+ * - Format overall percent or the indeterminate "Working…" label.
+ * - Format separate failed/skipped item counts when positive.
  * - Resolve the active build stage/step for "Currently working on" copy.
  * - Derive the live-notes refresh key while a build is running.
  *
@@ -83,6 +85,60 @@ export function buildEtaSeconds(progress: BuildProgress | null | undefined): num
     return Math.max(0, progress.eta_seconds);
   }
   return null;
+}
+
+/**
+ * Format a build's overall percent while honoring the indeterminate flag.
+ *
+ * Unknown totals are never rendered as a fabricated 0%; they show
+ * "Working…" instead. Percent values are clamped and rounded so a malformed
+ * snapshot cannot paint an out-of-range label.
+ *
+ * Args:
+ *   progress: Latest build snapshot, possibly null.
+ *
+ * Returns:
+ *   "Working…" when indeterminate, otherwise a clamped integer percent label
+ *   (non-finite percentages fall back to 0%).
+ */
+export function formatBuildPercent(
+  progress: Pick<BuildProgress, "percent" | "indeterminate"> | null | undefined,
+): string {
+  if (progress?.indeterminate) return "Working…";
+  const raw = progress?.percent ?? 0;
+  const pct =
+    typeof raw === "number" && Number.isFinite(raw)
+      ? Math.max(0, Math.min(100, Math.round(raw)))
+      : 0;
+  return `${pct}%`;
+}
+
+/**
+ * Format failed and skipped item counts for build progress footers.
+ *
+ * Counts are shown separately and only when positive, e.g.
+ * "failed 2 · skipped 1", so a successful build adds no visual noise.
+ *
+ * Args:
+ *   progress: Latest build snapshot, possibly null.
+ *
+ * Returns:
+ *   Concise count label, or null when both counts are absent/zero.
+ */
+export function formatBuildItemCounts(
+  progress: Pick<BuildProgress, "failed_items" | "skipped_items"> | null | undefined,
+): string | null {
+  if (!progress) return null;
+  const count = (value: number | undefined): number =>
+    typeof value === "number" && Number.isFinite(value)
+      ? Math.max(0, Math.floor(value))
+      : 0;
+  const failed = count(progress.failed_items);
+  const skipped = count(progress.skipped_items);
+  const parts: string[] = [];
+  if (failed > 0) parts.push(`failed ${failed}`);
+  if (skipped > 0) parts.push(`skipped ${skipped}`);
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 /**

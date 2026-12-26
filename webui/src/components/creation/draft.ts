@@ -5,14 +5,16 @@
  *   `cg-create-prefs` preference shape.
  * - Suggest course titles from file names and URLs, classify dropped files,
  *   canonicalize URLs for duplicate detection, validate staged materials and
- *   PDF page ranges, and format queue labels/details.
+ *   PDF page ranges, detect duplicates (including pasted text), and format
+ *   queue labels/details.
  * - Execute one staged material addition against the shared `api` client after
  *   the course itself exists.
  *
  * Boundaries:
  * - No React state, DOM access beyond an injectable Storage, or navigation;
  *   `CreateCourseModal`/`MaterialComposer` own UI state and call these helpers.
- * - Only `addStagedMaterial` performs network calls, and only via `api`.
+ * - Only `addStagedMaterial` performs network calls, and only via `api`; pasted
+ *   text is wrapped as a Markdown File before upload.
  */
 
 import { api } from "../../api";
@@ -52,6 +54,8 @@ export interface StagedMaterial {
   file: File | null;
   /** Optional captions sidecar for videos (.vtt/.srt). */
   captions: File | null;
+  /** Optional pasted Markdown/plain-text body for type "text" (uploaded as a File). */
+  text?: string;
   /** Raw PDF start-page input kept as text so blank vs invalid stays explicit. */
   pageStart: string;
   /** Raw PDF end-page input kept as text so blank vs invalid stays explicit. */
@@ -124,6 +128,7 @@ export function emptyStagedMaterial(type: MaterialType): StagedMaterial {
     url: "",
     file: null,
     captions: null,
+    text: "",
     pageStart: "",
     pageEnd: "",
   };
@@ -536,7 +541,7 @@ export function canonicalWebsiteKey(raw: string): string {
  *   Stable key string, or null for empty drafts.
  */
 export function materialDuplicateKey(
-  item: Pick<StagedMaterial, "type" | "url" | "file">,
+  item: Pick<StagedMaterial, "type" | "url" | "file" | "text">,
 ): string | null {
   if (item.type === "youtube") {
     const url = item.url.trim();
@@ -548,6 +553,11 @@ export function materialDuplicateKey(
   }
   if (item.file) {
     return `${item.type}:file:${item.file.name}:${item.file.size}:${item.file.lastModified}`;
+  }
+  // Pasted text has no File metadata, so its normalized body is the identity.
+  if (item.type === "text") {
+    const text = item.text?.replace(/\r\n?/g, "\n").trim() ?? "";
+    if (text) return `text:pasted:${text}`;
   }
   return null;
 }
@@ -564,7 +574,7 @@ export function materialDuplicateKey(
  */
 export function duplicateOf(
   items: readonly StagedMaterial[],
-  candidate: Pick<StagedMaterial, "id" | "type" | "url" | "file">,
+  candidate: Pick<StagedMaterial, "id" | "type" | "url" | "file" | "text">,
 ): StagedMaterial | null {
   const key = materialDuplicateKey(candidate);
   if (!key) return null;
@@ -725,8 +735,9 @@ export function validateMaterial(
       break;
     }
     case "text": {
-      if (!item.file) return "Choose a Markdown or text file.";
-      if (!isTextFile(item.file)) {
+      const pasted = item.text?.trim() ?? "";
+      if (!item.file && !pasted) return "Choose a Markdown or text file.";
+      if (item.file && !isTextFile(item.file)) {
         return "Unsupported text format. Choose a .md, .markdown, or .txt file.";
       }
       break;
@@ -734,11 +745,11 @@ export function validateMaterial(
   }
   const duplicate = duplicateOf(existing, item);
   if (duplicate) {
-    if (item.type === "youtube") return "That YouTube URL is already in the staged materials.";
+    if (item.type === "youtube") return "That YouTube URL is already in your materials.";
     if (item.type === "website") {
-      return "That website URL is already in the staged materials.";
+      return "That website URL is already in your materials.";
     }
-    return `“${item.file?.name ?? MATERIAL_TYPE_LABELS[item.type]}” is already in the staged materials.`;
+    return `“${materialLabel(item)}” is already in your materials.`;
   }
   return null;
 }
@@ -785,10 +796,34 @@ export function validateDraft(title: string, items: readonly StagedMaterial[]): 
   };
 }
 
-/** Primary display label for a staged material (URL or file name). */
-export function materialLabel(item: Pick<StagedMaterial, "type" | "url" | "file">): string {
+/**
+ * Derive a short display label for pasted text from its first non-empty line.
+ *
+ * Args:
+ *   text: Pasted Markdown or plain-text body.
+ *
+ * Returns:
+ *   First meaningful line without leading heading markers, else "Pasted text".
+ */
+export function pastedTextLabel(text: string): string {
+  const firstLine = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (!firstLine) return "Pasted text";
+  const withoutHeading = firstLine.replace(/^#{1,6}\s+/, "").trim();
+  return withoutHeading || firstLine;
+}
+
+/** Primary display label for a staged material (URL, file name, or pasted text). */
+export function materialLabel(
+  item: Pick<StagedMaterial, "type" | "url" | "file" | "text">,
+): string {
   if (item.type === "youtube") return item.url.trim() || "YouTube URL";
   if (item.type === "website") return item.url.trim() || "Website URL";
+  if (item.type === "text" && !item.file && item.text?.trim()) {
+    return pastedTextLabel(item.text);
+  }
   return item.file?.name ?? `${MATERIAL_TYPE_LABELS[item.type]} file`;
 }
 
@@ -834,8 +869,13 @@ export function materialDetails(item: StagedMaterial): string {
       return size ? `${size} · ${captions}` : captions;
     }
     case "audio":
-    case "text":
       return item.file ? formatFileSize(item.file.size) : "";
+    case "text": {
+      if (item.file) return formatFileSize(item.file.size);
+      const text = item.text?.trim() ?? "";
+      if (!text) return "";
+      return `Pasted text · ${text.length} character${text.length === 1 ? "" : "s"}`;
+    }
   }
 }
 
@@ -892,8 +932,15 @@ export async function addStagedMaterial(
       return { kind: "added", title: result.source.title };
     }
     case "text": {
-      if (!item.file) throw new Error("Choose a Markdown or text file.");
-      const result = await api.uploadText(courseId, item.file);
+      const pasted = item.text?.trim() ?? "";
+      // The backend only accepts file uploads, so wrap pasted text as a File.
+      const file =
+        item.file ??
+        (pasted
+          ? new File([pasted], "pasted-text.md", { type: "text/markdown" })
+          : null);
+      if (!file) throw new Error("Choose a Markdown or text file.");
+      const result = await api.uploadText(courseId, file);
       return { kind: "added", title: result.source.title };
     }
   }

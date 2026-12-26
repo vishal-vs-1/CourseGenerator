@@ -23,8 +23,19 @@ class SessionRepository:
         seed: int,
         question_ids: Sequence[str],
         option_orders: dict[str, list[int]],
+        *,
+        scope_kind: str | None = None,
+        scope_label: str | None = None,
+        question_bank_size: int | None = None,
+        timer_expires_at: str | None = None,
     ) -> QuizSession:
-        """Persist a session so it can be replayed exactly from its seed."""
+        """Persist a session so it can be replayed exactly from its seed.
+
+        ``scope_kind``/``scope_label``/``question_bank_size`` freeze the
+        original classification at creation time so later question-bank edits
+        cannot reclassify history. ``timer_expires_at`` stores a server-side
+        deadline for timed sessions.
+        """
         session = QuizSession(
             id=new_id("sess"),
             seed=seed,
@@ -33,8 +44,9 @@ class SessionRepository:
         )
         self._db.execute(
             "INSERT INTO quiz_sessions"
-            " (id, scope_json, seed, question_ids_json, option_orders_json, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
+            " (id, scope_json, seed, question_ids_json, option_orders_json, created_at,"
+            "  scope_kind, scope_label, question_bank_size, timer_expires_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 session.id,
                 scope_json,
@@ -42,6 +54,10 @@ class SessionRepository:
                 json.dumps(list(session.question_ids)),
                 json.dumps(session.option_orders),
                 utcnow(),
+                scope_kind,
+                scope_label,
+                question_bank_size,
+                timer_expires_at,
             ),
         )
         return session
@@ -80,36 +96,49 @@ class SessionRepository:
         session_id: str,
         answers: dict[str, str],
         results: list[dict[str, Any]] | None = None,
+        *,
+        newly_mastered_topic_ids: Sequence[str] | None = None,
     ) -> None:
         """Persist submitted answers so results survive refresh/revisit.
 
         When ``results`` is given, an immutable snapshot of the graded
         questions (serialized question dicts plus chosen/correct) is stored
         alongside the answers so later question edits or deletions cannot
-        rewrite historical results. Also clears any saved draft and marks the
-        session submitted.
+        rewrite historical results. ``newly_mastered_topic_ids`` stores the
+        first-submit mastery celebration payload (None preserves existing).
+        Also clears any saved draft and marks the session submitted.
 
         Args:
             session_id: Session being submitted.
             answers: Question id -> chosen answer text.
             results: Optional frozen grading snapshot; None leaves any stored
                 snapshot untouched (legacy rows without snapshots).
+            newly_mastered_topic_ids: Optional topic ids that transitioned to
+                full mastery on this submit; None preserves the stored value.
 
         Raises:
             LookupError: No such session.
         """
         now = utcnow()
+        encoded_newly = (
+            json.dumps([str(topic_id) for topic_id in newly_mastered_topic_ids])
+            if newly_mastered_topic_ids is not None
+            else None
+        )
         if results is None:
             cursor = self._db.execute(
                 "UPDATE quiz_sessions SET answers_json = ?, draft_answers_json = '{}',"
-                " submitted_at = ? WHERE id = ?",
-                (json.dumps(answers), now, session_id),
+                " submitted_at = ?, newly_mastered_topic_ids_json ="
+                " COALESCE(?, newly_mastered_topic_ids_json) WHERE id = ?",
+                (json.dumps(answers), now, encoded_newly, session_id),
             )
         else:
             cursor = self._db.execute(
                 "UPDATE quiz_sessions SET answers_json = ?, results_json = ?,"
-                " draft_answers_json = '{}', submitted_at = ? WHERE id = ?",
-                (json.dumps(answers), json.dumps(results), now, session_id),
+                " draft_answers_json = '{}', submitted_at = ?,"
+                " newly_mastered_topic_ids_json ="
+                " COALESCE(?, newly_mastered_topic_ids_json) WHERE id = ?",
+                (json.dumps(answers), json.dumps(results), now, encoded_newly, session_id),
             )
         if cursor.rowcount == 0:
             raise LookupError(f"session not found: {session_id}")
@@ -255,6 +284,60 @@ class SessionRepository:
             raise LookupError(f"session not found: {session_id}")
         return self._parse_flags(row["flags_json"])
 
+    def get_course_id(self, session_id: str) -> str:
+        """Course id recorded in a session's scope (raises when absent)."""
+        row = self._db.query_one("SELECT scope_json FROM quiz_sessions WHERE id = ?", (session_id,))
+        if row is None:
+            raise LookupError(f"session not found: {session_id}")
+        try:
+            scope = json.loads(row["scope_json"] or "{}")
+        except ValueError:
+            scope = {}
+        course_id = scope.get("course_id") if isinstance(scope, dict) else None
+        if not course_id:
+            raise LookupError(f"session has no course: {session_id}")
+        return str(course_id)
+
+    def get_timer_expires_at(self, session_id: str) -> str | None:
+        """Stored server-side timer deadline for a session, or None."""
+        row = self._db.query_one(
+            "SELECT timer_expires_at FROM quiz_sessions WHERE id = ?", (session_id,)
+        )
+        if row is None:
+            raise LookupError(f"session not found: {session_id}")
+        return str(row["timer_expires_at"]) if row["timer_expires_at"] else None
+
+    def get_newly_mastered_topic_ids(self, session_id: str) -> list[str]:
+        """Stored first-submit newly-mastered topic ids ([] for legacy rows).
+
+        Args:
+            session_id: Session to inspect.
+
+        Returns:
+            Topic ids that transitioned to full mastery on the first submit;
+            legacy rows without the column value and unsubmitted sessions
+            return an empty list.
+
+        Raises:
+            LookupError: No such session.
+        """
+        row = self._db.query_one(
+            "SELECT newly_mastered_topic_ids_json FROM quiz_sessions WHERE id = ?",
+            (session_id,),
+        )
+        if row is None:
+            raise LookupError(f"session not found: {session_id}")
+        raw = row["newly_mastered_topic_ids_json"]
+        if not raw:
+            return []
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return []
+        if not isinstance(parsed, list):
+            return []
+        return [str(item) for item in parsed]
+
     def is_submitted(self, session_id: str) -> bool:
         """True once answers have been submitted (legacy rows included)."""
         row = self._db.query_one(
@@ -309,6 +392,14 @@ class SessionRepository:
                     "submitted": bool(row["submitted_at"]) or bool(answers),
                     "submitted_at": row["submitted_at"],
                     "created_at": row["created_at"],
+                    "scope_kind": row["scope_kind"],
+                    "scope_label": row["scope_label"],
+                    "question_bank_size": (
+                        int(row["question_bank_size"])
+                        if row["question_bank_size"] is not None
+                        else None
+                    ),
+                    "timer_expires_at": row["timer_expires_at"],
                 }
             )
         return result

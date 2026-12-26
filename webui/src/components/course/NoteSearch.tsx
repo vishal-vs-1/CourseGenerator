@@ -169,7 +169,7 @@ export function NoteSearch({ note, onJump }: NoteSearchProps) {
                     className="hover:bg-hover flex min-h-9 w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition"
                     onClick={() => jumpToMatch(match)}
                   >
-                    <span className="chip tint-indigo shrink-0 !px-1.5 !py-0 text-xs">
+                    <span className="chip tint-neutral shrink-0 !px-1.5 !py-0 text-xs">
                       {MATCH_TYPE_LABELS[match.type]}
                     </span>
                     <span className="min-w-0 flex-1">

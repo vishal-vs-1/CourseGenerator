@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import random
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter
@@ -22,7 +23,7 @@ from pydantic import BaseModel, Field
 from ...quiz.sampler import make_session
 from ...storage.repos.spaced_repetition import ReviewRepository
 from ..deps import AppContainer
-from ..progress import course_progress
+from ..progress import classify_session_scope, course_progress
 from ..serializers import _question_json, _source_payload
 
 
@@ -51,6 +52,8 @@ class _SessionCreate(BaseModel):
     mode: Literal["all", "missed", "unseen", "due"] = "all"
     # Explicit question ids (used by "Retry missed" from a results page).
     question_ids: list[str] = Field(default_factory=list)
+    # Optional server-persisted timer duration in seconds (60 s/question in UI).
+    timer_seconds: int | None = Field(default=None, ge=1, le=86400)
 
 
 def _create_session(
@@ -60,6 +63,7 @@ def _create_session(
     topic_ids: list[str] | None = None,
     mode: str = "all",
     question_ids: list[str] | None = None,
+    timer_seconds: int | None = None,
 ) -> Any:
     """Draw and persist a randomized session; returns the QuizSession.
 
@@ -75,12 +79,14 @@ def _create_session(
     container.courses.get(course_id)
     selected = list(dict.fromkeys(topic_ids or []))
     requested = list(dict.fromkeys(question_ids or []))
-    if selected:
-        all_topic_ids = {topic.id for topic in container.course_topics.course_topics(course_id)}
-        if set(selected) == all_topic_ids:
-            # No artificial topic scope when the learner picked the entire course.
-            selected = []
-    pool = container.questions.list_for_course(course_id)
+    merged_topics = container.course_topics.course_topics(course_id)
+    topic_titles = {topic.id: topic.title for topic in merged_topics}
+    all_topic_ids = set(topic_titles)
+    if selected and set(selected) == all_topic_ids:
+        # No artificial topic scope when the learner picked the entire course.
+        selected = []
+    all_questions = container.questions.list_for_course(course_id)
+    pool = list(all_questions)
     if selected:
         allowed = set(selected)
         pool = [question for question in pool if question.topic_id in allowed]
@@ -131,11 +137,24 @@ def _create_session(
         scope["question_ids"] = requested
     elif mode != "all":
         scope["mode"] = mode
+    picked_ids = [question.id for question in picked]
+    # Freeze the original classification + bank size now so later question-bank
+    # additions/deletions cannot rewrite historical scope labels.
+    classification = classify_session_scope(scope, picked_ids, len(all_questions), topic_titles)
+    timer_expires_at = None
+    if timer_seconds is not None:
+        timer_expires_at = (datetime.now(UTC) + timedelta(seconds=int(timer_seconds))).isoformat(
+            timespec="microseconds"
+        )
     return container.sessions.create(
         json.dumps(scope),
         seed,
-        [question.id for question in picked],
+        picked_ids,
         orders,
+        scope_kind=classification["scope_kind"],
+        scope_label=classification["scope_label"],
+        question_bank_size=len(all_questions),
+        timer_expires_at=timer_expires_at,
     )
 
 
@@ -205,17 +224,20 @@ def build_quiz_router(container: AppContainer) -> APIRouter:
             topic.id: topic.title for topic in container.course_topics.course_topics(course_id)
         }
         mastery = container.questions.mastery_for_course(course_id)
+        details_map = container.questions.mastery_details_for_course(course_id)
         items: list[dict[str, Any]] = []
         for question in container.questions.list_for_course(course_id):
             last_correct, times_seen = mastery.get(question.id, (False, 0))
             if times_seen <= 0 or last_correct:
                 continue
+            details = details_map.get(question.id, {})
             topic_title = topic_titles.get(question.topic_id or "") or "Unassigned"
             items.append(
                 {
                     **_question_json(question),
                     "topic_title": topic_title,
                     "times_seen": times_seen,
+                    "wrong_count": int(details.get("wrong", 0)),
                 }
             )
         return {
@@ -241,11 +263,14 @@ def build_quiz_router(container: AppContainer) -> APIRouter:
             body.topic_ids,
             body.mode,
             body.question_ids,
+            body.timer_seconds,
         )
+        expires = container.sessions.get_timer_expires_at(session.id)
         return {
             "session_id": session.id,
             "seed": session.seed,
             "question_ids": list(session.question_ids),
+            "timer_expires_at": expires,
         }
 
     return router

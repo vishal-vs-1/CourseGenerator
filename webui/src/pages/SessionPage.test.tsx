@@ -10,11 +10,13 @@
  * page runs inside MemoryRouter; no network is used.
  */
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../api";
+import ShortcutHelp from "../components/ShortcutHelp";
 import {
   readSessionTimer,
   writeSessionMode,
@@ -81,7 +83,7 @@ function LocationProbe() {
 }
 
 /** Render SessionPage at /sessions/:sessionId with lightweight destination routes. */
-function renderSession() {
+function renderSession(extra?: ReactNode) {
   return render(
     <MemoryRouter initialEntries={[`/sessions/${SESSION_ID}`]}>
       <Routes>
@@ -90,6 +92,7 @@ function renderSession() {
         <Route path="/courses/:courseId/quiz" element={<div>Practice route</div>} />
       </Routes>
       <LocationProbe />
+      {extra}
     </MemoryRouter>,
   );
 }
@@ -104,6 +107,31 @@ beforeEach(() => {
   vi.mocked(api.reportQuestion).mockResolvedValue({ ok: true, flagged: true });
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** Flush async API/effect chains while React is acting under fake timers. */
+async function flushPromises(rounds = 8): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < rounds; i += 1) await Promise.resolve();
+  });
+}
+
+/** Render the session and wait for the mocked fetch to settle. */
+async function renderLoadedSession(): Promise<void> {
+  renderSession();
+  await flushPromises();
+}
+
+/** Move fake time forward and flush the interval/auto-submit effect chain. */
+async function advanceTimers(ms: number): Promise<void> {
+  await act(async () => {
+    vi.advanceTimersByTime(ms);
+  });
+  await flushPromises();
+}
+
 describe("SessionPage", () => {
   it("restores current_index, flags, and treats whitespace drafts as unanswered", async () => {
     const items = [makeItem("q1"), makeItem("q2"), makeItem("q3"), makeItem("q4")];
@@ -117,9 +145,13 @@ describe("SessionPage", () => {
     renderSession();
 
     expect(await screen.findByText("Prompt q3")).toBeInTheDocument();
-    expect(screen.getByText("Question 3 of 4")).toBeInTheDocument();
+    expect(screen.getByText("3 of 4")).toBeInTheDocument();
+    // One position indicator in the header; nav and map no longer repeat it.
+    expect(screen.queryByText("3 / 4")).not.toBeInTheDocument();
     expect(screen.queryByRole("timer")).not.toBeInTheDocument();
     expect(screen.getByText("1 of 4 answered")).toBeInTheDocument();
+    // Progress bar tracks answered progress, not the current question position.
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "25");
 
     const flagButton = screen.getByRole("button", { name: "Unflag question" });
     expect(flagButton).toHaveAttribute("aria-pressed", "true");
@@ -184,7 +216,9 @@ describe("SessionPage", () => {
       { q1: "Option B" },
       { current_index: 0, flags: [] },
     );
-    await waitFor(() => expect(screen.getByText("Draft saved")).toBeInTheDocument());
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
+    await waitFor(() => expect(screen.queryByText("Saving…")).not.toBeInTheDocument());
+    expect(screen.queryByText("Draft saved")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Next →" }));
     expect(await screen.findByText("Prompt q2")).toBeInTheDocument();
@@ -243,7 +277,7 @@ describe("SessionPage", () => {
     expect(screen.getByText("1 of 2 answered")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(screen.getByText("Draft saved")).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("Draft not saved")).not.toBeInTheDocument());
     expect(api.saveDraft).toHaveBeenCalledTimes(2);
     expect(api.saveDraft).toHaveBeenLastCalledWith(
       SESSION_ID,
@@ -326,6 +360,7 @@ describe("SessionPage", () => {
       "/courses/c1?topic=t1",
     );
 
+    fireEvent.click(screen.getByLabelText("Question actions"));
     fireEvent.click(screen.getByRole("button", { name: "Clear answer" }));
     expect(screen.queryByText("Not quite")).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Open notes" })).not.toBeInTheDocument();
@@ -391,11 +426,60 @@ describe("SessionPage", () => {
     expect(api.submitResults).toHaveBeenCalledTimes(1);
   });
 
+  it("ignores quiz shortcuts while an overlay dialog is open", async () => {
+    const items = [makeItem("q1"), makeItem("q2")];
+    vi.mocked(api.getSession).mockResolvedValue(makePayload(items));
+    renderSession(<ShortcutHelp open onClose={() => undefined} />);
+    expect(await screen.findByText("Prompt q1")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    fireEvent.keyDown(window, { key: "1" });
+    fireEvent.keyDown(window, { key: "Enter" });
+
+    expect(screen.getByText("Prompt q1")).toBeInTheDocument();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("dialog", { name: "Review and submit session" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps Enter native on the question actions summary and closes the menu via Escape/outside click", async () => {
+    const items = [makeItem("q1")];
+    vi.mocked(api.getSession).mockResolvedValue(makePayload(items));
+    renderSession();
+    expect(await screen.findByText("Prompt q1")).toBeInTheDocument();
+
+    const summary = screen.getByLabelText("Question actions");
+    // Enter on the summary must not advance or open the submit summary.
+    fireEvent.keyDown(summary, { key: "Enter" });
+    expect(
+      screen.queryByRole("dialog", { name: "Review and submit session" }),
+    ).not.toBeInTheDocument();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+
+    fireEvent.click(summary);
+    expect(summary).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("menu", { name: "Question actions menu" })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(summary).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(summary).toHaveFocus();
+
+    fireEvent.click(summary);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByText("Prompt q1"));
+    expect(summary).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
   it("reports a question once and shows Reported disabled state", async () => {
     const items = [makeItem("q1")];
     vi.mocked(api.getSession).mockResolvedValue(makePayload(items));
     renderSession();
 
+    await screen.findByText("Prompt q1");
+    fireEvent.click(screen.getByLabelText("Question actions"));
     const reportButton = await screen.findByRole("button", { name: "Report" });
     fireEvent.click(reportButton);
     expect(api.reportQuestion).toHaveBeenCalledWith("q1", "");
@@ -421,6 +505,106 @@ describe("SessionPage", () => {
     );
     expect(api.submitResults).toHaveBeenCalledWith(SESSION_ID, {});
     expect(await screen.findByText("Results route")).toBeInTheDocument();
+    expect(readSessionTimer(SESSION_ID)).toBeNull();
+  });
+
+  it("derives the countdown from a server timer deadline, ignores legacy storage, and auto-submits once", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T12:00:00.000Z"));
+    const items = [makeItem("q1"), makeItem("q2")];
+    // Legacy marker disagrees on purpose; the server deadline must win.
+    writeSessionTimer(SESSION_ID, 999);
+    vi.mocked(api.getSession).mockResolvedValue(
+      makePayload(items, {
+        timer_expires_at: "2026-12-26T12:00:10.000Z",
+      }),
+    );
+    await renderLoadedSession();
+
+    expect(screen.getByText("Prompt q1")).toBeInTheDocument();
+    expect(screen.getByRole("timer", { name: "Time remaining" })).toHaveTextContent("00:10");
+
+    await advanceTimers(5000);
+    expect(screen.getByRole("timer", { name: "Time remaining" })).toHaveTextContent("00:05");
+    expect(api.submitResults).not.toHaveBeenCalled();
+
+    await advanceTimers(5000);
+    expect(api.submitResults).toHaveBeenCalledTimes(1);
+    expect(api.submitResults).toHaveBeenCalledWith(SESSION_ID, {});
+    expect(screen.getByText("Results route")).toBeInTheDocument();
+    expect(readSessionTimer(SESSION_ID)).toBeNull();
+
+    // Advancing further cannot double-submit once the first submit succeeded.
+    await advanceTimers(5000);
+    expect(api.submitResults).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the expired banner and timer marker intact when auto-submit fails", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T12:00:00.000Z"));
+    const items = [makeItem("q1")];
+    vi.mocked(api.getSession).mockResolvedValue(
+      makePayload(items, {
+        timer_expires_at: "2026-12-26T12:00:05.000Z",
+      }),
+    );
+    writeSessionTimer(SESSION_ID, 77);
+    vi.mocked(api.submitResults).mockRejectedValueOnce(new Error("network down"));
+    await renderLoadedSession();
+
+    expect(screen.getByRole("timer", { name: "Time remaining" })).toHaveTextContent("00:05");
+    await advanceTimers(5000);
+
+    expect(api.submitResults).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("network down")).toBeInTheDocument();
+    expect(
+      screen.getByText("Time is up. Submit your answers to finish."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Submit now" })).toBeEnabled();
+    expect(screen.getByRole("timer", { name: "Time remaining" })).toHaveTextContent("00:00");
+    expect(readSessionTimer(SESSION_ID)).toBe(77);
+    expect(screen.getByText("Prompt q1")).toBeInTheDocument();
+
+    // Expired state and the legacy marker/deadline stay until submission succeeds.
+    await advanceTimers(3000);
+    expect(screen.getByText("Time is up. Submit your answers to finish.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Submit now" })).toBeEnabled();
+    expect(readSessionTimer(SESSION_ID)).toBe(77);
+  });
+
+  it("does not auto-retry a failed expired session and submits once via Submit now", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T12:00:00.000Z"));
+    const items = [makeItem("q1")];
+    vi.mocked(api.getSession).mockResolvedValue(
+      makePayload(items, {
+        timer_expires_at: "2026-12-26T12:00:05.000Z",
+      }),
+    );
+    writeSessionTimer(SESSION_ID, 55);
+    vi.mocked(api.submitResults)
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValueOnce({ results: [] });
+    await renderLoadedSession();
+
+    await advanceTimers(5000);
+    expect(api.submitResults).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Time is up. Submit your answers to finish.")).toBeInTheDocument();
+
+    // Repeated interval ticks after failure must not trigger more auto-submits.
+    await advanceTimers(10000);
+    expect(api.submitResults).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Time is up. Submit your answers to finish.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Submit now" }));
+    await flushPromises();
+
+    expect(api.submitResults).toHaveBeenCalledTimes(2);
+    expect(api.submitResults).toHaveBeenLastCalledWith(SESSION_ID, {});
+    expect(screen.getByText("Results route")).toBeInTheDocument();
+    expect(screen.getByTestId("location-path")).toHaveTextContent(
+      `/sessions/${SESSION_ID}/results`,
+    );
     expect(readSessionTimer(SESSION_ID)).toBeNull();
   });
 });

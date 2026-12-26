@@ -6,7 +6,7 @@
  * present. */
 
 import { useEffect, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ChevronDown, ExternalLink } from "lucide-react";
 
 import { api } from "../../api";
 import { Spinner } from "../ui";
@@ -53,14 +53,19 @@ export function TopicReferences({
   return (
     <details
       id="topic-sources"
-      className="border-line bg-surface2/40 mt-10 scroll-mt-24 rounded-xl border px-4 py-3 sm:px-5"
+      className="group border-line scroll-mt-24 border-t py-2"
       onToggle={onToggle}
     >
-      <summary className="text-ink flex cursor-pointer items-center justify-between gap-3 text-sm font-medium">
-        <span>Where this topic came from</span>
-        <span className="text-muted text-xs">Sources &amp; references</span>
+      <summary className="text-ink2 hover:text-ink flex cursor-pointer items-center gap-2 py-2 text-sm font-medium">
+        <ChevronDown
+          className="text-muted h-4 w-4 shrink-0 transition-transform group-open:rotate-180"
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+        <span className="min-w-0 flex-1">Where this topic came from</span>
+        <span className="text-muted shrink-0 text-xs font-normal">Sources &amp; references</span>
       </summary>
-      <div className="mt-3 space-y-3">
+      <div className="space-y-3 pt-1 pb-3">
         {loading ? (
           <p className="text-muted flex items-center gap-2 text-xs">
             <Spinner className="h-3.5 w-3.5" /> Loading references…

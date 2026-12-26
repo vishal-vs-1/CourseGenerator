@@ -90,7 +90,12 @@ class CurationRepository:
                 )
 
     def merge_topics(self, course_id: str, source_topic_id: str, target_topic_id: str) -> str:
-        """Fold source topic into target (subtopics, questions, note) and delete source."""
+        """Fold source into target (subtopics, questions, note, history) and delete source.
+
+        Learner history attached to source topic ids (views, completions,
+        personal notes, custom flashcards) transfers to the target before the
+        source row is deleted; existing target rows are merged or preserved.
+        """
         if source_topic_id == target_topic_id:
             raise ValueError("cannot merge a topic into itself")
         topics = self._topics.course_topics(course_id)
@@ -162,6 +167,89 @@ class CurationRepository:
                 "DELETE FROM bookmarks WHERE course_id = ? AND topic_id = ?",
                 (course_id, source_topic_id),
             )
+            # Preserve learner history attached to the source topic before the
+            # topic row is deleted (FKs would otherwise cascade or null it).
+            source_view = conn.execute(
+                "SELECT viewed_at, last_viewed_at FROM topic_views WHERE topic_id = ?",
+                (source_topic_id,),
+            ).fetchone()
+            if source_view is not None:
+                source_first = str(source_view["viewed_at"])
+                source_last = str(source_view["last_viewed_at"] or source_first)
+                target_view = conn.execute(
+                    "SELECT viewed_at, last_viewed_at FROM topic_views WHERE topic_id = ?",
+                    (target_topic_id,),
+                ).fetchone()
+                if target_view is None:
+                    conn.execute(
+                        "INSERT INTO topic_views (topic_id, viewed_at, last_viewed_at)"
+                        " VALUES (?, ?, ?)",
+                        (target_topic_id, source_first, source_last),
+                    )
+                else:
+                    target_first = str(target_view["viewed_at"])
+                    target_last = str(target_view["last_viewed_at"] or target_first)
+                    conn.execute(
+                        "UPDATE topic_views SET viewed_at = ?, last_viewed_at = ?"
+                        " WHERE topic_id = ?",
+                        (
+                            min(target_first, source_first),
+                            max(target_last, source_last),
+                            target_topic_id,
+                        ),
+                    )
+            source_completion = conn.execute(
+                "SELECT completed_at FROM topic_completions WHERE topic_id = ?",
+                (source_topic_id,),
+            ).fetchone()
+            if source_completion is not None:
+                target_completion = conn.execute(
+                    "SELECT completed_at FROM topic_completions WHERE topic_id = ?",
+                    (target_topic_id,),
+                ).fetchone()
+                if target_completion is None:
+                    conn.execute(
+                        "INSERT INTO topic_completions (topic_id, completed_at) VALUES (?, ?)",
+                        (target_topic_id, str(source_completion["completed_at"])),
+                    )
+            source_note = conn.execute(
+                "SELECT content, updated_at FROM topic_personal_notes WHERE topic_id = ?",
+                (source_topic_id,),
+            ).fetchone()
+            if source_note is not None:
+                target_note = conn.execute(
+                    "SELECT content FROM topic_personal_notes WHERE topic_id = ?",
+                    (target_topic_id,),
+                ).fetchone()
+                if target_note is None:
+                    conn.execute(
+                        "INSERT INTO topic_personal_notes (topic_id, content, updated_at)"
+                        " VALUES (?, ?, ?)",
+                        (
+                            target_topic_id,
+                            str(source_note["content"]),
+                            str(source_note["updated_at"]),
+                        ),
+                    )
+                elif (
+                    not str(target_note["content"]).strip() and str(source_note["content"]).strip()
+                ):
+                    conn.execute(
+                        "UPDATE topic_personal_notes SET content = ?, updated_at = ?"
+                        " WHERE topic_id = ?",
+                        (
+                            str(source_note["content"]),
+                            str(source_note["updated_at"]),
+                            target_topic_id,
+                        ),
+                    )
+            conn.execute(
+                "UPDATE custom_flashcards SET topic_id = ? WHERE course_id = ? AND topic_id = ?",
+                (target_topic_id, course_id, source_topic_id),
+            )
+            conn.execute("DELETE FROM topic_views WHERE topic_id = ?", (source_topic_id,))
+            conn.execute("DELETE FROM topic_completions WHERE topic_id = ?", (source_topic_id,))
+            conn.execute("DELETE FROM topic_personal_notes WHERE topic_id = ?", (source_topic_id,))
             conn.execute(
                 "DELETE FROM topics WHERE id = ? AND course_id = ?",
                 (source_topic_id, course_id),

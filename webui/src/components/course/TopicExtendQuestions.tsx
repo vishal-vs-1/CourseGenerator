@@ -193,14 +193,14 @@ export function TopicExtendQuestions({
               <div className="flex flex-wrap items-center gap-2">
                 <Link to="/settings" className="btn-ghost !px-2.5 !py-1.5 text-xs">
                   <Settings className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  Global settings
+                  Settings
                 </Link>
                 <button
                   type="button"
                   className="btn-quiet !px-2 !py-1.5 text-xs"
                   onClick={onOpenSettings}
                 >
-                  Course settings
+                  Generation settings
                 </button>
               </div>
             </div>

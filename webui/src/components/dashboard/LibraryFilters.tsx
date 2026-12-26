@@ -12,7 +12,8 @@
  *   only exports the shared option types/labels and the toolbar component.
  */
 
-import { Folder, LayoutGrid, List, RefreshCw, Search, X } from "lucide-react";
+import { Folder, LayoutGrid, List, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import { useState } from "react";
 
 import { Spinner } from "../ui";
 
@@ -38,16 +39,19 @@ export interface LibraryTabOption {
   label: string;
 }
 
-/** Ordered filter tabs shown in the library toolbar. */
+/** Primary tabs always shown; Processing/Failed appear only when non-empty. */
 export const LIBRARY_TABS: readonly LibraryTabOption[] = [
   { key: "all", label: "All" },
-  { key: "in_progress", label: "In Progress" },
-  { key: "completed", label: "Completed" },
+  { key: "in_progress", label: "In progress" },
   { key: "favorites", label: "Favorites" },
   { key: "processing", label: "Processing" },
   { key: "failed", label: "Failed" },
+  { key: "completed", label: "Completed" },
   { key: "archived", label: "Archived" },
 ];
+
+/** Tabs visible by default in the simplified library toolbar. */
+export const PRIMARY_LIBRARY_TABS: readonly LibraryTab[] = ["all", "in_progress", "favorites"];
 
 /**
  * Look up the human label for a filter tab.
@@ -94,6 +98,8 @@ export interface LibraryToolbarProps {
   onRefresh: () => void;
   /** Disable refresh while the library has not loaded yet. */
   refreshDisabled?: boolean;
+  /** Small libraries hide the search field until the user asks for it. */
+  hideSearchUntilRequested?: boolean;
 }
 
 /**
@@ -121,9 +127,20 @@ export function LibraryToolbar({
   refreshing,
   onRefresh,
   refreshDisabled = false,
+  hideSearchUntilRequested = false,
 }: LibraryToolbarProps) {
+  const [showSearch, setShowSearch] = useState(Boolean(query));
   const chipBase =
     "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition";
+  const visibleTabs = LIBRARY_TABS.filter((option) => {
+    if (PRIMARY_LIBRARY_TABS.includes(option.key)) return true;
+    if (option.key === "processing" || option.key === "failed") {
+      return (counts?.[option.key] ?? 0) > 0 || tab === option.key;
+    }
+    return false;
+  });
+  const searchVisible = !hideSearchUntilRequested || showSearch || Boolean(query);
+  const filterValue = tab === "archived" || tab === "completed" ? tab : "all";
   return (
     <>
       <div
@@ -131,7 +148,7 @@ export function LibraryToolbar({
         role="tablist"
         aria-label="Library filters"
       >
-        {LIBRARY_TABS.map((option) => {
+        {visibleTabs.map((option) => {
           const active = option.key === tab;
           const count = counts?.[option.key];
           return (
@@ -141,14 +158,14 @@ export function LibraryToolbar({
               role="tab"
               aria-selected={active}
               onClick={() => onTabChange(option.key)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
                 active
-                  ? "tint-indigo"
-                  : "text-muted hover:border-linestrong hover:bg-hover hover:text-ink border-line bg-surface"
+                  ? "bg-accentsoft text-accentink"
+                  : "text-muted hover:bg-hover hover:text-ink"
               }`}
             >
               {option.label}
-              {typeof count === "number" ? (
+              {typeof count === "number" && (option.key === "processing" || option.key === "failed") ? (
                 <span aria-hidden="true" className="text-xs tabular-nums opacity-70">
                   {count}
                 </span>
@@ -156,6 +173,23 @@ export function LibraryToolbar({
             </button>
           );
         })}
+        <label className="text-muted ml-1 inline-flex items-center gap-1 text-xs">
+          <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+          <span className="sr-only">Filter library</span>
+          <select
+            className="input !w-auto !py-1 text-xs"
+            aria-label="Filter library"
+            value={filterValue}
+            onChange={(event) => {
+              const value = event.target.value;
+              onTabChange(value === "archived" ? "archived" : value === "completed" ? "completed" : "all");
+            }}
+          >
+            <option value="all">Active</option>
+            <option value="completed">Completed</option>
+            <option value="archived">Archived</option>
+          </select>
+        </label>
       </div>
 
       {folders.length > 0 ? (
@@ -206,41 +240,53 @@ export function LibraryToolbar({
         role="search"
         aria-label="Course library toolbar"
       >
-        <div className="relative min-w-0 flex-1 basis-48 sm:max-w-xs">
-          <Search
-            className="text-faint pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
-            strokeWidth={1.7}
-            aria-hidden="true"
-          />
-          <input
-            className="input !h-9 !py-0 !pr-8 !pl-9 text-sm"
-            placeholder="Search courses…"
-            value={query}
-            onChange={(event) => onQueryChange(event.target.value)}
+        {searchVisible ? (
+          <div className="relative min-w-0 flex-1 basis-48 sm:max-w-xs">
+            <Search
+              className="text-faint pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
+              strokeWidth={1.7}
+              aria-hidden="true"
+            />
+            <input
+              className="input !h-9 !py-0 !pr-8 !pl-9 text-sm"
+              placeholder="Search courses…"
+              value={query}
+              onChange={(event) => onQueryChange(event.target.value)}
+              aria-label="Search courses"
+            />
+            {query ? (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => onQueryChange("")}
+                className="text-faint hover:bg-hover hover:text-ink absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 transition"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="btn-quiet !h-9 text-xs"
+            onClick={() => setShowSearch(true)}
             aria-label="Search courses"
-          />
-          {query ? (
-            <button
-              type="button"
-              aria-label="Clear search"
-              onClick={() => onQueryChange("")}
-              className="text-faint hover:bg-hover hover:text-ink absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 transition"
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-            </button>
-          ) : null}
-        </div>
+          >
+            <Search className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            Search
+          </button>
+        )}
         <select
           value={sort}
           onChange={(event) => onSortChange(event.target.value as SortKey)}
           className="input !w-auto !py-1.5 text-xs sm:text-sm"
           aria-label="Sort courses"
         >
-          <option value="recent">Recent</option>
+          <option value="recent">Sort</option>
           <option value="name">Name</option>
-          <option value="mastery">Most mastered</option>
+          <option value="mastery">Mastery</option>
           <option value="topics">Most topics</option>
-          <option value="sources">Most sources</option>
+          <option value="sources">Sources</option>
         </select>
         <div
           className="bg-surface2 border-line ml-auto inline-flex items-center gap-0.5 rounded-lg border p-0.5"

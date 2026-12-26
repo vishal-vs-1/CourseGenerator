@@ -2,10 +2,9 @@
  *
  * Responsibilities:
  * - Load course summaries, best-effort recent builds, and gateway settings.
- * - Render the compact "My Library" header and "+ New course" action, the
- *   conditional active-build strip, a prominent Continue learning banner, a
- *   toolbar (filter tabs, folder chips, search, sort, Grid/List toggle), and
- *   either grid cards or compact list rows.
+ * - Render the compact "My Library" header and "+ New course" action, a
+ *   prominent Continue learning banner, a toolbar (filter tabs, folder chips,
+ *   search, sort, Grid/List toggle), and either grid cards or compact list rows.
  * - Own library mutations: favorite/pin/archive/rename/folder/cover_color via
  *   `api.updateCourse` with local list updates, plus create/import/delete.
  * - Persist the Grid/List view under localStorage key `cg-library-view` and
@@ -20,12 +19,12 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, RefreshCw, Upload } from "lucide-react";
+import { MoreHorizontal, Plus, RefreshCw, Upload } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { api } from "../api";
 import type { CourseUpdateInput } from "../api";
-import { ActiveBuildsStrip } from "../components/dashboard/ActiveBuildsStrip";
+import { parseSnapshot, upsertSnapshot } from "../components/BuildDock";
 import { CompactCourseRow } from "../components/dashboard/CompactCourseRow";
 import { ContinueCard } from "../components/dashboard/ContinueCard";
 import type { ContinueDraftInfo, ContinueTarget } from "../components/dashboard/ContinueCard";
@@ -44,6 +43,7 @@ import type {
 } from "../components/dashboard/LibraryFilters";
 import { deriveCourseSignals } from "../components/dashboard/librarySignals";
 import type { CourseSignals } from "../components/dashboard/librarySignals";
+import { useEventStream } from "../hooks/useEventStream";
 import { StaggerGrid, StaggerItem } from "../components/motion";
 import { EmptyState, ErrorBanner, NoticeBanner, Skeleton, Spinner } from "../components/ui";
 import { clearLastVisited, latestLastVisited, recordLastVisited } from "../courseTheme";
@@ -51,11 +51,6 @@ import type { BuildProgress, CourseProgress, CourseSummary } from "../types";
 
 /** localStorage key remembering the Grid/List preference. */
 const LIBRARY_VIEW_KEY = "cg-library-view";
-
-/** Format a count with a simple English plural suffix. */
-function pluralCount(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
 
 /** Read the persisted library view, defaulting to the grid on any failure. */
 function readStoredView(): LibraryView {
@@ -137,6 +132,9 @@ export default function Dashboard() {
   const [builds, setBuilds] = useState<BuildProgress[]>([]);
   const [continueTarget, setContinueTarget] = useState<ContinueTarget | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [libraryMenuOpen, setLibraryMenuOpen] = useState(false);
+  const libraryMenuRef = useRef<HTMLDivElement | null>(null);
+  const libraryMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   const importInput = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
 
@@ -149,6 +147,27 @@ export default function Dashboard() {
     window.addEventListener("cg:new-course", onCreate);
     return () => window.removeEventListener("cg:new-course", onCreate);
   }, []);
+
+  // Close the Library actions menu on outside press or Escape.
+  useEffect(() => {
+    if (!libraryMenuOpen) return;
+    function onPointerDown(event: MouseEvent) {
+      if (libraryMenuRef.current && !libraryMenuRef.current.contains(event.target as Node)) {
+        setLibraryMenuOpen(false);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setLibraryMenuOpen(false);
+      libraryMenuButtonRef.current?.focus();
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [libraryMenuOpen]);
 
   /** Load library summaries, refreshing the default Visual OCR setting. */
   async function load() {
@@ -180,6 +199,44 @@ export default function Dashboard() {
       .then((settings) => setSettingsConfigured(settings.configured))
       .catch(() => setSettingsConfigured(null));
   }, []);
+
+  // Dashboard shares the same SSE build snapshots as the global BuildDock so
+  // its per-course processing/failed signals never go stale until refresh.
+  const { status: buildStreamStatus } = useEventStream({
+    "build.started": (data: unknown) => {
+      const snapshot = parseSnapshot(data);
+      if (snapshot) setBuilds((prev) => upsertSnapshot(prev, snapshot));
+      void load();
+    },
+    "build.progress": (data: unknown) => {
+      const snapshot = parseSnapshot(data);
+      if (snapshot) setBuilds((prev) => upsertSnapshot(prev, snapshot));
+    },
+    "build.finished": (data: unknown) => {
+      const snapshot = parseSnapshot(data);
+      if (snapshot) setBuilds((prev) => upsertSnapshot(prev, snapshot));
+      void load();
+    },
+    "build.failed": (data: unknown) => {
+      const snapshot = parseSnapshot(data);
+      if (snapshot) setBuilds((prev) => upsertSnapshot(prev, snapshot));
+      void load();
+    },
+    "build.cancelled": (data: unknown) => {
+      const snapshot = parseSnapshot(data);
+      if (snapshot) setBuilds((prev) => upsertSnapshot(prev, snapshot));
+      void load();
+    },
+  });
+
+  // Poll active builds only while the shared SSE stream is disconnected.
+  useEffect(() => {
+    if (buildStreamStatus === "connected") return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void loadBuilds();
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [buildStreamStatus]);
 
   // Stable signature of the fields that affect Continue resolution so toggling
   // favorite/pin/folder does not refetch progress, while archive/title/progress
@@ -332,10 +389,6 @@ export default function Dashboard() {
   const loadedCourses = courses ?? [];
   const hasCourses = loadedCourses.length > 0;
   const isEmptyLibrary = courses !== null && loadedCourses.length === 0;
-  const runningBuilds = useMemo(
-    () => builds.filter((build) => build.status === "running"),
-    [builds],
-  );
 
   /** Derived processing/failed signals keyed by course id. */
   const signalsByCourse = useMemo(() => {
@@ -540,21 +593,11 @@ export default function Dashboard() {
     return sorted;
   }, [courses, query, sort, tab, activeFolder, signalsByCourse]);
 
-  const summary = useMemo(() => {
-    const list = courses ?? [];
-    return {
-      courses: list.length,
-      sources: list.reduce((total, course) => total + course.source_count, 0),
-      topics: list.reduce((total, course) => total + course.topic_count, 0),
-    };
-  }, [courses]);
-
   const trimmedQuery = query.trim();
   const singleCourse = visible.length === 1;
   const gridClass = singleCourse
     ? "grid max-w-md gap-4"
     : "grid gap-4 sm:grid-cols-2 xl:grid-cols-3";
-  const summaryLine = `${pluralCount(summary.courses, "course")} · ${pluralCount(summary.sources, "source")} · ${pluralCount(summary.topics, "topic")}`;
 
   /** Build the contextual empty state for a filtered view with no matches. */
   function renderFilteredEmpty() {
@@ -623,14 +666,7 @@ export default function Dashboard() {
   return (
     <div className="space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-ink mt-0.5 text-2xl font-semibold tracking-tight sm:text-3xl">
-            My Library
-          </h1>
-          <p className="text-muted mt-1 text-xs tabular-nums sm:text-sm">
-            {courses === null ? <Skeleton className="h-3.5 w-44" /> : summaryLine}
-          </p>
-        </div>
+        <h1 className="text-ink text-2xl font-semibold tracking-tight sm:text-3xl">Library</h1>
         <div className="flex flex-wrap items-center gap-2">
           <input
             ref={importInput}
@@ -643,20 +679,45 @@ export default function Dashboard() {
               if (file) void onImport(file).catch(() => undefined);
             }}
           />
-          <button
-            type="button"
-            className="btn-ghost !h-9 !px-3 !py-0 text-xs sm:text-sm"
-            disabled={importing}
-            onClick={() => importInput.current?.click()}
-            title="Import a full course backup (.json)"
-          >
-            {importing ? (
-              <Spinner className="h-3.5 w-3.5" />
-            ) : (
-              <Upload className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            )}
-            Import
-          </button>
+          <div className="relative" ref={libraryMenuRef}>
+            <button
+              ref={libraryMenuButtonRef}
+              type="button"
+              className="btn-ghost !h-9 !w-9 !p-0"
+              aria-label="Library actions"
+              aria-haspopup="menu"
+              aria-expanded={libraryMenuOpen}
+              title="Library actions"
+              onClick={() => setLibraryMenuOpen((open) => !open)}
+            >
+              <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            {libraryMenuOpen ? (
+              <div
+                role="menu"
+                aria-label="Library actions"
+                className="border-line bg-surface absolute right-0 z-30 mt-1 w-44 rounded-lg border p-1 shadow-xl"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="hover:bg-hover text-ink flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs"
+                  disabled={importing}
+                  onClick={() => {
+                    setLibraryMenuOpen(false);
+                    importInput.current?.click();
+                  }}
+                >
+                  {importing ? (
+                    <Spinner className="h-3.5 w-3.5" />
+                  ) : (
+                    <Upload className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  Import backup
+                </button>
+              </div>
+            ) : null}
+          </div>
           <button
             type="button"
             className="btn-primary !h-9 !px-3.5 !py-0 text-xs sm:text-sm"
@@ -680,8 +741,6 @@ export default function Dashboard() {
 
       <ErrorBanner message={courses === null && error ? null : error} />
       <NoticeBanner message={notice} onDismiss={() => setNotice(null)} />
-
-      <ActiveBuildsStrip builds={runningBuilds} />
 
       {continueTarget ? <ContinueCard target={continueTarget} /> : null}
 
@@ -712,6 +771,7 @@ export default function Dashboard() {
               refreshing={refreshing}
               onRefresh={() => void onRefresh()}
               refreshDisabled={courses === null}
+              hideSearchUntilRequested={hasCourses && loadedCourses.length <= 4}
             />
           ) : null}
 
@@ -796,7 +856,6 @@ export default function Dashboard() {
         onCreated={(courseId) => {
           void onCourseCreated(courseId);
         }}
-        onImport={onImport}
         onToast={onModalToast}
         defaultVisualEnabled={visualEnabled}
       />

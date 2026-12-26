@@ -1,8 +1,8 @@
 /* Data, URL state, and polling hook for the course workspace page.
  *
  * Owns route-derived view/topic selection (?tab, ?topic), course detail,
- * notes (with error/loading state and throttled live refresh while a build
- * writes notes), quiz counts, error state, active-work polling, and the
+ * notes (with error/loading state and throttled live refresh only while Learn
+ * is visible and a build writes notes), quiz counts, error state, active-work polling, and the
  * selected-topic derivations. Transient feedback is handed to the supplied
  * `notify` callback (the page routes it into the app toast queue) instead of
  * a shifting banner. Presentation lives in sibling components and the
@@ -25,7 +25,7 @@ import {
   notesBuildActivityKey,
   shouldReloadNotesDuringBuild,
 } from "./buildProgressFormat";
-import type { CourseDetail, Note, TopicQuestionCounts } from "../../types";
+import type { CourseDetail, Note } from "../../types";
 
 /** Course workspace tabs; the active view is mirrored in `?tab=`. */
 export type { View } from "./courseTabs";
@@ -77,9 +77,6 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
   const [notesLoading, setNotesLoading] = useState(false);
   // Last notes fetch failure; existing notesMap entries stay usable.
   const [notesError, setNotesError] = useState<string | null>(null);
-  const [topicQuestionCounts, setTopicQuestionCounts] = useState<
-    Record<string, TopicQuestionCounts>
-  >({});
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   // Bumped whenever build lifecycle/progress events arrive so BuildHistoryPanel
@@ -207,42 +204,24 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
     }
   }, [courseId]);
 
-  // Topic quiz counts power the "Quiz this topic (N)" mastery button. They are
-  // best-effort: if the quiz payload is unavailable the button still works.
-  const quizFetching = useRef(false);
-  const quizReloadPending = useRef(false);
-  const loadQuizCounts = useCallback(async () => {
-    if (quizFetching.current) {
-      quizReloadPending.current = true;
-      return;
-    }
-    quizFetching.current = true;
-    try {
-      do {
-        quizReloadPending.current = false;
-        try {
-          const payload = await api.getQuiz(courseId);
-          setTopicQuestionCounts(payload.topic_counts ?? {});
-        } catch {
-          /* counts are optional; keep whatever was loaded before */
-          break;
-        }
-      } while (quizReloadPending.current);
-    } finally {
-      quizFetching.current = false;
-    }
-  }, [courseId]);
+  // Notes are loaded lazily only when the Learn view actually renders; entering
+  // Practice or Materials no longer fetches the expensive notes payload.
+  const loadNotesLazy = useCallback(() => {
+    if (view === "learn") void loadNotes();
+  }, [loadNotes, view]);
 
   useEffect(() => {
     void load();
-    void loadNotes();
-    void loadQuizCounts();
-  }, [load, loadNotes, loadQuizCounts]);
+  }, [load]);
 
-  /** Refresh course detail, notes, and quiz counts together after mutations. */
+  useEffect(() => {
+    if (view === "learn") void loadNotes();
+  }, [courseId, view, loadNotes]);
+
+  /** Refresh course detail plus notes only when the reader is visible. */
   const refreshAll = useCallback(async () => {
-    await Promise.all([load(), loadNotes(), loadQuizCounts()]);
-  }, [load, loadNotes, loadQuizCounts]);
+    await Promise.all([load(), view === "learn" ? loadNotes() : Promise.resolve()]);
+  }, [load, loadNotes, view]);
 
   const bumpBuildHistory = useCallback(() => {
     setBuildHistoryKey((key) => key + 1);
@@ -273,8 +252,7 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
     if (wasBuilding.current) {
       wasBuilding.current = false;
       bumpBuildHistory();
-      void loadNotes();
-      void loadQuizCounts();
+      loadNotesLazy();
       const status = detail.build_progress?.status;
       if (status === "complete") {
         notify?.("Build complete — notes and quiz updated.", "success");
@@ -286,8 +264,7 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
     }
   }, [
     detail,
-    loadNotes,
-    loadQuizCounts,
+    loadNotesLazy,
     bumpBuildHistory,
     bumpBuildHistoryProgress,
     notify,
@@ -296,10 +273,10 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
   // A topic may gain notes while the page stays open; refresh the cache when
   // the selected topic claims notes we do not have yet.
   useEffect(() => {
-    if (!detail || detail.building || !selectedTopicId) return;
+    if (view !== "learn" || !detail || detail.building || !selectedTopicId) return;
     const topic = detail.topics.find((t) => t.id === selectedTopicId);
     if (topic?.has_note && !(selectedTopicId in notesMap)) void loadNotes();
-  }, [detail, selectedTopicId, notesMap, loadNotes]);
+  }, [view, detail, selectedTopicId, notesMap, loadNotes]);
 
   // While a build writes notes, refresh notes as stages/topics report progress
   // so generated notes appear in the reader as they land. Keyed on notes
@@ -309,7 +286,12 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
   const lastLiveNotesKey = useRef("");
   const lastLiveNotesAt = useRef(0);
   const liveNotesTimer = useRef<number | null>(null);
+  // Timer callbacks outlive the render that scheduled them, so read the latest
+  // view through a ref before issuing a background notes fetch.
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const reloadNotesThrottled = useCallback(() => {
+    if (viewRef.current !== "learn") return;
     const now = Date.now();
     const since = now - lastLiveNotesAt.current;
     if (since >= LIVE_NOTES_THROTTLE_MS) {
@@ -322,12 +304,15 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
     if (liveNotesTimer.current !== null) return;
     liveNotesTimer.current = window.setTimeout(() => {
       liveNotesTimer.current = null;
+      if (viewRef.current !== "learn") return;
       lastLiveNotesAt.current = Date.now();
       void loadNotes();
     }, LIVE_NOTES_THROTTLE_MS - since);
   }, [loadNotes]);
-  const liveNotesWanted = detail ? shouldReloadNotesDuringBuild(detail) : false;
-  const liveNotesKey = detail && detail.building ? notesBuildActivityKey(detail) : "";
+  const liveNotesWanted =
+    view === "learn" && detail ? shouldReloadNotesDuringBuild(detail) : false;
+  const liveNotesKey =
+    view === "learn" && detail && detail.building ? notesBuildActivityKey(detail) : "";
   useEffect(() => {
     if (!liveNotesWanted) return;
     if (liveNotesKey === lastLiveNotesKey.current) return;
@@ -335,13 +320,13 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
     reloadNotesThrottled();
   }, [liveNotesWanted, liveNotesKey, reloadNotesThrottled]);
   useEffect(() => {
-    if (detail?.building) return;
+    if (liveNotesWanted) return;
     lastLiveNotesKey.current = "";
     if (liveNotesTimer.current !== null) {
       window.clearTimeout(liveNotesTimer.current);
       liveNotesTimer.current = null;
     }
-  }, [detail?.building]);
+  }, [liveNotesWanted]);
   useEffect(
     () => () => {
       if (liveNotesTimer.current !== null) window.clearTimeout(liveNotesTimer.current);
@@ -384,8 +369,7 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
       "build.finished": () => {
         bumpBuildHistory();
         void load();
-        void loadNotes();
-        void loadQuizCounts();
+        loadNotesLazy();
       },
       "build.failed": () => {
         bumpBuildHistory();
@@ -431,9 +415,7 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
       : null;
   const selectedNote = selectedTopic ? (notesMap[selectedTopic.id] ?? null) : null;
   const selectedMinutes = selectedNote ? noteReadingMinutes(selectedNote) : null;
-  const topicQuizCount = selectedTopic
-    ? topicQuestionCounts[selectedTopic.id]?.questions
-    : undefined;
+  const topicQuizCount = selectedTopic ? selectedTopic.total : undefined;
 
   // Smart initial landing: an empty course with no explicit ?tab=learn shows
   // Quick Setup inline instead of an empty Learn tab. Explicit Settings and
@@ -469,12 +451,10 @@ export function useCourseData({ notify }: UseCourseDataOptions = {}) {
     notesLoading,
     notesError,
     retryNotes: loadNotes,
-    topicQuestionCounts,
     error,
     setError,
     load,
     loadNotes,
-    loadQuizCounts,
     refreshAll,
     buildHistoryKey,
     refreshing,

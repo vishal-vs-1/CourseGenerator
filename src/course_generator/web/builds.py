@@ -39,13 +39,7 @@ from .events import EventBroker
 
 logger = logging.getLogger(__name__)
 
-_BUILD_STAGE_WEIGHTS: dict[str, int] = {
-    "extract": 30,
-    "merge": 15,
-    "outline": 5,
-    "notes": 25,
-    "quiz": 25,
-}
+_BUILD_STAGE_ORDER: tuple[str, ...] = ("extract", "merge", "outline", "notes", "quiz")
 _BUILD_STAGE_LABELS: dict[str, str] = {
     "extract": "Extracting topics",
     "merge": "Merging topics",
@@ -53,7 +47,7 @@ _BUILD_STAGE_LABELS: dict[str, str] = {
     "notes": "Writing notes",
     "quiz": "Writing quiz",
 }
-_REGENERATE_STAGE_WEIGHTS: dict[str, int] = {"notes": 50, "quiz": 50}
+_REGENERATE_STAGE_ORDER: tuple[str, ...] = ("notes", "quiz")
 _REGENERATE_STAGE_LABELS: dict[str, str] = {
     "notes": "Rewriting notes",
     "quiz": "Rewriting quiz",
@@ -154,6 +148,7 @@ class BuildManager:
                 "message": "Starting build...",
                 "stages": {},
                 "current_stage": None,
+                "progress_floor": 0,
                 "started_at": now,
                 "started_ts": time.time(),
                 "updated_at": now,
@@ -161,6 +156,8 @@ class BuildManager:
                 "finished_ts": None,
                 "error": None,
                 "cancel_requested": False,
+                "failed_items": 0,
+                "skipped_items": 0,
             }
 
     @staticmethod
@@ -201,29 +198,57 @@ class BuildManager:
     def _record_build_progress(
         self, course_id: str, stage: str, completed: int, total: int, message: str
     ) -> None:
-        """Update one stage of the active build; called from worker threads."""
+        """Update one stage of the active build; called from worker threads.
+
+        Stores a short sample history per stage so the snapshot can measure
+        throughput within the current stage and hide ETA until enough
+        observations exist. Progress is based on completed work units per stage
+        rather than fixed stage weights.
+        """
         with self._progress_lock:
             entry = self._progress.get(course_id)
             if entry is None or entry["status"] != "running":
                 return
-            active_weights = (
-                _REGENERATE_STAGE_WEIGHTS
-                if entry.get("mode") == "regenerate"
-                else _BUILD_STAGE_WEIGHTS
+            order = (
+                _REGENERATE_STAGE_ORDER if entry.get("mode") == "regenerate" else _BUILD_STAGE_ORDER
             )
-            if stage in active_weights:
+            if stage in order:
+                now_ts = time.monotonic()
+                done = max(0, int(completed))
+                total_units = max(0, int(total))
+                previous = entry["stages"].get(stage)
+                if previous is not None:
+                    # Never let a noisy callback move a stage backwards.
+                    done = max(done, int(previous["done"]))
+                    if int(previous["total"]) > 0:
+                        total_units = max(total_units, int(previous["total"]))
+                    if entry.get("current_stage") not in (None, stage):
+                        # The stage resumed after another stage ran (for example
+                        # the next batch); old timing samples would include the
+                        # off-stage gap and dilute its throughput.
+                        samples = []
+                    else:
+                        samples = list(previous.get("samples") or [])
+                else:
+                    samples = []
+                samples.append((now_ts, done))
                 entry["stages"][stage] = {
-                    "done": max(0, int(completed)),
-                    "total": max(0, int(total)),
+                    "done": done,
+                    "total": total_units,
                     "message": message,
+                    "samples": samples[-40:],
+                    "updated_ts": now_ts,
                 }
             entry["current_stage"] = stage
             if not entry.get("cancel_requested"):
                 entry["message"] = message
             entry["updated_at"] = utcnow()
         snapshot = self.snapshot(course_id)
-        if snapshot is None:
-            return
+        if snapshot is not None:
+            self._publish_progress(course_id, snapshot)
+
+    def _publish_progress(self, course_id: str, snapshot: dict[str, Any]) -> None:
+        """Persist live steps/message for the run and broadcast a progress frame."""
         run_id = self._run_ids.get(course_id)
         if run_id is not None and self._build_runs is not None:
             with suppress(Exception):
@@ -232,6 +257,29 @@ class BuildManager:
                 )
         if self._events is not None:
             self._events.publish("build.progress", snapshot, course_id=course_id)
+
+    def _record_build_counts(self, course_id: str, failed: int, skipped: int) -> None:
+        """Update cumulative failed/skipped item counts and publish a snapshot."""
+        changed = False
+        with self._progress_lock:
+            entry = self._progress.get(course_id)
+            if entry is None or entry["status"] != "running":
+                return
+            failed_count = max(0, int(failed))
+            skipped_count = max(0, int(skipped))
+            if (
+                int(entry.get("failed_items", 0)) != failed_count
+                or int(entry.get("skipped_items", 0)) != skipped_count
+            ):
+                entry["failed_items"] = failed_count
+                entry["skipped_items"] = skipped_count
+                entry["updated_at"] = utcnow()
+                changed = True
+        if not changed:
+            return
+        snapshot = self.snapshot(course_id)
+        if snapshot is not None:
+            self._publish_progress(course_id, snapshot)
 
     def _finish_build(
         self,
@@ -288,13 +336,17 @@ class BuildManager:
             stages = dict(entry["stages"])
             status = str(entry["status"])
             mode = str(entry.get("mode") or "build")
-            weights = _REGENERATE_STAGE_WEIGHTS if mode == "regenerate" else _BUILD_STAGE_WEIGHTS
+            order = _REGENERATE_STAGE_ORDER if mode == "regenerate" else _BUILD_STAGE_ORDER
             labels = _REGENERATE_STAGE_LABELS if mode == "regenerate" else _BUILD_STAGE_LABELS
-            percent = 0.0
+            current_stage = entry.get("current_stage")
+            work_done = 0
+            work_total = 0
+            all_totals_known = bool(order)
             steps: list[dict[str, Any]] = []
-            for key, weight in weights.items():
+            for key in order:
                 item = stages.get(key)
                 if item is None:
+                    all_totals_known = False
                     steps.append(
                         {
                             "key": key,
@@ -309,11 +361,26 @@ class BuildManager:
                     continue
                 done = int(item["done"])
                 total = int(item["total"])
-                fraction = min(1.0, max(0.0, done / total)) if total > 0 else (1.0 if done else 0.0)
-                percent += weight * fraction
-                if fraction >= 1.0:
+                if total > 0:
+                    fraction = min(1.0, max(0.0, done / total))
+                    work_done += min(max(0, done), total)
+                    work_total += total
+                    step_percent = round(100 * fraction)
+                else:
+                    # Unknown total: never fabricate work units for this stage.
+                    all_totals_known = False
+                    step_percent = 0
+                if status == "complete":
+                    # A confirmed complete run cannot leave a recorded stage
+                    # spinning because of a noisy/truncated final counter.
                     state = "complete"
-                elif fraction > 0 or entry.get("current_stage") == key:
+                elif total > 0 and done >= total:
+                    state = "complete"
+                elif status == "failed":
+                    state = "failed" if current_stage == key or done > 0 else "pending"
+                elif status == "cancelled":
+                    state = "cancelled" if current_stage == key or done > 0 else "pending"
+                elif done > 0 or current_stage == key:
                     state = "running"
                 else:
                     state = "pending"
@@ -323,21 +390,52 @@ class BuildManager:
                         "label": labels[key],
                         "done": done,
                         "total": total,
-                        "percent": round(100 * fraction),
+                        "percent": step_percent,
                         "state": state,
                         "message": str(item.get("message") or ""),
                     }
                 )
-            computed = 100 if status == "complete" else round(percent)
-            # Elapsed/ETA derive from the monotonic wall clock at start and
-            # finish; ETA is only meaningful once some progress exists.
+            total_work_known = all_totals_known and work_total > 0
+            # Keep progress monotonic within a run and reserve 100% for a
+            # confirmed complete status; cancelled/failed keep their last value.
+            floor = int(entry.get("progress_floor", 0))
+            if status == "complete":
+                computed = 100
+            elif total_work_known:
+                # Overall percent is completed work units / total work units;
+                # a running build is capped at 99 until completion is confirmed.
+                raw_percent = round(100 * work_done / work_total)
+                computed = min(99, max(floor, raw_percent))
+            else:
+                # Total work is unknown: do not derive a misleading ratio from
+                # the partial stages seen so far (that produced a 99% jump
+                # right after extraction finished and before other totals).
+                computed = min(99, max(0, floor))
+            if status == "running":
+                entry["progress_floor"] = computed
             started_ts = float(entry.get("started_ts") or time.time())
             finished_ts = entry.get("finished_ts")
-            end_ts = float(finished_ts) if finished_ts is not None else time.time()
-            elapsed_seconds = max(0, round(end_ts - started_ts))
+            now_ts = float(finished_ts) if finished_ts is not None else time.time()
+            elapsed_seconds = max(0, round(now_ts - started_ts))
+            current_item = stages.get(str(current_stage)) if current_stage else None
+            current_total = int(current_item["total"]) if current_item else 0
+            current_done = int(current_item["done"]) if current_item else 0
+            indeterminate = bool(status == "running" and not total_work_known)
             eta_seconds: int | None = None
-            if status == "running" and computed >= 5:
-                eta_seconds = max(0, round(elapsed_seconds * (100 - computed) / computed))
+            if status == "running" and current_item is not None and current_total > current_done:
+                samples = list(current_item.get("samples") or [])
+                # Need at least two observations with positive elapsed progress
+                # before estimating throughput/ETA.
+                if len(samples) >= 2:
+                    first_ts, first_done = samples[0]
+                    last_ts, last_done = samples[-1]
+                    elapsed_obs = float(last_ts) - float(first_ts)
+                    delta_done = int(last_done) - int(first_done)
+                    if elapsed_obs > 0 and delta_done > 0:
+                        rate = delta_done / elapsed_obs
+                        remaining = current_total - current_done
+                        if rate > 0 and remaining > 0:
+                            eta_seconds = max(1, round(remaining / rate))
             return {
                 "course_id": entry["course_id"],
                 "course_title": entry["course_title"],
@@ -345,10 +443,15 @@ class BuildManager:
                 "mode": mode,
                 "status": status,
                 "percent": computed,
+                "indeterminate": indeterminate,
+                "work_done": work_done,
+                "work_total": work_total,
                 "message": entry["message"],
                 "error": entry["error"],
                 "steps": steps,
-                "current_stage": entry.get("current_stage"),
+                "current_stage": current_stage,
+                "failed_items": int(entry.get("failed_items", 0)),
+                "skipped_items": int(entry.get("skipped_items", 0)),
                 "started_at": entry["started_at"],
                 "updated_at": entry["updated_at"],
                 "finished_at": entry["finished_at"],
@@ -399,6 +502,7 @@ class BuildManager:
                 # with its own model/thinking override.
                 run_llm = self._llm if self._llm is not None else self._new_llm(model, thinking)
                 run_builder = self._new_builder(run_llm)
+                progress = _BuildProgressReporter(self, course_id)
                 logger.info(
                     "build %s (%s) with overrides model=%s thinking=%s",
                     course_id,
@@ -410,9 +514,7 @@ class BuildManager:
                     logger.info("regenerate build %s started in background", course_id)
                     report = run_builder.regenerate(
                         course_id,
-                        progress=lambda stage, done, total, message: self._record_build_progress(
-                            course_id, stage, done, total, message
-                        ),
+                        progress=progress,
                         cancelled=cancel_event.is_set if cancel_event is not None else None,
                     )
                     self._finish_build(
@@ -430,17 +532,13 @@ class BuildManager:
                         course_id,
                         batch_size,
                         cancelled=(cancel_event.is_set if cancel_event is not None else None),
-                        progress=lambda stage, done, total, message: self._record_build_progress(
-                            course_id, stage, done, total, message
-                        ),
+                        progress=progress,
                     )
                 else:
                     logger.info("build %s started in background", course_id)
                     report = run_builder.build(
                         course_id,
-                        progress=lambda stage, done, total, message: self._record_build_progress(
-                            course_id, stage, done, total, message
-                        ),
+                        progress=progress,
                         cancelled=cancel_event.is_set if cancel_event is not None else None,
                     )
                 self._finish_build(
@@ -550,14 +648,20 @@ class BuildManager:
             if thread is not None and thread.is_alive() and event is not None:
                 event.set()
                 running = True
-        if running:
-            with self._progress_lock:
-                entry = self._progress.get(course_id)
-                if entry is not None and entry["status"] == "running":
-                    entry["cancel_requested"] = True
-                    entry["message"] = "Cancelling build..."
-                    entry["updated_at"] = utcnow()
-        return running
+        if not running:
+            return False
+        with self._progress_lock:
+            entry = self._progress.get(course_id)
+            if entry is not None and entry["status"] == "running":
+                entry["cancel_requested"] = True
+                entry["message"] = "Cancelling build..."
+                entry["updated_at"] = utcnow()
+        snapshot = self.snapshot(course_id)
+        if snapshot is not None:
+            # All connected tabs must see cancelling promptly without waiting
+            # for the worker's next progress callback or checkpoint.
+            self._publish_progress(course_id, snapshot)
+        return True
 
     def active_builds(self) -> list[dict[str, Any]]:
         """Running builds plus recently completed/failed ones for the global dock."""
@@ -578,3 +682,25 @@ class BuildManager:
                 ):
                     selected.append(cid)
         return [snap for cid in selected if (snap := self.snapshot(cid)) is not None]
+
+
+class _BuildProgressReporter:
+    """Callable progress sink that also forwards failed/skipped item counts.
+
+    ``CourseBuilder`` only needs the four-argument callable contract, but checks
+    for a ``report_counts`` attribute so this manager can receive cumulative
+    unique failed/skipped counts without changing the public callback signature.
+    """
+
+    def __init__(self, manager: BuildManager, course_id: str) -> None:
+        """Bind a reporter to one course's active build."""
+        self._manager = manager
+        self._course_id = course_id
+
+    def __call__(self, stage: str, completed: int, total: int, message: str) -> None:
+        """Forward one stage progress observation to the manager."""
+        self._manager._record_build_progress(self._course_id, stage, completed, total, message)
+
+    def report_counts(self, failed: int, skipped: int) -> None:
+        """Forward cumulative failed/skipped item counts to the manager."""
+        self._manager._record_build_counts(self._course_id, failed, skipped)

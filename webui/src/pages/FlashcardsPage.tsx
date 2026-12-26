@@ -30,6 +30,7 @@ import {
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
+import { hasOpenOverlay } from "../components/ShortcutHelp";
 import { EASE_OUT_EXPO, SlidingPill } from "../components/motion";
 import { EmptyState, ErrorBanner, ProgressBar, Skeleton, Spinner } from "../components/ui";
 import type { Flashcard, ReviewState } from "../types";
@@ -66,7 +67,7 @@ const RATING_META: Record<
   0: { label: "Again", key: "1", hint: "Missed it", tint: "tint-rose" },
   1: { label: "Hard", key: "2", hint: "Struggled", tint: "tint-amber" },
   2: { label: "Good", key: "3", hint: "Got it", tint: "tint-green" },
-  3: { label: "Easy", key: "4", hint: "Instant", tint: "tint-indigo" },
+  3: { label: "Easy", key: "4", hint: "Instant", tint: "tint-green" },
 };
 
 /** Fresh per-pass tally of ratings. */
@@ -156,14 +157,36 @@ function KeyboardHints() {
   );
 }
 
-export default function FlashcardsPage() {
-  const { courseId = "" } = useParams();
+export interface FlashcardsPageProps {
+  /** Course id override when embedded in the unified Practice tab. */
+  courseId?: string;
+  /** Initial topic scope passed from the reader/More link. */
+  initialTopicId?: string | null;
+  /** Hide the standalone Back to course link when embedded. */
+  embedded?: boolean;
+  /**
+   * Optional controlled topic-scope callback used by the embedded Practice
+   * tab so the chosen deck topic survives Quiz/Flashcards remounts.
+   */
+  onTopicChange?: (topicId: string | null) => void;
+}
+
+export default function FlashcardsPage({
+  courseId: courseIdProp,
+  initialTopicId = null,
+  embedded = false,
+  onTopicChange,
+}: FlashcardsPageProps = {}) {
+  const params = useParams();
+  const courseId = courseIdProp || params.courseId || "";
   const [searchParams, setSearchParams] = useSearchParams();
-  const requestedTopic = searchParams.get("topic");
+  const requestedTopic = embedded ? initialTopicId : searchParams.get("topic");
   const requestedTopicRef = useRef<string | null>(requestedTopic);
+  const onTopicChangeRef = useRef(onTopicChange);
   useEffect(() => {
     requestedTopicRef.current = requestedTopic;
-  }, [requestedTopic]);
+    onTopicChangeRef.current = onTopicChange;
+  }, [requestedTopic, onTopicChange]);
   // `null` means reduced motion is unavailable; treat it as "do not reduce".
   const reduceMotion = useReducedMotion() === true;
   const [courseTitle, setCourseTitle] = useState("");
@@ -192,7 +215,7 @@ export default function FlashcardsPage() {
         api.getCourse(courseId),
         api.getFlashcards(courseId),
       ]);
-      // A topic-scoped link from the reader (?topic=<id>) seeds the deck filter.
+      // A topic-scoped link from the reader seeds the deck filter.
       const wantedTopic = requestedTopicRef.current;
       const initialTopic =
         wantedTopic && deck.cards.some((card) => topicKeyOf(card) === wantedTopic)
@@ -202,6 +225,8 @@ export default function FlashcardsPage() {
       setCards(deck.cards);
       setFilterMode("all");
       setTopicKey(initialTopic);
+      // Keep an embedded parent in sync when the requested topic was absent.
+      onTopicChangeRef.current?.(initialTopic === "all" ? null : initialTopic);
       setShuffle(false);
       setQueue(buildQueue(deck.cards, "all", initialTopic, false));
       setCursor(0);
@@ -228,12 +253,23 @@ export default function FlashcardsPage() {
     [cards],
   );
 
-  const totalCount = cards?.length ?? 0;
-  const needsReviewCount = useMemo(
-    () => (cards ?? []).filter(isNeedsReview).length,
-    [cards],
+  // Header/filter counts always reflect the selected topic scope, never the
+  // whole deck while a topic filter is active.
+  const scopedCards = useMemo(
+    () =>
+      (cards ?? []).filter((card) => {
+        if (topicKey === "all") return true;
+        if (topicKey !== "all") return topicKeyOf(card) === topicKey;
+        return true;
+      }),
+    [cards, topicKey],
   );
-  const unseenCount = useMemo(() => (cards ?? []).filter(isUnseen).length, [cards]);
+  const totalCount = scopedCards.length;
+  const needsReviewCount = useMemo(
+    () => scopedCards.filter(isNeedsReview).length,
+    [scopedCards],
+  );
+  const unseenCount = useMemo(() => scopedCards.filter(isUnseen).length, [scopedCards]);
 
   const topicOptions = useMemo(() => {
     const options = new Map<string, string>();
@@ -246,11 +282,8 @@ export default function FlashcardsPage() {
 
   // Cards rated Again/Hard inside the active topic scope; drives "Review missed".
   const selectionReviewCount = useMemo(
-    () =>
-      (cards ?? []).filter(
-        (card) => (topicKey === "all" || topicKeyOf(card) === topicKey) && isNeedsReview(card),
-      ).length,
-    [cards, topicKey],
+    () => scopedCards.filter(isNeedsReview).length,
+    [scopedCards],
   );
 
   const currentCard = cursor < queue.length ? (cardById.get(queue[cursor]) ?? null) : null;
@@ -273,18 +306,20 @@ export default function FlashcardsPage() {
   /** Reset the pass (and optionally filter/topic/shuffle) from the live deck. */
   function restartWith(nextFilter: FilterMode, nextTopic: string, nextShuffle: boolean) {
     if (!cards) return;
-    // Keep ?topic= in sync without refetching or resetting on URL updates.
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (nextTopic === "all") next.delete("topic");
-        else next.set("topic", nextTopic);
-        return next;
-      },
-      { replace: true },
-    );
+    if (!embedded) {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (nextTopic === "all") next.delete("topic");
+          else next.set("topic", nextTopic);
+          return next;
+        },
+        { replace: true },
+      );
+    }
     setFilterMode(nextFilter);
     setTopicKey(nextTopic);
+    onTopicChangeRef.current?.(nextTopic === "all" ? null : nextTopic);
     setShuffle(nextShuffle);
     setQueue(buildQueue(cards, nextFilter, nextTopic, nextShuffle));
     setCursor(0);
@@ -346,6 +381,8 @@ export default function FlashcardsPage() {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      // Overlays own the keyboard; never flip or rate a card underneath them.
+      if (hasOpenOverlay()) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (target) {
         const tag = target.tagName;
@@ -380,7 +417,7 @@ export default function FlashcardsPage() {
   if (loading) {
     return (
       <div className="mx-auto max-w-3xl space-y-6" aria-busy="true">
-        <BackToCourse courseId={courseId} />
+        {embedded ? null : <BackToCourse courseId={courseId} />}
         <div className="space-y-2">
           <Skeleton className="h-3 w-20" />
           <Skeleton className="h-8 w-2/3" />
@@ -405,7 +442,7 @@ export default function FlashcardsPage() {
   if (error) {
     return (
       <div className="mx-auto max-w-3xl space-y-6">
-        <BackToCourse courseId={courseId} />
+        {embedded ? null : <BackToCourse courseId={courseId} />}
         <ErrorBanner message={error} />
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className="btn-primary" onClick={() => void load()}>
@@ -420,14 +457,16 @@ export default function FlashcardsPage() {
   if (!cards || cards.length === 0) {
     return (
       <div className="mx-auto max-w-3xl space-y-6">
-        <BackToCourse courseId={courseId} />
+        {embedded ? null : <BackToCourse courseId={courseId} />}
         <EmptyState
           title="No flashcards yet"
           hint="Flashcards are generated from the course's note key points, sections, and quiz questions. Build the course first, then come back to study."
           action={
-            <Link to={`/courses/${courseId}`} className="btn-primary">
-              Back to course
-            </Link>
+            embedded ? undefined : (
+              <Link to={`/courses/${courseId}`} className="btn-primary">
+                Back to course
+              </Link>
+            )
           }
         />
       </div>
@@ -436,15 +475,20 @@ export default function FlashcardsPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
-      <BackToCourse courseId={courseId} />
+      {embedded ? null : <BackToCourse courseId={courseId} />}
 
       <header>
-        <h1 className="text-ink mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
-          {courseTitle || "Course"}
-        </h1>
-        <p className="text-muted mt-1.5 text-sm">
+        {embedded ? (
+          <h2 className="text-ink text-lg font-semibold">Flashcards</h2>
+        ) : (
+          <h1 className="text-ink mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
+            {courseTitle || "Course"}
+          </h1>
+        )}
+        <p className="text-muted mt-1 text-xs">
           {totalCount} card{totalCount === 1 ? "" : "s"} · {needsReviewCount} needs review ·{" "}
           {unseenCount} unseen
+          {topicKey !== "all" && topicLabel ? ` · ${topicLabel}` : ""}
         </p>
       </header>
 
@@ -549,7 +593,7 @@ export default function FlashcardsPage() {
 
       {queue.length === 0 ? (
         <section className="panel px-6 py-10 text-center sm:py-12" aria-live="polite">
-          <span className="tint-indigo mx-auto flex h-12 w-12 items-center justify-center rounded-full border">
+          <span className="tint-neutral mx-auto flex h-12 w-12 items-center justify-center rounded-full border">
             <Layers className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
           </span>
           <p className="eyebrow mt-4">Empty filter</p>
@@ -578,9 +622,11 @@ export default function FlashcardsPage() {
                 Reset filters
               </button>
             ) : null}
-            <Link to={`/courses/${courseId}`} className="btn-ghost">
-              Back to course
-            </Link>
+            {embedded ? null : (
+              <Link to={`/courses/${courseId}`} className="btn-ghost">
+                Back to course
+              </Link>
+            )}
           </div>
         </section>
       ) : queueFinished ? (
@@ -642,9 +688,11 @@ export default function FlashcardsPage() {
                 Reset filters
               </button>
             ) : null}
-            <Link to={`/courses/${courseId}`} className="btn-ghost">
-              Back to course
-            </Link>
+            {embedded ? null : (
+              <Link to={`/courses/${courseId}`} className="btn-ghost">
+                Back to course
+              </Link>
+            )}
           </div>
         </section>
       ) : (
@@ -662,13 +710,13 @@ export default function FlashcardsPage() {
                 className="space-y-4"
               >
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="chip tint-indigo">
+                  <span className="chip tint-neutral">
                     <Layers className="h-3 w-3" strokeWidth={1.9} aria-hidden="true" />
                     {currentCard.topic_title || "General"}
                   </span>
                   <span
                     className={`chip ${
-                      currentCard.source === "question" ? "tint-violet" : "tint-sky"
+                      "tint-neutral"
                     }`}
                   >
                     {currentCard.source === "question" ? "Question" : "Note"}

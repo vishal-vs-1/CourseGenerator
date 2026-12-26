@@ -69,7 +69,10 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     rows: [
       { keys: ["←", "→"], description: "Previous or next question" },
       { keys: ["1", "–", "9"], description: "Pick an answer option" },
-      { keys: ["Enter"], description: "Next question, or submit on the last question" },
+      {
+        keys: ["Enter"],
+        description: "Next question, or open the submit summary on the last question",
+      },
     ],
   },
 ];
@@ -112,6 +115,26 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   // Strict `=== true` keeps the helper boolean even in DOMs (jsdom) where
   // isContentEditable is undefined instead of false on ordinary elements.
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable === true;
+}
+
+/**
+ * Report whether any keyboard-owning overlay (dialog, menu, or aria-modal
+ * surface) is currently mounted in the document or supplied root.
+ *
+ * Page-level single-key shortcuts call this before acting so keys pressed while
+ * ShortcutHelp, a confirmation modal, or an overflow menu is open never leak
+ * through to the quiz or flashcard handlers underneath.
+ *
+ * Args:
+ *   root: Optional DOM subtree to inspect (defaults to the whole document).
+ *
+ * Returns:
+ *   True when at least one dialog, menu, or aria-modal element is present.
+ */
+export function hasOpenOverlay(root?: ParentNode | null): boolean {
+  const scope = root ?? (typeof document === "undefined" ? null : document);
+  if (!scope) return false;
+  return scope.querySelector('[role="dialog"], [role="menu"], [aria-modal="true"]') !== null;
 }
 
 /**
@@ -279,11 +302,12 @@ export function ShortcutHelp({ open, onClose }: ShortcutHelpProps) {
         </div>
 
         {/* Quiz navigation lives on the session page's bottom bar; call out the
-            navigator dots here so learners discover direct jumps too. */}
+            numbered navigator buttons here so learners discover direct jumps too. */}
         <p className="text-muted border-line mt-4 border-t pt-3 text-xs leading-relaxed">
           <span className="text-ink2 font-medium">Quiz navigator:</span> on a quiz, use{" "}
           <span className="kbd">←</span> <span className="kbd">→</span> to move between
-          questions, or select a dot in the navigator under the question to jump straight to it.
+          questions, or select a numbered question button in the navigator to jump straight
+          to it.
         </p>
       </div>
     </AnimatedModal>

@@ -7,6 +7,8 @@ import {
   activeBuildStepLabel,
   buildElapsedSeconds,
   buildEtaSeconds,
+  formatBuildItemCounts,
+  formatBuildPercent,
   formatMmSs,
   notesBuildActivityKey,
   shouldReloadNotesDuringBuild,
@@ -66,6 +68,15 @@ function makeTopic(id: string, hasNote: boolean): TopicSummary {
     topic_quiz_latest_score: null,
     topic_quiz_count: 0,
     manually_completed: false,
+    reading_status: "not_started",
+    coverage_pct: null,
+    wrong_count: 0,
+    read: false,
+    completed_at: null,
+    first_viewed_at: null,
+    last_viewed_at: null,
+    last_practiced_at: null,
+    weak: false,
   };
 }
 
@@ -146,6 +157,36 @@ describe("buildElapsedSeconds / buildEtaSeconds", () => {
       finished_at: "2026-12-24T10:02:05Z",
     });
     expect(buildElapsedSeconds(progress, Date.parse("2030-01-01T00:00:00Z"))).toBe(125);
+  });
+});
+
+describe("formatBuildPercent / formatBuildItemCounts", () => {
+  it("shows Working… for indeterminate builds instead of a fake percent", () => {
+    expect(formatBuildPercent(makeProgress({ indeterminate: true, percent: 0 }))).toBe(
+      "Working…",
+    );
+    expect(formatBuildPercent(makeProgress({ indeterminate: false, percent: 42 }))).toBe("42%");
+    expect(formatBuildPercent(null)).toBe("0%");
+  });
+
+  it("clamps and rounds finite percentages", () => {
+    expect(formatBuildPercent(makeProgress({ percent: 123.4 }))).toBe("100%");
+    expect(formatBuildPercent(makeProgress({ percent: -3 }))).toBe("0%");
+    expect(formatBuildPercent(makeProgress({ percent: Number.NaN }))).toBe("0%");
+  });
+
+  it("shows failed and skipped counts separately only when positive", () => {
+    expect(
+      formatBuildItemCounts(makeProgress({ failed_items: 2, skipped_items: 1 })),
+    ).toBe("failed 2 · skipped 1");
+    expect(formatBuildItemCounts(makeProgress({ failed_items: 3, skipped_items: 0 }))).toBe(
+      "failed 3",
+    );
+    expect(formatBuildItemCounts(makeProgress({ failed_items: 0, skipped_items: 4 }))).toBe(
+      "skipped 4",
+    );
+    expect(formatBuildItemCounts(makeProgress({ failed_items: 0, skipped_items: 0 }))).toBeNull();
+    expect(formatBuildItemCounts(null)).toBeNull();
   });
 });
 

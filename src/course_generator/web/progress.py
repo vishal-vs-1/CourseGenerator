@@ -1,9 +1,15 @@
 """Learner progress, mastery, and generation-freshness calculations.
 
-Derives per-topic mastery status, scope-aware course learning stats, practice-
-session history, dashboard summaries, and prompt-version staleness from
+Derives per-topic reading/practice state, scope-aware course learning stats,
+practice-session history, dashboard summaries, and prompt-version staleness from
 repository rows. Pure read-side calculations used by course list/detail and
 progress endpoints.
+
+Four independent measurements are kept separate:
+- Reading: topics manually marked read / total topics.
+- Coverage: unique attempted questions / total questions.
+- Accuracy: latest-correct answers / attempted questions (unseen never lowers it).
+- Mastery: currently mastered questions / total questions.
 
 Boundaries:
 - No writes, caching, or HTTP concerns.
@@ -29,6 +35,12 @@ COURSE_LEARNING_STAT_FIELDS: tuple[str, ...] = (
     "questions_seen",
     "questions_missed",
     "mastery_pct",
+    "read_topics",
+    "mastered_topics",
+    "reading_pct",
+    "coverage_pct",
+    "accuracy_pct",
+    "weak_topic_count",
     "full_quiz_best_score",
     "full_quiz_latest_score",
     "full_quiz_count",
@@ -46,14 +58,21 @@ COURSE_LEARNING_STAT_FIELDS: tuple[str, ...] = (
 # Words per minute assumed when estimating remaining note reading time.
 _WORDS_PER_READ_MINUTE = 200
 
-# (topics, questions, per-topic progress, course status, mastery map).
-TopicStatusData = tuple[
-    list[Any],
-    list[Any],
-    dict[str, dict[str, Any]],
-    str,
-    dict[str, tuple[bool, int]],
-]
+# Submitted history shown on progress/detail payloads; unsubmitted drafts with
+# progress are always kept so an active draft is never hidden behind the cap.
+_SESSION_HISTORY_LIMIT = 12
+
+# Scope kinds accepted from persisted session history.
+_SCOPE_KINDS = {
+    "full_course",
+    "mixed_sample",
+    "multi_topic",
+    "single_topic",
+    "missed",
+    "unseen",
+    "retry",
+    "due",
+}
 
 
 def classify_session_scope(
@@ -61,18 +80,28 @@ def classify_session_scope(
     valid_question_ids: Sequence[str],
     question_count: int,
     topic_titles: Mapping[str, str],
+    *,
+    persisted_kind: str | None = None,
+    persisted_label: str | None = None,
+    persisted_bank_size: int | None = None,
 ) -> dict[str, Any]:
     """Classify a session's progress scope from parsed ``scope_json``.
 
     Explicit retry ids win, then pool modes (missed/unseen/legacy due), then
     topic scopes, and finally all-topic sessions split into full-course vs
     mixed-sample by whether the session covered the entire question bank.
+    Sessions created after migration 026 carry persisted ``scope_kind`` /
+    ``scope_label`` / ``question_bank_size`` so later bank additions cannot
+    reclassify history.
 
     Args:
         scope: Parsed ``scope_json`` mapping (``None``/malformed treated as {}).
         valid_question_ids: Session question ids that still exist in the bank.
         question_count: Total number of questions in the course bank.
         topic_titles: Mapping of existing course topic id -> title.
+        persisted_kind: Frozen scope kind recorded at creation, when present.
+        persisted_label: Frozen scope label recorded at creation, when present.
+        persisted_bank_size: Frozen question-bank size at creation, when present.
 
     Returns:
         Dict with ``scope_kind``, ``scope_label``, ``topic_ids``, and ``mode``
@@ -89,128 +118,221 @@ def classify_session_scope(
             topic_id = str(raw_topic)
             if topic_id not in normalized_topics:
                 normalized_topics.append(topic_id)
-    effective_topics = [tid for tid in normalized_topics if tid in existing_ids]
+    visible_topics = [tid for tid in normalized_topics if tid in existing_ids]
+    effective_topics = list(visible_topics)
     if existing_ids and set(effective_topics) == existing_ids:
         # Selecting every topic is equivalent to no topic filter.
         effective_topics = []
     raw_requested = data.get("question_ids")
+    total = len(valid_question_ids)
+
+    # Compute the live classification first as a fallback for legacy rows.
     if isinstance(raw_requested, (list, tuple)) and raw_requested:
-        return {
+        result = {
             "scope_kind": "retry",
             "scope_label": "Retry missed",
             "topic_ids": [],
             "mode": mode,
         }
-    if mode == "missed":
-        return {
+    elif mode == "missed":
+        result = {
             "scope_kind": "missed",
             "scope_label": "Missed practice",
             "topic_ids": effective_topics,
             "mode": mode,
         }
-    if mode == "unseen":
-        return {
+    elif mode == "unseen":
+        result = {
             "scope_kind": "unseen",
             "scope_label": "Unseen practice",
             "topic_ids": effective_topics,
             "mode": mode,
         }
-    if mode == "due":
-        return {
+    elif mode == "due":
+        result = {
             "scope_kind": "due",
             "scope_label": "Review practice",
             "topic_ids": effective_topics,
             "mode": mode,
         }
-    if len(effective_topics) == 1:
+    elif len(effective_topics) == 1:
         topic_id = effective_topics[0]
-        return {
+        result = {
             "scope_kind": "single_topic",
             "scope_label": f"Topic: {topic_titles[topic_id]}",
             "topic_ids": effective_topics,
             "mode": mode,
         }
-    if len(effective_topics) > 1:
-        return {
+    elif len(effective_topics) > 1:
+        result = {
             "scope_kind": "multi_topic",
             "scope_label": f"{len(effective_topics)} topics",
             "topic_ids": effective_topics,
             "mode": mode,
         }
-    total = len(valid_question_ids)
-    if question_count > 0 and total == question_count:
-        return {
-            "scope_kind": "full_course",
-            "scope_label": "Full course",
-            "topic_ids": [],
-            "mode": mode,
-        }
+    else:
+        bank_size = (
+            int(persisted_bank_size)
+            if persisted_bank_size is not None and int(persisted_bank_size) > 0
+            else question_count
+        )
+        if bank_size > 0 and total == bank_size:
+            result = {
+                "scope_kind": "full_course",
+                "scope_label": "Full course",
+                "topic_ids": [],
+                "mode": mode,
+            }
+        else:
+            result = {
+                "scope_kind": "mixed_sample",
+                "scope_label": f"{total}-question practice",
+                "topic_ids": [],
+                "mode": mode,
+            }
+
+    # Persisted classification wins over current bank/topic titles once present.
+    if persisted_kind in _SCOPE_KINDS:
+        result["scope_kind"] = persisted_kind
+        if persisted_label:
+            result["scope_label"] = persisted_label
+        if persisted_kind in {"full_course", "mixed_sample", "retry"}:
+            result["topic_ids"] = []
+        elif persisted_kind in {"single_topic", "multi_topic"}:
+            # Keep the historical topic scope when topics were deleted/merged;
+            # a sole surviving topic must not collapse a persisted single-topic
+            # session back into an empty topic list.
+            preserved = visible_topics or normalized_topics
+            if persisted_kind == "single_topic":
+                preserved = preserved[:1]
+            result["topic_ids"] = preserved
+            if persisted_kind == "single_topic" and not persisted_label and preserved:
+                title = topic_titles.get(preserved[0], "Deleted topic")
+                result["scope_label"] = f"Topic: {title}"
+    return result
+
+
+def _accuracy_pct(mastered: int, seen: int) -> int | None:
+    """Latest-correct percentage out of attempted questions (None if unseen)."""
+    return round(100 * mastered / seen) if seen else None
+
+
+def _course_metrics(
+    progress_by_topic: Mapping[str, Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Course-level reading and weak-topic metrics.
+
+    Coverage/accuracy live in ``_learning_totals`` so unassigned questions on
+    the bank are included consistently with questions_seen/mastered/count.
+    """
+    topic_count = len(progress_by_topic)
+    read_topics = sum(1 for item in progress_by_topic.values() if item.get("read"))
+    mastered_topics = sum(
+        1
+        for item in progress_by_topic.values()
+        if int(item.get("total", 0)) > 0 and item.get("mastered") == item.get("total")
+    )
+    weak_topic_count = sum(1 for item in progress_by_topic.values() if item.get("weak"))
     return {
-        "scope_kind": "mixed_sample",
-        "scope_label": f"{total}-question practice",
-        "topic_ids": [],
-        "mode": mode,
+        "read_topics": read_topics,
+        "mastered_topics": mastered_topics,
+        "weak_topic_count": weak_topic_count,
+        "reading_pct": round(100 * read_topics / topic_count) if topic_count else 0,
     }
 
 
 def topic_status_data(
     container: AppContainer,
     course_id: str,
-) -> TopicStatusData:
+) -> tuple[
+    list[Any],
+    list[Any],
+    dict[str, dict[str, Any]],
+    str,
+    dict[str, tuple[bool, int]],
+]:
     """Topics, questions, per-topic progress, course status, and mastery map.
 
-    Opening a topic (recorded in ``topic_views``) marks it and its course as
-    Started. A topic is Complete once every question in it was answered
-    correctly on the latest attempt (100%) or the learner manually marks it
-    complete; the course is complete when every topic is complete. Manual
-    completion never changes accuracy or mastery counts.
+    Reading completion is manual (``topic_completions`` / Mark as read) and is
+    independent from quiz mastery. Opening a topic records first/last-viewed
+    timestamps and a "reading" state but does not make the course in-progress;
+    only reading completion or answering questions does. Topic accuracy divides
+    by attempted questions, so unseen questions never lower it. A topic is weak
+    only with at least one currently missed question and attempted accuracy
+    below the configured threshold.
     """
     topics = container.course_topics.course_topics(course_id)
     question_list = container.questions.list_for_course(course_id)
-    mastery = container.questions.mastery_for_course(course_id)
-    viewed_topic_ids = container.course_topics.viewed_topic_ids(course_id)
-    completed_topic_ids = container.course_topics.completed_topic_ids(course_id)
+    detail_map = container.questions.mastery_details_for_course(course_id)
+    mastery = {
+        qid: (bool(item["last_correct"]), int(item["times_seen"]))
+        for qid, item in detail_map.items()
+    }
+    view_stamps = container.course_topics.view_timestamps(course_id)
+    completion_stamps = container.course_topics.completion_timestamps(course_id)
+    threshold = float(getattr(container.settings, "weak_topic_accuracy_pct", 90.0))
     by_topic: dict[str | None, list[Any]] = {}
     for question in question_list:
         by_topic.setdefault(question.topic_id, []).append(question)
     progress_by_topic: dict[str, dict[str, Any]] = {}
     any_started = False
-    all_complete = bool(topics)
+    all_read = bool(topics)
     for topic in topics:
         topic_questions = by_topic.get(topic.id, [])
         total = len(topic_questions)
         seen = 0
         mastered = 0
+        wrong_attempts = 0
+        practiced_stamps: list[str] = []
         for question in topic_questions:
-            last_ok, times_seen = mastery.get(question.id, (False, 0))
+            details = detail_map.get(question.id)
+            if details is None:
+                continue
+            times_seen = int(details["times_seen"])
+            wrong_attempts += int(details["wrong"])
             if times_seen > 0:
                 seen += 1
-                if last_ok:
+                if bool(details["last_correct"]):
                     mastered += 1
-        viewed = topic.id in viewed_topic_ids
-        manually_completed = topic.id in completed_topic_ids
-        if viewed or seen > 0 or manually_completed:
-            any_started = True
-        accuracy = round(100 * mastered / total) if total and seen > 0 else None
-        quiz_complete = total > 0 and mastered == total
-        if quiz_complete or manually_completed:
+                if details.get("last_seen_at"):
+                    practiced_stamps.append(str(details["last_seen_at"]))
+        first_viewed, last_viewed = view_stamps.get(topic.id, (None, None))
+        viewed = first_viewed is not None
+        read = topic.id in completion_stamps
+        completed_at = completion_stamps.get(topic.id)
+        last_practiced_at = max(practiced_stamps) if practiced_stamps else None
+        missed = seen - mastered
+        accuracy = _accuracy_pct(mastered, seen)
+        reading_status = "read" if read else ("reading" if viewed else "not_started")
+        if read:
             status = "complete"
-        elif viewed or seen > 0:
+            any_started = True
+        elif seen > 0:
             status = "started"
+            any_started = True
         else:
             status = "not_started"
-        if status != "complete":
-            all_complete = False
+        if not read:
+            all_read = False
         progress_by_topic[topic.id] = {
             "status": status,
+            "reading_status": reading_status,
             "accuracy": accuracy,
+            "coverage_pct": round(100 * seen / total) if total else None,
             "answered": seen,
             "total": total,
             "mastered": mastered,
-            "missed": seen - mastered,
-            "manually_completed": manually_completed,
+            "missed": missed,
+            "wrong_count": wrong_attempts,
+            "manually_completed": read,
+            "read": read,
+            "completed_at": completed_at,
+            "first_viewed_at": first_viewed,
+            "last_viewed_at": last_viewed,
+            "last_practiced_at": last_practiced_at,
+            "weak": bool(seen > 0 and missed > 0 and accuracy is not None and accuracy < threshold),
         }
-    if all_complete:
+    if all_read:
         course_status = "complete"
     elif any_started:
         course_status = "started"
@@ -229,11 +351,34 @@ def topic_statuses(
     return topics, progress_by_topic, course_status
 
 
+def fully_mastered_topic_ids(container: AppContainer, course_id: str) -> set[str]:
+    """Topic ids whose every question is correct on the latest attempt.
+
+    Topics without questions are excluded, and manual reading completion never
+    contributes.
+    """
+    topics = container.course_topics.course_topics(course_id)
+    questions = container.questions.list_for_course(course_id)
+    mastery = container.questions.mastery_for_course(course_id)
+    by_topic: dict[str | None, list[Any]] = {}
+    for question in questions:
+        by_topic.setdefault(question.topic_id, []).append(question)
+    result: set[str] = set()
+    for topic in topics:
+        items = by_topic.get(topic.id, [])
+        if items and all(
+            mastery.get(question.id, (False, 0))[1] > 0 and mastery.get(question.id, (False, 0))[0]
+            for question in items
+        ):
+            result.add(topic.id)
+    return result
+
+
 def _learning_totals(
     question_list: Sequence[Any],
     mastery: Mapping[str, tuple[bool, int]],
 ) -> dict[str, Any]:
-    """Course-wide latest-attempt mastery counts and percentage.
+    """Course-wide latest-attempt mastery counts and percentages.
 
     Args:
         question_list: All existing questions in the course bank.
@@ -241,7 +386,7 @@ def _learning_totals(
 
     Returns:
         Course learning fields: question_count, questions_mastered,
-        questions_seen, questions_missed, and mastery_pct.
+        questions_seen, questions_missed, mastery_pct, coverage_pct, accuracy_pct.
     """
     question_count = len(question_list)
     seen = 0
@@ -258,6 +403,8 @@ def _learning_totals(
         "questions_seen": seen,
         "questions_missed": seen - mastered,
         "mastery_pct": round(100 * mastered / question_count) if question_count else None,
+        "coverage_pct": round(100 * seen / question_count) if question_count else None,
+        "accuracy_pct": _accuracy_pct(mastered, seen),
     }
 
 
@@ -331,8 +478,8 @@ def _record_session_score(
 ) -> None:
     """Bucket one submitted score into its scope-aware aggregate.
 
-    Rows arrive newest-first, so the first single-topic score recorded for a
-    topic is its latest score.
+    Rows arrive newest-submission-first, so the first single-topic score
+    recorded for a topic is its latest score.
     """
     kind = scope["scope_kind"]
     if kind == "full_course":
@@ -340,7 +487,12 @@ def _record_session_score(
     elif kind == "mixed_sample":
         mixed_scores.append(score)
     elif kind == "single_topic":
-        topic_id = scope["topic_ids"][0]
+        topic_ids = scope.get("topic_ids") or []
+        if not topic_ids:
+            # Historical rows may carry a persisted single-topic kind without a
+            # surviving topic id; keep the session counted but avoid crashing.
+            return
+        topic_id = topic_ids[0]
         bucket = topic_quiz.get(topic_id)
         if bucket is None:
             topic_quiz[topic_id] = {
@@ -363,27 +515,25 @@ def _session_analytics(
 ) -> dict[str, Any]:
     """Aggregate scope-aware quiz stats and optional session history.
 
-    ``container.sessions.list_for_course`` returns newest-first rows, so the
-    first submitted score seen for a scope (or topic) is that scope's latest.
+    Submitted rows are ordered by submission timestamp (falling back to
+    creation time) newest-first so "latest score" is truly the most recently
+    submitted attempt even when an older draft is submitted after a newer quiz.
     Aggregates always cover every session, even when history is later sliced.
     Submitted sessions carrying a result snapshot are scored from that
     snapshot; legacy rows fall back to grading stored answers against current
-    bank questions.
-
-    Args:
-        container: App dependency container.
-        course_id: Course whose sessions are aggregated.
-        question_list: Existing bank questions used for validity and grading.
-        topic_titles: Existing course topic id -> title mapping.
-        include_history: Whether to build the per-session history entries.
-
-    Returns:
-        Dict with ``session_stats``, ``topic_quiz`` mapping, ``history``, and
-        ``last_studied_at``.
+    bank questions. Persisted scope classification is honored when present.
     """
     question_by_id = {question.id: question for question in question_list}
     question_count = len(question_list)
     rows = container.sessions.list_for_course(course_id)
+    rows.sort(
+        key=lambda row: str(
+            row["submitted_at"]
+            if bool(row["submitted"]) and row.get("submitted_at")
+            else (row.get("created_at") or "")
+        ),
+        reverse=True,
+    )
     full_scores: list[int] = []
     mixed_scores: list[int] = []
     topic_quiz: dict[str, dict[str, Any]] = {}
@@ -406,16 +556,23 @@ def _session_analytics(
         if not include_history and not submitted:
             continue
         snapshot = _snapshot_results(container, row) if submitted else []
+        persisted_bank = (
+            int(row["question_bank_size"]) if row.get("question_bank_size") is not None else None
+        )
         score: int | None = None
         answered = 0
         if submitted and snapshot:
             qids, correct, answered = _snapshot_metrics(
                 snapshot, row["question_ids"], row["answers"]
             )
-            # The snapshot's question count preserves the session's original
-            # denominator/scope when bank questions are later deleted.
             scope = classify_session_scope(
-                row["scope"], qids, max(question_count, len(qids)), topic_titles
+                row["scope"],
+                qids,
+                max(question_count, len(qids)),
+                topic_titles,
+                persisted_kind=row.get("scope_kind"),
+                persisted_label=row.get("scope_label"),
+                persisted_bank_size=persisted_bank,
             )
             if qids:
                 score = round(100 * correct / len(qids))
@@ -423,7 +580,15 @@ def _session_analytics(
                 _record_session_score(scope, score, full_scores, mixed_scores, topic_quiz)
         else:
             qids = [qid for qid in row["question_ids"] if qid in question_by_id]
-            scope = classify_session_scope(row["scope"], qids, question_count, topic_titles)
+            scope = classify_session_scope(
+                row["scope"],
+                qids,
+                question_count,
+                topic_titles,
+                persisted_kind=row.get("scope_kind"),
+                persisted_label=row.get("scope_label"),
+                persisted_bank_size=persisted_bank,
+            )
             if submitted and qids:
                 answers = row["answers"]
                 correct = sum(
@@ -457,6 +622,7 @@ def _session_analytics(
                 "scope_label": scope["scope_label"],
                 "topic_ids": list(scope["topic_ids"]),
                 "mode": scope["mode"],
+                "timer_expires_at": row.get("timer_expires_at"),
             }
         )
     full_best = max(full_scores) if full_scores else None
@@ -497,17 +663,20 @@ def _remaining_read_minutes(
     container: AppContainer,
     course_id: str,
     progress_by_topic: Mapping[str, Mapping[str, Any]],
+    notes_by_topic: Mapping[str, Any] | None = None,
 ) -> int:
-    """Estimated reading minutes left in notes of incomplete topics.
+    """Estimated reading minutes left in notes of unread topics.
 
-    Each existing note rounds words / 200 up with a 1-minute minimum; complete
-    topics and topics without notes contribute zero.
+    Each existing note rounds words / 200 up with a 1-minute minimum; read
+    topics and topics without notes contribute zero. Callers that already
+    loaded course notes may pass ``notes_by_topic`` to avoid another query.
     """
-    notes_by_topic = container.notes.list_for_course(course_id)
+    if notes_by_topic is None:
+        notes_by_topic = container.notes.list_for_course(course_id)
     minutes = 0
     for topic_id, note in notes_by_topic.items():
         progress_item = progress_by_topic.get(topic_id)
-        if progress_item is None or progress_item.get("status") == "complete":
+        if progress_item is None or progress_item.get("read"):
             continue
         words = _note_word_count(note)
         minutes += max(1, math.ceil(words / _WORDS_PER_READ_MINUTE))
@@ -517,12 +686,18 @@ def _remaining_read_minutes(
 def course_progress(
     container: AppContainer,
     course_id: str,
-    precomputed: TopicStatusData | None = None,
+    precomputed: tuple[Any, ...] | None = None,
+    *,
+    notes_by_topic: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Learner progress, scope-aware quiz stats, and session history.
 
+    Returned sessions preserve newest-first ordering; submitted history is
+    capped at 12 entries while unsubmitted drafts with progress stay included
+    so an existing draft is always resumable above new practice setup.
     ``precomputed`` accepts an already-computed ``topic_status_data`` tuple
-    so callers such as course detail avoid deriving topic statuses twice.
+    so callers such as course detail avoid deriving topic statuses twice;
+    ``notes_by_topic`` likewise reuses notes already loaded for that payload.
     """
     container.courses.get(course_id)
     if precomputed is None:
@@ -536,22 +711,35 @@ def course_progress(
         container, course_id, question_list, topic_titles, include_history=True
     )
     topic_quiz: dict[str, dict[str, Any]] = analytics["topic_quiz"]
-    stats = {**_learning_totals(question_list, mastery), **analytics["session_stats"]}
+    stats = {
+        **_learning_totals(question_list, mastery),
+        **_course_metrics(progress_by_topic),
+        **analytics["session_stats"],
+    }
     stats["last_studied_at"] = analytics["last_studied_at"]
     stats["remaining_read_minutes"] = _remaining_read_minutes(
-        container, course_id, progress_by_topic
+        container, course_id, progress_by_topic, notes_by_topic
     )
     # Deprecated compatibility alias; never crosses scopes.
     stats["best_score"] = stats["full_quiz_best_score"]
-    completed_topics = sum(1 for item in progress_by_topic.values() if item["status"] == "complete")
+    read_topics = sum(1 for item in progress_by_topic.values() if item.get("read"))
     next_topic = next(
-        (t.id for t in topics if progress_by_topic[t.id]["status"] != "complete"),
+        (t.id for t in topics if not progress_by_topic[t.id].get("read")),
         topics[0].id if topics else None,
     )
+    visible_sessions: list[dict[str, Any]] = []
+    submitted_shown = 0
+    for entry in analytics["history"]:
+        if entry["submitted"]:
+            if submitted_shown >= _SESSION_HISTORY_LIMIT:
+                continue
+            submitted_shown += 1
+        visible_sessions.append(entry)
     return {
         "course_id": course_id,
         "status": status,
-        "completed_topics": completed_topics,
+        "completed_topics": read_topics,
+        "read_topics": read_topics,
         "topic_count": len(topics),
         **stats,
         "next_topic_id": next_topic,
@@ -571,7 +759,7 @@ def course_progress(
             }
             for topic in topics
         ],
-        "sessions": analytics["history"][:12],
+        "sessions": visible_sessions,
     }
 
 
@@ -588,28 +776,41 @@ def course_summary(container: AppContainer, course_id: str) -> dict[str, Any]:
     analytics = _session_analytics(
         container, course_id, question_list, topic_titles, include_history=False
     )
-    stats = {**_learning_totals(question_list, mastery), **analytics["session_stats"]}
+    stats = {
+        **_learning_totals(question_list, mastery),
+        **_course_metrics(progress_by_topic),
+        **analytics["session_stats"],
+    }
     stats["last_studied_at"] = analytics["last_studied_at"]
     stats["remaining_read_minutes"] = _remaining_read_minutes(
         container, course_id, progress_by_topic
     )
     # Deprecated compatibility alias; never crosses scopes.
     stats["best_score"] = stats["full_quiz_best_score"]
+    read_topics = sum(1 for item in progress_by_topic.values() if item.get("read"))
     return {
         "status": status,
         "topic_count": len(topics),
-        "completed_topics": sum(
-            1 for item in progress_by_topic.values() if item["status"] == "complete"
-        ),
+        "completed_topics": read_topics,
+        "read_topics": read_topics,
         **stats,
     }
 
 
 def generation_info(
-    container: AppContainer, course_id: str, topic_count: int, rows: list[Any]
+    container: AppContainer,
+    course_id: str,
+    topic_count: int,
+    rows: list[Any],
+    notes_by_topic: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build/generation freshness only shown in course Settings."""
-    notes_by_topic = container.notes.list_for_course(course_id)
+    """Build/generation freshness only shown in course Settings.
+
+    ``notes_by_topic`` reuses notes already loaded by a caller such as course
+    detail; when omitted the notes are loaded here.
+    """
+    if notes_by_topic is None:
+        notes_by_topic = container.notes.list_for_course(course_id)
     notes_total = len(notes_by_topic)
     manual_notes = sum(1 for note in notes_by_topic.values() if note.edited_at is not None)
     notes_current = sum(

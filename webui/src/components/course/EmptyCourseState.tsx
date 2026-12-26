@@ -9,7 +9,7 @@ export interface EmptyCourseStateProps {
   /** Number of sources already attached to the course. */
   sourceCount: number;
   /** Cover gradient colors for the book icon tile. */
-  palette: { from: string; to: string };
+  palette: { from: string; mid?: string; to: string };
   /** Switch to Materials or Generate depending on what the course needs. */
   onOpenSettings: () => void;
 }
@@ -20,7 +20,7 @@ export interface EmptyCourseStateProps {
  * Args:
  *   building: Whether a build is currently running.
  *   sourceCount: Number of attached sources.
- *   palette: Gradient colors for the icon tile.
+ *   palette: Flat muted course identity color for the icon tile.
  *   onOpenSettings: Open the Materials or Generate tab to add material/build.
  *
  * Returns:
@@ -35,10 +35,8 @@ export function EmptyCourseState({
   return (
     <section className="panel px-6 py-10 text-center sm:px-10">
       <span
-        className="text-accent-contrast mx-auto flex h-12 w-12 items-center justify-center rounded-xl"
-        style={{
-          backgroundImage: `linear-gradient(135deg, ${palette.from}, ${palette.to})`,
-        }}
+        className="text-white mx-auto flex h-12 w-12 items-center justify-center rounded-xl"
+        style={{ backgroundColor: palette.mid ?? palette.from }}
         aria-hidden="true"
       >
         <svg
@@ -64,7 +62,7 @@ export function EmptyCourseState({
           ? "Your first curriculum is being generated from the sources…"
           : sourceCount > 0
             ? "Your material is added. Press Build now when it is ready."
-            : "Add videos or a PDF in the Materials tab, then generate your notes and quiz in the Generate tab."}
+            : "Add videos or a PDF in the Materials tab, then open Generate to create your notes and quiz."}
       </p>
       <ol className="mx-auto mt-6 grid max-w-2xl gap-2 text-left text-sm sm:grid-cols-3">
         {[

@@ -18,8 +18,11 @@
  *   rules as the backend and reveal correctness/explanation without submitting.
  * - Show a submission summary modal with answered/unanswered/flagged counts
  *   and an unanswered warning before calling `submitResults` (answers only).
- * - When a `cg-session-timer:<sessionId>` marker exists, count down mm:ss and
- *   auto-submit once at 0; untimed sessions show no timer.
+ * - Timed sessions use the server-persisted absolute `timer_expires_at`
+ *   (legacy localStorage seconds become an absolute fallback deadline), derive
+ *   remaining time from the current clock so background throttling cannot slow
+ *   it, preserve the expired state until submission succeeds, and offer a
+ *   visible retry action if automatic submission fails.
  * - Animate question changes directionally (forward from the right, back from
  *   the left) and spring-check selections, settling instantly under reduced
  *   motion.
@@ -33,10 +36,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import type { Variants } from "framer-motion";
-import { Clock, Flag } from "lucide-react";
+import { Clock, Flag, MoreHorizontal } from "lucide-react";
 
 import { api } from "../api";
 import { AnimatedModal, EASE_OUT_EXPO } from "../components/motion";
+import { hasOpenOverlay } from "../components/ShortcutHelp";
 import { DraftSaveQueue } from "../components/quiz/draftSaveQueue";
 import type { DraftSaveStatus } from "../components/quiz/draftSaveQueue";
 import { QuestionNavigator } from "../components/quiz/QuestionNavigator";
@@ -51,11 +55,14 @@ import {
   readSessionTimer,
   resolveInitialIndex,
   sanitizeAnswers,
-  writeSessionTimer,
 } from "../components/quiz/quizLogic";
 import type { PracticeMode } from "../components/quiz/quizLogic";
 import { ErrorBanner, ProgressBar, Spinner } from "../components/ui";
 import type { SessionItem } from "../types";
+
+/** Controls that keep native Enter/Space activation instead of page shortcuts. */
+const INTERACTIVE_SELECTOR =
+  "button, a, summary, input, textarea, select, [role='button'], [role='radio'], [role='menuitem'], [role='option'], [role='tab']";
 
 /** Checkmark glyph for chosen/correct options. */
 function CheckIcon({ className = "" }: { className?: string }) {
@@ -128,6 +135,7 @@ export default function SessionPage() {
   const [flags, setFlags] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const [draftState, setDraftState] = useState<DraftSaveStatus>("idle");
   const [draftError, setDraftError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -135,11 +143,13 @@ export default function SessionPage() {
     sessionId ? readSessionMode(sessionId) : "exam",
   );
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
-  const [timerRemaining, setTimerRemaining] = useState<number | null>(null);
+  const [timerDeadline, setTimerDeadline] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const submittingRef = useRef(false);
   const submittedRef = useRef(false);
   const autoSubmittedRef = useRef(false);
+  const actionsRef = useRef<HTMLDetailsElement | null>(null);
   const draftSessionRef = useRef<string | null>(null);
   const queueRef = useRef<DraftSaveQueue | null>(null);
   const answersRef = useRef<Record<string, string>>({});
@@ -158,6 +168,7 @@ export default function SessionPage() {
     setSubmitted(false);
     setSubmitting(false);
     setSummaryOpen(false);
+    setActionsOpen(false);
     setError(null);
     setItems(null);
     setNav({ index: 0, direction: 0 });
@@ -169,10 +180,11 @@ export default function SessionPage() {
     flagsRef.current = [];
     indexRef.current = 0;
     setRevealed({});
-    setTimerRemaining(null);
+    setTimerDeadline(null);
     const mode = sessionId ? readSessionMode(sessionId) : "exam";
     setFeedbackMode(mode);
-    // Read the timer marker before loading so untimed sessions never flash a timer.
+    // Legacy marker converted to an absolute deadline only when the backend
+    // did not store timer_expires_at (older sessions).
     const timerMarker = sessionId ? readSessionTimer(sessionId) : null;
     let cancelled = false;
     api
@@ -232,7 +244,16 @@ export default function SessionPage() {
         setAnswers(draft);
         setFlags(uniqueFlags);
         setNav({ index: restoredIndex, direction: 0 });
-        if (timerMarker !== null) setTimerRemaining(timerMarker);
+        if (data.timer_expires_at) {
+          const parsed = Date.parse(data.timer_expires_at);
+          if (!Number.isNaN(parsed)) {
+            setTimerDeadline(parsed);
+            setNowMs(Date.now());
+          }
+        } else if (timerMarker !== null) {
+          setTimerDeadline(Date.now() + timerMarker * 1000);
+          setNowMs(Date.now());
+        }
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err));
@@ -309,13 +330,17 @@ export default function SessionPage() {
   }, [items, flags]);
   const isLast = items ? index === items.length - 1 : false;
   const isCurrentFlagged = question ? flags.includes(question.id) : false;
-  const hasTimer = timerRemaining !== null;
+  const hasTimer = timerDeadline !== null;
+  const timerRemaining =
+    timerDeadline === null ? null : Math.max(0, Math.ceil((timerDeadline - nowMs) / 1000));
+  const timerExpired = timerDeadline !== null && (timerDeadline <= nowMs || timerRemaining === 0);
 
   const go = useCallback(
     (next: number) => {
       if (!items || items.length === 0) return;
       const clamped = Math.max(0, Math.min(items.length - 1, next));
       if (clamped === indexRef.current) return;
+      setActionsOpen(false);
       indexRef.current = clamped;
       setNav((prev) => {
         if (clamped === prev.index) return prev;
@@ -396,6 +421,7 @@ export default function SessionPage() {
   /** Open the pre-submission summary modal and flush pending draft edits. */
   const openSummary = useCallback(() => {
     if (submittingRef.current || submittedRef.current) return;
+    setActionsOpen(false);
     void queueRef.current?.flush();
     setSummaryOpen(true);
   }, []);
@@ -414,7 +440,7 @@ export default function SessionPage() {
       // Mastery is graded server-side from answers alone; no ratings are sent.
       const result = await api.submitResults(sessionId, payloadAnswers);
       try {
-        sessionStorage.setItem(`results:${sessionId}`, JSON.stringify(result.results));
+        sessionStorage.setItem(`results:${sessionId}`, JSON.stringify(result));
       } catch {
         // Cache is optional; ResultsPage refetches when sessionStorage is blocked.
       }
@@ -434,29 +460,22 @@ export default function SessionPage() {
     autoSubmitRef.current = performSubmit;
   });
 
-  /* Countdown ticks once per second only when a timer marker exists. */
+  /* Recompute remaining time from the absolute deadline each tick; background
+     tab throttling cannot stretch an exam clock. */
   useEffect(() => {
     if (!hasTimer || !items || submitted) return;
-    const interval = window.setInterval(() => {
-      setTimerRemaining((prev) => (prev === null ? null : Math.max(0, prev - 1)));
-    }, 1000);
+    const interval = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(interval);
   }, [hasTimer, items, submitted]);
 
-  /* Persist remaining seconds so a refresh resumes the countdown; clear at 0. */
+  /* Auto-submit exactly once when the countdown reaches zero. The expired
+     state stays visible; a failed submit offers an explicit retry button. */
   useEffect(() => {
-    if (timerRemaining === null || draftSessionRef.current !== sessionId) return;
-    if (timerRemaining > 0) writeSessionTimer(sessionId, timerRemaining);
-    else clearSessionTimer(sessionId);
-  }, [timerRemaining, sessionId]);
-
-  /* Auto-submit exactly once when the countdown reaches zero. */
-  useEffect(() => {
-    if (timerRemaining !== 0 || !items || submitted) return;
+    if (timerDeadline === null || timerDeadline > nowMs || !items || submitted) return;
     if (autoSubmittedRef.current) return;
     autoSubmittedRef.current = true;
     void autoSubmitRef.current();
-  }, [timerRemaining, items, submitted]);
+  }, [timerDeadline, nowMs, items, submitted]);
 
   /* Keyboard: arrows move, digits pick, Enter goes next or opens submit summary. */
   useEffect(() => {
@@ -465,11 +484,14 @@ export default function SessionPage() {
     const questionId = question.id;
     function onKey(event: KeyboardEvent) {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
+      // Dialogs, menus, and aria-modal overlays own the keyboard while open.
+      if (hasOpenOverlay()) return;
       const target = event.target instanceof Element ? event.target : null;
       if (
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
           (target instanceof HTMLElement && target.isContentEditable))
       ) {
         return;
@@ -480,8 +502,8 @@ export default function SessionPage() {
         go(index - 1);
       } else if (event.key === "Enter") {
         if (event.repeat) return;
-        // Focused buttons/links keep native Enter activation (picking, pills, nav).
-        if (target?.closest("button, a, [role='button']")) return;
+        // Focused controls, summaries, and menu items keep native Enter activation.
+        if (target?.closest(INTERACTIVE_SELECTOR)) return;
         event.preventDefault();
         if (isLast) submitRef.current();
         else go(index + 1);
@@ -495,6 +517,34 @@ export default function SessionPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [chooseOption, current, go, index, isLast, question, summaryOpen]);
+
+  /* Close the question-actions menu on Escape or an outside pointer press. */
+  useEffect(() => {
+    if (!actionsOpen) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setActionsOpen(false);
+      const summary = actionsRef.current?.querySelector("summary");
+      if (summary instanceof HTMLElement) summary.focus();
+    }
+    function onOutside(event: Event) {
+      const menu = actionsRef.current;
+      if (menu && event.target instanceof Node && !menu.contains(event.target)) {
+        setActionsOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onOutside);
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("click", onOutside);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onOutside);
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("click", onOutside);
+    };
+  }, [actionsOpen]);
 
   /* Warn before losing answers on reload/leave. */
   useEffect(() => {
@@ -551,51 +601,36 @@ export default function SessionPage() {
             <div className="text-muted flex flex-wrap items-center justify-between gap-2 text-sm">
               <div className="flex flex-wrap items-center gap-3">
                 <Link
-                  to={`/courses/${question.course_id}/quiz`}
+                  to={`/courses/${question.course_id}?tab=practice`}
                   className="hover:text-ink transition text-xs"
                   onClick={() => void queueRef.current?.flush()}
                 >
-                  ← Exit to practice
+                  ← Exit
                 </Link>
-                <span className="text-ink2 tabular-nums">
-                  Question {index + 1} of {items.length}
+                <span className="text-ink2 text-sm font-medium tabular-nums">
+                  {index + 1} of {items.length}
                 </span>
-                <span className={`chip ${instant ? "tint-indigo" : "tint-neutral"}`}>
-                  {instant ? "Instant feedback" : "Exam mode"}
-                </span>
+                <span className="text-xs tabular-nums">{answeredCount} of {items.length} answered</span>
                 {timerRemaining !== null ? (
                   <span
                     role="timer"
                     aria-label="Time remaining"
-                    className={`chip tabular-nums ${
-                      timerRemaining <= 60 ? "tint-rose" : "tint-indigo"
+                    className={`inline-flex items-center gap-1 text-sm font-medium tabular-nums ${
+                      timerRemaining <= 60 ? "text-roseink" : "text-ink2"
                     }`}
                   >
-                    <Clock
-                      className="h-3 w-3"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
+                    <Clock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                     {formatCountdown(timerRemaining)}
                   </span>
                 ) : null}
               </div>
               <span className="flex flex-wrap items-center gap-2 tabular-nums">
-                <span
-                  role="status"
-                  aria-live="polite"
-                  className="flex items-center gap-1.5 text-xs"
-                >
+                <span role="status" aria-live="polite" className="flex items-center gap-1.5 text-xs">
                   {draftState === "saving" ? (
                     <span className="text-faint">Saving…</span>
-                  ) : draftState === "saved" ? (
-                    <span className="text-greenink">Draft saved</span>
                   ) : draftState === "error" ? (
                     <>
-                      <span
-                        className="text-roseink"
-                        title={draftError ?? "Draft could not be saved"}
-                      >
+                      <span className="text-roseink" title={draftError ?? "Draft could not be saved"}>
                         Draft not saved
                       </span>
                       <button
@@ -613,25 +648,14 @@ export default function SessionPage() {
                   aria-pressed={isCurrentFlagged}
                   aria-label={isCurrentFlagged ? "Unflag question" : "Flag question"}
                   onClick={() => toggleFlag(question.id)}
-                  title={
-                    isCurrentFlagged
-                      ? "Remove flag from this question"
-                      : "Flag this question for review"
-                  }
+                  title={isCurrentFlagged ? "Remove flag" : "Flag this question for review"}
                   className={`btn-quiet !px-2 !py-0.5 text-xs ${
                     isCurrentFlagged ? "!text-amberink" : ""
                   }`}
                 >
-                  <Flag
-                    className="h-3.5 w-3.5"
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
+                  <Flag className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                   {isCurrentFlagged ? "Flagged" : "Flag"}
                 </button>
-                <span>
-                  {answeredCount} of {items.length} answered
-                </span>
               </span>
             </div>
             <div className="mt-2.5">
@@ -640,6 +664,23 @@ export default function SessionPage() {
           </header>
 
           <ErrorBanner message={error} />
+          {timerExpired && !submitted ? (
+            <div
+              role="alert"
+              className="border-roseline bg-rosebg text-roseink flex flex-wrap items-center gap-2 rounded-lg border px-4 py-2.5 text-sm"
+            >
+              <span className="min-w-0 flex-1">Time is up. Submit your answers to finish.</span>
+              <button
+                type="button"
+                className="btn-primary shrink-0 !py-1.5 text-xs"
+                disabled={submitting}
+                onClick={() => void performSubmit()}
+              >
+                {submitting ? <Spinner className="h-3.5 w-3.5" /> : null}
+                Submit now
+              </button>
+            </div>
+          ) : null}
 
           <AnimatePresence mode="wait" custom={direction} initial={false}>
             <motion.article
@@ -652,18 +693,43 @@ export default function SessionPage() {
               transition={slideTransition}
               className="panel p-6 sm:p-8"
             >
-              <div className="mb-3 flex flex-wrap items-center justify-end gap-1.5">
-                {isAnswered(chosen) ? (
-                  <button
-                    type="button"
-                    className="btn-quiet text-xs"
-                    onClick={clearAnswer}
-                    title="Remove your answer and answer again"
+              <div className="mb-3 flex justify-end">
+                <details ref={actionsRef} className="relative" open={actionsOpen}>
+                  <summary
+                    className="btn-quiet list-none !p-1.5"
+                    aria-label="Question actions"
+                    title="Question actions"
+                    aria-expanded={actionsOpen}
+                    aria-haspopup="menu"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      setActionsOpen((open) => !open);
+                    }}
                   >
-                    Clear answer
-                  </button>
-                ) : null}
-                <ReportQuestionButton questionId={question.id} />
+                    <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                  </summary>
+                  {actionsOpen ? (
+                    <div
+                      role="menu"
+                      aria-label="Question actions menu"
+                      className="border-line bg-surface absolute right-0 z-20 mt-1 flex w-44 flex-col gap-1 rounded-lg border p-1 shadow-xl"
+                    >
+                      {isAnswered(chosen) ? (
+                        <button
+                          type="button"
+                          className="hover:bg-hover text-ink rounded-md px-2 py-1.5 text-left text-xs"
+                          onClick={() => {
+                            clearAnswer();
+                            setActionsOpen(false);
+                          }}
+                        >
+                          Clear answer
+                        </button>
+                      ) : null}
+                      <ReportQuestionButton questionId={question.id} />
+                    </div>
+                  ) : null}
+                </details>
               </div>
 
               <h2 className="text-ink text-xl leading-snug font-semibold sm:text-[1.45rem]">
@@ -872,11 +938,7 @@ export default function SessionPage() {
               >
                 ← Previous
               </button>
-              <div className="flex flex-1 items-center justify-center gap-1.5">
-                <span className="text-muted text-xs font-medium tabular-nums">
-                  {index + 1} / {items.length}
-                </span>
-              </div>
+              <div className="flex-1" />
               {isLast ? (
                 <button
                   type="button"

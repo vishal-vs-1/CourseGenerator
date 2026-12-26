@@ -24,8 +24,6 @@ import NotFoundPage from "./pages/NotFoundPage";
 // The library opens first, so only it is in the main file. Every other page
 // (with its Markdown, maths, and diagram code) loads when it is needed.
 const CoursePage = lazy(() => import("./pages/CoursePage"));
-const FlashcardsPage = lazy(() => import("./pages/FlashcardsPage"));
-const QuizPage = lazy(() => import("./pages/QuizPage"));
 const ResultsPage = lazy(() => import("./pages/ResultsPage"));
 const SelectPage = lazy(() => import("./pages/SelectPage"));
 const SessionPage = lazy(() => import("./pages/SessionPage"));
@@ -41,7 +39,7 @@ const NAV_PILL_TRANSITION = {
 /* Navigation is supporting content: muted by default, one raised active pill
    whose shared layoutId slides between courses and settings. */
 function navLinkClass(active: boolean): string {
-  return `relative touch-target inline-flex items-center justify-center rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors sm:px-3 ${
+  return `relative touch-target inline-flex items-center justify-center rounded-lg px-2 py-1.5 text-sm font-medium transition-colors sm:px-3 ${
     active ? "text-accentink" : "text-muted hover:bg-hover hover:text-ink"
   }`;
 }
@@ -51,18 +49,11 @@ function RouteEffects() {
   useEffect(() => {
     window.scrollTo({ top: 0 });
     const parts = pathname.split("/").filter(Boolean);
-    let title = "Courses";
+    let title = "Library";
     if (parts[0] === "settings") title = "Settings";
     else if (parts[0] === "courses") {
       const sub = parts[2];
-      title =
-        sub === "quiz"
-          ? "Practice"
-          : sub === "select"
-            ? "Select videos"
-            : sub === "flashcards"
-              ? "Flashcards"
-              : "Course";
+      title = sub === "select" ? "Select videos" : "Course";
     } else if (parts[0] === "sessions") {
       title = parts[2] === "results" ? "Results" : "Quiz";
     } else if (parts[0] === "404") {
@@ -78,6 +69,17 @@ function NotesRedirect() {
   const { courseId = "" } = useParams();
   const location = useLocation();
   return <Navigate to={`/courses/${courseId}${location.search}`} replace />;
+}
+
+/** Old standalone practice pages now live inside the course Practice tab. */
+function LegacyCourseTabRedirect({ tab, area }: { tab: string; area?: string }) {
+  const { courseId = "" } = useParams();
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  params.set("tab", tab);
+  if (area) params.set("area", area);
+  const query = params.toString();
+  return <Navigate to={`/courses/${courseId}${query ? `?${query}` : ""}`} replace />;
 }
 
 /** Page body keyed by pathname so each route change rises in once. */
@@ -97,8 +99,14 @@ function RoutedContent() {
           <Route path="/courses/:courseId" element={<CoursePage />} />
           <Route path="/courses/:courseId/select" element={<SelectPage />} />
           <Route path="/courses/:courseId/notes" element={<NotesRedirect />} />
-          <Route path="/courses/:courseId/quiz" element={<QuizPage />} />
-          <Route path="/courses/:courseId/flashcards" element={<FlashcardsPage />} />
+          <Route
+            path="/courses/:courseId/quiz"
+            element={<LegacyCourseTabRedirect tab="practice" />}
+          />
+          <Route
+            path="/courses/:courseId/flashcards"
+            element={<LegacyCourseTabRedirect tab="practice" area="flashcards" />}
+          />
           <Route path="/sessions/:sessionId" element={<SessionPage />} />
           <Route path="/sessions/:sessionId/results" element={<ResultsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
@@ -194,7 +202,9 @@ function HeaderSearchTrigger() {
 /**
  * Header shortcut reference trigger: opens the ShortcutHelp dialog from a
  * compact icon button beside the theme toggle so the action cluster keeps the
- * same spacing, border, and hover treatment at every viewport size.
+ * same spacing, border, and hover treatment. Hidden below `sm` so the 320px
+ * header row fits without horizontal overflow; touch users get the same help
+ * through the app's visible controls instead of a keyboard-only shortcut key.
  */
 function HelpButton({ onOpen }: { onOpen: () => void }) {
   return (
@@ -204,7 +214,7 @@ function HelpButton({ onOpen }: { onOpen: () => void }) {
       aria-label="Keyboard shortcuts"
       aria-keyshortcuts="?"
       title="Keyboard shortcuts"
-      className="text-muted hover:border-linestrong hover:bg-hover hover:text-ink touch-target flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface transition-colors"
+      className="text-muted hover:border-linestrong hover:bg-hover hover:text-ink touch-target hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface transition-colors sm:flex"
     >
       <HelpCircle className="h-[17px] w-[17px]" strokeWidth={1.75} aria-hidden="true" />
     </button>
@@ -228,7 +238,7 @@ function PrimaryNav({ onOpenHelp }: { onOpenHelp: () => void }) {
     pathname.startsWith("/sessions/");
   const settingsActive = pathname === "/settings" || pathname.startsWith("/settings/");
   const links: Array<{ to: string; label: string; active: boolean }> = [
-    { to: "/", label: "Courses", active: coursesActive },
+    { to: "/", label: "Library", active: coursesActive },
     { to: "/settings", label: "Settings", active: settingsActive },
   ];
 
@@ -300,9 +310,10 @@ export default function App() {
           >
             Skip to content
           </a>
-          <header className="glass sticky top-0 z-40 border-b border-line">
+          {/* `app-header` lets reader focus mode hide global chrome via CSS. */}
+          <header className="app-header glass sticky top-0 z-40 border-b border-line">
             <div
-              className={`mx-auto flex h-14 w-full items-center gap-2 px-4 sm:gap-4 sm:px-6 ${
+              className={`mx-auto flex h-14 w-full items-center gap-1.5 px-3 sm:gap-4 sm:px-6 ${
                 onCoursePage ? "header-wide" : "max-w-6xl"
               }`}
             >
@@ -316,7 +327,7 @@ export default function App() {
                   Course Generator
                 </span>
               </Link>
-              <div className="ml-auto flex min-w-0 items-center gap-1.5 sm:gap-2.5">
+              <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2.5">
                 <HeaderSearchTrigger />
                 <PrimaryNav onOpenHelp={openHelp} />
               </div>
@@ -337,10 +348,6 @@ export default function App() {
             onToggleTheme={() => window.dispatchEvent(new Event("cg-toggle-theme"))}
           />
           <ShortcutHelp open={helpOpen} onClose={closeHelp} />
-
-          <footer className="mt-auto border-t border-line py-6 text-center text-xs text-faint">
-            Local study workspace — your data stays on this machine
-          </footer>
         </div>
       </ToastProvider>
     </MotionConfig>

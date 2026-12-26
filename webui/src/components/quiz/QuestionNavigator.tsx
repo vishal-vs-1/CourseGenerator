@@ -57,6 +57,8 @@ export function QuestionNavigator({
   onNextUnanswered,
   onReviewSubmit,
 }: QuestionNavigatorProps) {
+  // Collapsed by default on mobile so the first question stays above the fold;
+  // desktop always shows the sidebar regardless of this toggle.
   const [mobileOpen, setMobileOpen] = useState(false);
   const ids = questions.map((question) => question.id);
   const answeredCount = ids.reduce(
@@ -93,12 +95,7 @@ export function QuestionNavigator({
         aria-label="Question navigator"
         className={`panel p-4 ${mobileOpen ? "block" : "hidden"} lg:block`}
       >
-        <div className="flex items-center justify-between gap-2">
-          <p className="eyebrow">Question map</p>
-          <span className="text-faint text-xs tabular-nums">
-            {currentIndex + 1} / {questions.length}
-          </span>
-        </div>
+        <p className="eyebrow">Question map</p>
 
         {/* The sidebar is a fixed 240px column, so these three cells get ~65px
             each; compact padding + 11px labels keep "Remaining" inside its box. */}
@@ -138,7 +135,7 @@ export function QuestionNavigator({
           </div>
         </dl>
 
-        <div className="mt-3 grid max-h-[46vh] grid-cols-5 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-8 lg:grid-cols-5">
+        <div className="mt-2 grid max-h-[46vh] grid-cols-5 gap-1.5 overflow-y-auto p-1.5 sm:grid-cols-8 lg:grid-cols-5">
           {questions.map((question, i) => {
             const answered = isAnswered(answers[question.id]);
             const current = i === currentIndex;

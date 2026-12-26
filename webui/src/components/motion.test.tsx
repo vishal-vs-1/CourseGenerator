@@ -1,17 +1,146 @@
-/* Guards against colour variables that do not exist (they render as black). */
+/* Shared motion behavior tests: dialog focus handoff/trap/restore, Escape and
+ * backdrop dismissal, reduced-motion transition collapse, and responsive
+ * segmented controls. jsdom only; no network or real timers. */
 
-import { render } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
-import { MasteryRing } from "./motion";
+import {
+  AnimatedModal,
+  DURATION_PANEL,
+  EASE_OUT_EXPO,
+  panelTransition,
+  SlidingPill,
+  SlidingUnderline,
+} from "./motion";
+import type { SegmentedOption } from "./motion";
 
-describe("MasteryRing", () => {
-  it("uses the two accent colours defined in index.css", () => {
-    const { container } = render(<MasteryRing value={50} />);
-    const stops = [...container.querySelectorAll("stop")];
-    expect(stops.map((stop) => stop.getAttribute("stop-color"))).toEqual([
-      "var(--accent)",
-      "var(--accent-2)",
-    ]);
+describe("panelTransition", () => {
+  it("uses the standard panel timing normally", () => {
+    expect(panelTransition(false)).toEqual({ duration: DURATION_PANEL, ease: EASE_OUT_EXPO });
+    expect(panelTransition(null)).toEqual({ duration: DURATION_PANEL, ease: EASE_OUT_EXPO });
+  });
+
+  it("collapses to zero duration when reduced motion is requested", () => {
+    expect(panelTransition(true)).toEqual({ duration: 0 });
+  });
+});
+
+describe("AnimatedModal", () => {
+  it("moves focus into the dialog on open, traps Tab, and restores focus on close", async () => {
+    const trigger = document.createElement("button");
+    trigger.textContent = "Open dialog";
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    try {
+      const onClose = vi.fn();
+      const { rerender } = render(
+        <AnimatedModal open={false} onClose={onClose} ariaLabel="Test dialog">
+          <button type="button">First action</button>
+          <button type="button">Second action</button>
+        </AnimatedModal>,
+      );
+
+      rerender(
+        <AnimatedModal open onClose={onClose} ariaLabel="Test dialog">
+          <button type="button">First action</button>
+          <button type="button">Second action</button>
+        </AnimatedModal>,
+      );
+
+      const first = screen.getByRole("button", { name: "First action" });
+      const second = screen.getByRole("button", { name: "Second action" });
+      await waitFor(() => expect(first).toHaveFocus());
+
+      // Shift+Tab from the first control wraps to the last; Tab from the last
+      // wraps back to the first.
+      fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+      expect(second).toHaveFocus();
+      fireEvent.keyDown(second, { key: "Tab" });
+      expect(first).toHaveFocus();
+
+      rerender(
+        <AnimatedModal open={false} onClose={onClose} ariaLabel="Test dialog">
+          <button type="button">First action</button>
+          <button type="button">Second action</button>
+        </AnimatedModal>,
+      );
+      expect(trigger).toHaveFocus();
+    } finally {
+      trigger.remove();
+    }
+  });
+
+  it("keeps Escape and backdrop dismissal working", () => {
+    const onClose = vi.fn();
+    render(
+      <AnimatedModal open onClose={onClose} ariaLabel="Dismissable dialog">
+        <button type="button">Action</button>
+      </AnimatedModal>,
+    );
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    const dialog = screen.getByRole("dialog", { name: "Dismissable dialog" });
+    const backdrop = dialog.previousElementSibling;
+    expect(backdrop).not.toBeNull();
+    fireEvent.click(backdrop as Element);
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("focuses the dialog container when it has no focusable controls", async () => {
+    render(
+      <AnimatedModal open onClose={() => undefined} ariaLabel="Read only dialog">
+        <p>Nothing to activate</p>
+      </AnimatedModal>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Read only dialog" });
+    await waitFor(() => expect(dialog).toHaveFocus());
+  });
+});
+
+type Mode = "all" | "missed" | "unseen";
+const OPTIONS: Array<SegmentedOption<Mode>> = [
+  { value: "all", label: "All" },
+  { value: "missed", label: "Missed" },
+  { value: "unseen", label: "Unseen" },
+];
+
+describe("SlidingPill", () => {
+  it("wraps within narrow viewports and preserves tab selection semantics", () => {
+    const onChange = vi.fn();
+    render(<SlidingPill ariaLabel="Question pool" options={OPTIONS} value="all" onChange={onChange} />);
+
+    const tablist = screen.getByRole("tablist", { name: "Question pool" });
+    expect(tablist).toHaveClass("max-w-full", "flex-wrap");
+    const tabs = within(tablist).getAllByRole("tab");
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[1]).toHaveClass("whitespace-nowrap");
+    fireEvent.click(tabs[1]);
+    expect(onChange).toHaveBeenCalledWith("missed");
+  });
+});
+
+describe("SlidingUnderline", () => {
+  it("wraps within narrow viewports and preserves tab selection semantics", () => {
+    const onChange = vi.fn();
+    render(
+      <SlidingUnderline
+        ariaLabel="Course sections"
+        options={OPTIONS}
+        value="missed"
+        onChange={onChange}
+      />,
+    );
+
+    const tablist = screen.getByRole("tablist", { name: "Course sections" });
+    expect(tablist).toHaveClass("max-w-full", "flex-wrap");
+    const tabs = within(tablist).getAllByRole("tab");
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[2]).toHaveClass("whitespace-nowrap");
+    fireEvent.click(tabs[2]);
+    expect(onChange).toHaveBeenCalledWith("unseen");
   });
 });

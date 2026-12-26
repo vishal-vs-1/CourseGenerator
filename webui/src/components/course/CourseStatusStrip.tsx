@@ -1,16 +1,16 @@
-/* Actionable course status strip rendered above every workspace tab:
- * - slim AI-generation build strip with compact BuildStepper, timing, View
- *   details shortcut, and Cancel action
+/* Actionable course status strip rendered above Materials:
  * - source-processing readiness strip ("3 of 5 sources ready for AI generation")
+ *   with Auto-build/Build now actions
  * - recovery cards for dead jobs parsed by errorDiagnosis, listing each failed
  *   source title/error and retrying only dead sources
+ * Running AI-generation progress is owned globally by BuildDock and the
+ * Generate dialog's BuildCard, so this strip never duplicates it.
  * Presentational only; CoursePage owns all API calls and polling. */
 
 import { useMemo } from "react";
-import { Check, Sparkles } from "lucide-react";
+import { Check } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { BuildStepper } from "../BuildStepper";
 import { Spinner } from "../ui";
 import type { CourseDetail } from "../../types";
 import type { View } from "./courseTabs";
@@ -32,12 +32,14 @@ export interface CourseStatusStripProps {
   /** Active workspace tab; non-generate views get a View details shortcut. */
   view: View;
   buildBusy: boolean;
+  /** Kept for compatibility; running progress/cancel live in the global BuildDock. */
   cancelling: boolean;
   /** True when a build should start automatically once sources finish processing. */
   autoBuild: boolean;
   onToggleAutoBuild: () => void;
   onBuildNow: () => void;
   onRetryDead: () => void | Promise<void>;
+  /** Kept for compatibility; running progress/cancel live in the global BuildDock. */
   onCancelBuild: () => void;
   /** Open the Generate tab (build controls, status, and recovery details). */
   onOpenSettings: () => void;
@@ -47,19 +49,19 @@ export interface CourseStatusStripProps {
 
 const RECOVERY_COPY: Record<RecoveryKind, { title: string; body: string; chip: string }> = {
   asr: {
-    title: "Speech-to-Text model missing",
-    body: "Videos without captions need the local Parakeet ASR model. Open Global Settings → Speech-to-Text, download the model once, then retry only the failed sources.",
+    title: "Speech recognition model missing",
+    body: "Videos without captions need the local Parakeet ASR model. Open Settings → Speech recognition, download the model once, then retry only the failed sources.",
     chip: "tint-amber",
   },
   scanned_pdf: {
     title: "Scanned PDF has no extractable text",
-    body: "This PDF looks scanned or image-only. Enabling Visual OCR lets pages be rendered and read with Tesseract on retry, or upload a PDF with selectable text.",
+    body: "This PDF looks scanned or image-only. Enabling Extract slide text lets pages be rendered and read with Tesseract on retry, or upload a PDF with selectable text.",
     chip: "tint-amber",
   },
   rate_limit: {
     title: "YouTube rate limit or bot-check",
     body: "YouTube paused the request (HTTP 429 or bot-check). Wait a minute before retrying — immediate retries extend the cooldown. Repeated hits may need cookies in the backend config.",
-    chip: "tint-sky",
+    chip: "tint-amber",
   },
   generic: {
     title: "Some material could not be read",
@@ -123,8 +125,8 @@ function RecoveryCard({
       </ul>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {group.kind === "asr" ? (
-          <Link to="/settings?tab=stt" className="btn-ghost !px-3 !py-1.5 text-xs">
-            Open Speech-to-Text settings
+          <Link to="/settings" className="btn-ghost !px-3 !py-1.5 text-xs">
+            Open Speech recognition settings
           </Link>
         ) : null}
         {group.kind === "scanned_pdf" ? (
@@ -134,25 +136,25 @@ function RecoveryCard({
                 type="button"
                 className="btn-ghost !px-3 !py-1.5 text-xs"
                 onClick={() => void onEnableVisualAndRetry()}
-                title="Turn on Visual OCR for this course, then re-queue failed sources"
+                title="Turn on Extract slide text for this course, then re-queue failed sources"
               >
-                Enable Visual OCR &amp; retry
+                Enable slide text extraction &amp; retry
               </button>
             ) : (
-              <span className="chip tint-green">Visual OCR is on</span>
+              <span className="chip tint-neutral">Extract slide text is on</span>
             )}
             <button
               type="button"
               className="btn-quiet text-xs"
               onClick={onOpenVisualSettings}
             >
-              Visual OCR settings
+              Slide text settings
             </button>
           </>
         ) : null}
         {group.kind === "generic" ? (
           <button type="button" className="btn-quiet text-xs" onClick={onOpenSettings}>
-            Open Generate tab
+            Open Generate
           </button>
         ) : null}
         <button
@@ -170,14 +172,11 @@ function RecoveryCard({
 
 export function CourseStatusStrip({
   detail,
-  view,
   buildBusy,
-  cancelling,
   autoBuild,
   onToggleAutoBuild,
   onBuildNow,
   onRetryDead,
-  onCancelBuild,
   onOpenSettings,
   onOpenVisualSettings,
   onEnableVisualAndRetry,
@@ -203,15 +202,13 @@ export function CourseStatusStrip({
     0,
   );
 
-  const progress = detail.build_progress;
-  const showBuildStrip = detail.building;
   const needsReadiness = !detail.building && totalSources > 0 && (
     readyCount < totalSources ||
     detail.topic_count === 0 ||
     detail.generation.needs_rebuild
   );
 
-  if (!showBuildStrip && !needsReadiness && groups.length === 0) return null;
+  if (!needsReadiness && groups.length === 0) return null;
 
   const rebuilding =
     detail.topic_count > 0 && detail.generation.needs_rebuild && readyCount === totalSources;
@@ -219,64 +216,15 @@ export function CourseStatusStrip({
   const buildDisabled =
     buildBusy || (readyCount === 0 && detail.topic_count === 0);
   const allReady = readyCount === totalSources && totalSources > 0;
-  const cancelRequested = cancelling || Boolean(progress?.cancel_requested);
 
   return (
     <div className="space-y-3">
-      {showBuildStrip ? (
-        <div className="tint-indigo rounded-xl border px-4 py-3" role="status" aria-live="polite">
-          <div className="flex flex-wrap items-center gap-2">
-            <Spinner className="h-4 w-4 shrink-0" />
-            <span className="chip tint-indigo shrink-0 !py-0.5 text-xs">
-              <Sparkles className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-              Building
-            </span>
-            <span className="min-w-0 text-sm font-semibold">
-              {progress?.mode === "regenerate" ? "Regenerating course" : "Building course"}
-              {progress?.model ? (
-                <span className="ml-2 text-xs font-normal opacity-80">
-                  Model: <span className="font-medium">{progress.model}</span>
-                </span>
-              ) : null}
-            </span>
-            <span className="ml-auto inline-flex items-center gap-1.5">
-              {view !== "generate" ? (
-                <button
-                  type="button"
-                  className="btn-quiet text-xs"
-                  onClick={onOpenSettings}
-                  title="Open the Generate tab for full build status"
-                >
-                  View details
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="btn-ghost !px-3 !py-1 text-xs"
-                disabled={cancelRequested}
-                onClick={onCancelBuild}
-              >
-                {cancelRequested ? <Spinner className="h-3 w-3" /> : null}
-                {cancelRequested ? "Cancelling…" : "Cancel build"}
-              </button>
-            </span>
-          </div>
-          <div className="mt-2">
-            {progress ? (
-              <BuildStepper progress={progress} compact />
-            ) : (
-              <p className="text-xs opacity-80">Starting the build…</p>
-            )}
-          </div>
-        </div>
-      ) : null}
-
       {needsReadiness ? (
         <div
           className="border-line bg-surface flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-4 py-2.5 text-sm"
           role="status"
         >
-          <span className="chip tint-sky shrink-0 !py-0.5 text-xs">Your material</span>
+          <span className="chip tint-neutral shrink-0 !py-0.5 text-xs">Your material</span>
           <span className="text-ink font-medium tabular-nums">
             {allReady
               ? `All ${totalSources} source${totalSources === 1 ? "" : "s"} ready`

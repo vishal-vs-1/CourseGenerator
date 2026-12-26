@@ -1,71 +1,43 @@
-/* Course Materials-tab "Material" card: add-material tabs for YouTube/playlists,
- * PDF books with an optional page range (plus the interactive TOC picker when
- * a PDF is selected), and local video files with optional VTT captions, plus
- * the collapsible (open by default) source list shown above add forms with
- * search/state filters, progress bar, retry/delete actions, and source links
- * for every source kind (including audio, Markdown/text uploads, and web
- * articles). Controlled and
- * presentational: CoursePage owns form state, refs, filtering, and API calls
- * through the useCourseMaterials hook. */
+/* Materials-tab Sources list: search/status filters, compact paginated rows
+ * (25 per page for large courses), checkboxes for bulk operations, type icon,
+ * one controlled row overflow menu at a time (outside-click/Escape close),
+ * Retry only on failed sources, and hidden completed progress once everything
+ * is ready. Adding material lives in the top action bar / AddMaterialModal,
+ * not below the list. */
 
-import type { FormEvent, RefObject } from "react";
-import { ChevronDown, ExternalLink } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ExternalLink, MoreHorizontal, RotateCcw, Trash2 } from "lucide-react";
 
 import type { SourceItem } from "../../types";
-import { PdfTocPicker } from "../features/PdfTocPicker";
 import {
   ConfirmButton,
   JobBadge,
   ProgressBar,
   SourceKindIcon,
-  Spinner,
   formatSourceMeta,
 } from "../ui";
 import type { CourseNotify } from "./useCourseData";
-import type { AddTab, StateFilter } from "./useCourseMaterials";
+import type { StateFilter } from "./useCourseMaterials";
 
-/** Resolve the link that opens a source: web articles use their public URL,
- * local/audio/text (and other downloaded kinds) use the backend file URL. */
-function sourceOpenUrl(source: SourceItem): { href: string; external: boolean } | null {
+const PAGE_SIZE = 25;
+
+/** Resolve the public/local link that opens a source. */
+function sourceOpenUrl(source: SourceItem): string | null {
   if (source.kind === "web_article") {
     const location = source.location?.trim() ?? "";
-    if (/^https?:\/\//i.test(location)) return { href: location, external: true };
+    if (/^https?:\/\//i.test(location)) return location;
   }
-  if (source.file_url) return { href: source.file_url, external: false };
-  return null;
+  return source.file_url ?? null;
 }
 
 export interface MaterialCardProps {
   courseId: string;
-  /** All course sources (drives the empty-state check and counts). */
-  sources: SourceItem[];
-  /** Sources visible after search/state filtering and sorting. */
+  /** Retained for backward compatibility; the rendered rows use visibleSources. */
+  sources?: SourceItem[];
   visibleSources: SourceItem[];
   totalSources: number;
   doneCount: number;
   deadCount: number;
-  addTab: AddTab;
-  onAddTabChange: (tab: AddTab) => void;
-  url: string;
-  onUrlChange: (value: string) => void;
-  pdfFile: File | null;
-  onPdfFileChange: (file: File | null) => void;
-  pdfInputRef: RefObject<HTMLInputElement | null>;
-  pdfPageStart: string;
-  onPdfPageStartChange: (value: string) => void;
-  pdfPageEnd: string;
-  onPdfPageEndChange: (value: string) => void;
-  videoFile: File | null;
-  onVideoFileChange: (file: File | null) => void;
-  captionsFile: File | null;
-  onCaptionsFileChange: (file: File | null) => void;
-  videoInputRef: RefObject<HTMLInputElement | null>;
-  captionsInputRef: RefObject<HTMLInputElement | null>;
-  /** True while a source add/upload request is in flight. */
-  busy: boolean;
-  onYouTubeSubmit: (event: FormEvent) => void | Promise<void>;
-  onPdfSubmit: (event: FormEvent) => void | Promise<void>;
-  onVideoSubmit: (event: FormEvent) => void | Promise<void>;
   sourceQuery: string;
   onSourceQueryChange: (value: string) => void;
   stateFilter: StateFilter;
@@ -73,50 +45,21 @@ export interface MaterialCardProps {
   onRetryDead: () => void | Promise<void>;
   onRetry: (sourceId: string) => void | Promise<void>;
   onDeleteSource: (sourceId: string) => void | Promise<void>;
-  /** Refresh course data after the TOC picker queues chapter sources. */
-  onPdfQueued: () => void | Promise<void>;
-  /** Toast sink for TOC picker feedback. */
-  onToast: CourseNotify;
+  /** Retained for backward compatibility; mutations report through callbacks. */
+  onToast?: CourseNotify;
 }
 
 /**
- * Render the Material settings card with add forms and the source list.
+ * Render the Materials source list.
  *
  * Args:
- *   All props mirror the Material form state, source filter state, and
- *   callbacks owned by CoursePage/useCourseMaterials (see MaterialCardProps).
- *
- * Returns:
- *   The Material `<section>` panel.
+ *   props: Filter state, source rows, and retry/delete callbacks.
  */
 export function MaterialCard({
-  courseId,
-  sources,
   visibleSources,
   totalSources,
   doneCount,
   deadCount,
-  addTab,
-  onAddTabChange,
-  url,
-  onUrlChange,
-  pdfFile,
-  onPdfFileChange,
-  pdfInputRef,
-  pdfPageStart,
-  onPdfPageStartChange,
-  pdfPageEnd,
-  onPdfPageEndChange,
-  videoFile,
-  onVideoFileChange,
-  captionsFile,
-  onCaptionsFileChange,
-  videoInputRef,
-  captionsInputRef,
-  busy,
-  onYouTubeSubmit,
-  onPdfSubmit,
-  onVideoSubmit,
   sourceQuery,
   onSourceQueryChange,
   stateFilter,
@@ -124,326 +67,313 @@ export function MaterialCard({
   onRetryDead,
   onRetry,
   onDeleteSource,
-  onPdfQueued,
-  onToast,
 }: MaterialCardProps) {
+  const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const allReady = totalSources > 0 && doneCount === totalSources;
+
+  // Reset pagination/selection when filters change.
+  useEffect(() => {
+    setPage(0);
+    setSelected(new Set());
+    setOpenMenu(null);
+  }, [sourceQuery, stateFilter]);
+
+  const pageCount = Math.max(1, Math.ceil(visibleSources.length / PAGE_SIZE));
+  const safePage = Math.min(page, pageCount - 1);
+
+  // Clamp the stored page when sources shrink so Previous moves from the
+  // clamped page instead of decrementing a stale out-of-range value.
+  useEffect(() => {
+    if (page > pageCount - 1) setPage(Math.max(0, pageCount - 1));
+  }, [page, pageCount]);
+
+  // Close the open row menu on outside press or Escape; only one menu can be open.
+  useEffect(() => {
+    if (!openMenu) return;
+    function onPointerDown(event: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setOpenMenu(null);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setOpenMenu(null);
+      }
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenu]);
+
+  const pageRows = useMemo(
+    () => visibleSources.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE),
+    [visibleSources, safePage],
+  );
+  const pageAllSelected =
+    pageRows.length > 0 && pageRows.every((source) => selected.has(source.id));
+
+  function toggleSelected(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function togglePage() {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (pageAllSelected) pageRows.forEach((source) => next.delete(source.id));
+      else pageRows.forEach((source) => next.add(source.id));
+      return next;
+    });
+  }
+
+  async function deleteSelected() {
+    const ids = [...selected];
+    for (const id of ids) await onDeleteSource(id);
+    setSelected(new Set());
+  }
+
   return (
-    <div className="space-y-5">
-      <details
-        open
-        id="course-sources"
-        className="sources-panel panel p-5 sm:p-6"
-        aria-labelledby="course-sources-title"
-      >
-        <summary className="sources-toggle flex cursor-pointer list-none flex-wrap items-start justify-between gap-2">
-          <span className="min-w-0">
-            <span id="course-sources-title" className="text-ink block text-base font-semibold">
-              Sources
-            </span>
-            <span className="text-muted mt-1 block text-xs">
-              Every video, PDF, audio, text, or article with its processing stage. Search, retry,
-              or remove below.
-            </span>
-          </span>
-          <span className="flex shrink-0 items-center gap-2">
-            <span className="chip tint-neutral">
-              {doneCount}/{totalSources} processed
-            </span>
-            {deadCount > 0 ? <span className="chip tint-rose">{deadCount} failed</span> : null}
-            <ChevronDown
-              className="sources-chevron text-muted h-4 w-4"
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-          </span>
-        </summary>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <input
-            className="input !w-52 !py-1.5 text-xs"
-            placeholder="Filter sources…"
-            value={sourceQuery}
-            onChange={(e) => onSourceQueryChange(e.target.value)}
-            aria-label="Filter sources"
-          />
-          <select
-            value={stateFilter}
-            onChange={(e) => onStateFilterChange(e.target.value as StateFilter)}
-            className="input !w-auto !py-1.5 text-xs"
-            aria-label="Filter by state"
-          >
-            <option value="all">All states</option>
-            <option value="active">In progress</option>
-            <option value="done">Done</option>
-            <option value="dead">Failed</option>
-          </select>
+    <section
+      id="course-sources"
+      className="panel p-4 sm:p-5"
+      aria-labelledby="course-sources-title"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h3 id="course-sources-title" className="text-ink text-base font-semibold">
+            Sources
+          </h3>
+          <p className="text-muted mt-0.5 text-xs tabular-nums">
+            {allReady ? `${totalSources} ready` : `${doneCount} of ${totalSources} ready`}
+            {deadCount > 0 ? ` · ${deadCount} failed` : ""}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           {deadCount > 0 ? (
             <button
               type="button"
-              className="btn-ghost !px-3 !py-1.5 text-xs"
+              className="btn-quiet text-xs"
               onClick={() => void onRetryDead()}
-              title="Re-queue only the failed (dead) sources in this course"
+              aria-label={`Retry ${deadCount} failed source${deadCount === 1 ? "" : "s"}`}
             >
-              Retry {deadCount} failed source{deadCount === 1 ? "" : "s"}
+              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              Retry failed
             </button>
           ) : null}
         </div>
+      </div>
+
+      {!allReady && totalSources > 0 ? (
         <div className="mt-3">
-          <ProgressBar pct={totalSources ? (doneCount / totalSources) * 100 : 0} />
+          <ProgressBar pct={totalSources ? Math.round((doneCount / totalSources) * 100) : 0} />
         </div>
-        {sources.length === 0 ? (
-          <p className="text-muted mt-4 text-sm">
-            No sources yet — add a YouTube link, upload a PDF or video, or add audio, text, or a
-            web article above.
-          </p>
-        ) : visibleSources.length === 0 ? (
-          <p className="text-muted mt-4 text-sm">
-            No sources match “{sourceQuery.trim()}”
-            {stateFilter !== "all" ? ` with state “${stateFilter}”` : ""}.
-          </p>
-        ) : (
-          <ul className="divide-line mt-2 divide-y">
-            {visibleSources.map((source) => {
-              const openTarget = sourceOpenUrl(source);
-              const openTitle = openTarget
-                ? openTarget.external
-                  ? `Open original article in a new tab: ${source.title}`
-                  : `Open downloaded source in a new tab: ${source.title}`
-                : "";
+      ) : null}
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <input
+          className="input !h-8 min-w-0 flex-1 basis-48 !py-1 text-xs"
+          placeholder="Search materials…"
+          value={sourceQuery}
+          onChange={(event) => onSourceQueryChange(event.target.value)}
+          aria-label="Filter sources"
+        />
+        <select
+          className="input !h-8 !w-auto !py-1 text-xs"
+          value={stateFilter}
+          onChange={(event) => onStateFilterChange(event.target.value as StateFilter)}
+          aria-label="Filter by status"
+        >
+          <option value="all">All statuses</option>
+          <option value="active">In progress</option>
+          <option value="done">Ready</option>
+          <option value="dead">Failed</option>
+        </select>
+        {selected.size > 0 ? (
+          <ConfirmButton
+            label={`Delete ${selected.size} selected`}
+            confirmLabel="Confirm delete"
+            className="btn-danger-ghost !py-1 text-xs"
+            onConfirm={deleteSelected}
+          />
+        ) : null}
+      </div>
+
+      {visibleSources.length === 0 ? (
+        <p className="text-muted mt-5 text-sm">
+          {totalSources === 0
+            ? "No materials yet. Use Add material to add videos, PDFs, audio, text, or articles."
+            : "No materials match these filters."}
+        </p>
+      ) : (
+        <>
+          <div className="mt-3 flex items-center gap-2 border-line border-b pb-2 text-xs text-muted">
+            <input
+              type="checkbox"
+              className="accent-accent h-4 w-4 rounded"
+              checked={pageAllSelected}
+              onChange={togglePage}
+              aria-label="Select all materials on this page"
+            />
+            <span>
+              {safePage * PAGE_SIZE + 1}–{Math.min((safePage + 1) * PAGE_SIZE, visibleSources.length)} of{" "}
+              {visibleSources.length}
+            </span>
+          </div>
+          <ul className="divide-line divide-y">
+            {pageRows.map((source) => {
+              const openHref = sourceOpenUrl(source);
+              const failed = source.job?.state === "dead";
+              const meta = formatSourceMeta(source);
+              const menuOpen = openMenu === source.id;
               return (
-                <li key={source.id} className="flex flex-wrap items-center gap-3 py-3">
-                  <SourceKindIcon kind={source.kind} />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-ink truncate text-sm font-medium" title={source.title}>
-                      {openTarget ? (
+                <li key={source.id} className="py-2.5">
+                  <div className="flex items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      className="accent-accent mt-1.5 h-4 w-4 shrink-0 rounded"
+                      checked={selected.has(source.id)}
+                      onChange={() => toggleSelected(source.id)}
+                      aria-label={`Select ${source.title}`}
+                    />
+                    <SourceKindIcon kind={source.kind} />
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className="text-ink focus-visible:ring-accent truncate rounded text-sm font-medium focus-visible:ring-2 focus-visible:outline-none"
+                        tabIndex={0}
+                        title={source.title}
+                        aria-label={source.title}
+                      >
+                        {source.title}
+                      </p>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs">
+                        {meta ? <span className="text-muted">{meta}</span> : null}
+                        {source.job ? <JobBadge state={source.job.state} /> : null}
+                        {source.job && source.job.retry_count > 0 && !failed ? (
+                          <span className="text-muted tabular-nums">retried {source.job.retry_count}×</span>
+                        ) : null}
+                      </div>
+                      {failed && source.job?.error ? (
+                        <p className="text-roseink mt-1 text-xs break-words">{source.job.error}</p>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {failed ? (
+                        <button
+                          type="button"
+                          className="btn-quiet !px-2 !py-1 text-xs"
+                          onClick={() => void onRetry(source.id)}
+                        >
+                          Retry
+                        </button>
+                      ) : null}
+                      {openHref ? (
                         <a
-                          href={openTarget.href}
+                          href={openHref}
                           target="_blank"
                           rel="noreferrer"
-                          className="hover:text-accentink hover:underline"
-                          title={openTitle}
+                          className="btn-quiet !p-1"
+                          aria-label={`Open ${source.title}`}
+                          title="Open"
                         >
-                          {source.title}
+                          <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                         </a>
-                      ) : (
-                        source.title
-                      )}
-                    </p>
-                    <p className="text-muted mt-0.5 text-xs">
-                      {formatSourceMeta(source)}
-                      {source.job && source.job.retry_count > 0
-                        ? ` · retried ${source.job.retry_count}×`
-                        : ""}
-                    </p>
-                    {source.job?.error && source.job.state === "dead" ? (
-                      <p className="text-roseink mt-1 line-clamp-2 text-xs">
-                        {source.job.error}
-                      </p>
-                    ) : null}
+                      ) : null}
+                      <div
+                        className="relative"
+                        ref={menuOpen ? menuRef : undefined}
+                      >
+                        <button
+                          type="button"
+                          className="btn-quiet !p-1"
+                          aria-label={`More actions for ${source.title}`}
+                          aria-haspopup="menu"
+                          aria-expanded={menuOpen}
+                          title="More actions"
+                          onClick={() =>
+                            setOpenMenu((current) => (current === source.id ? null : source.id))
+                          }
+                        >
+                          <MoreHorizontal
+                            className="h-4 w-4"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                        </button>
+                        {menuOpen ? (
+                          <div
+                            role="menu"
+                            aria-label={`Actions for ${source.title}`}
+                            className="border-line bg-surface absolute right-0 z-20 mt-1 w-36 rounded-lg border p-1 shadow-xl"
+                          >
+                            {failed ? (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="hover:bg-hover text-ink flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs"
+                                onClick={() => {
+                                  setOpenMenu(null);
+                                  void onRetry(source.id);
+                                }}
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Retry
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="hover:bg-hover text-roseink flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs"
+                              onClick={() => {
+                                setOpenMenu(null);
+                                void onDeleteSource(source.id);
+                              }}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Delete
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
                   </div>
-                  {source.job ? (
-                    <JobBadge state={source.job.state} />
-                  ) : (
-                    <span className="chip tint-neutral">no job</span>
-                  )}
-                  {source.job?.state === "dead" ? (
-                    <button
-                      type="button"
-                      className="btn-danger-ghost"
-                      onClick={() => void onRetry(source.id)}
-                    >
-                      Retry
-                    </button>
-                  ) : null}
-                  {openTarget ? (
-                    <a
-                      href={openTarget.href}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-accentink inline-flex items-center gap-1 text-xs font-medium hover:underline"
-                      title={openTitle}
-                    >
-                      Open
-                      <ExternalLink
-                        className="h-3 w-3"
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                      />
-                    </a>
-                  ) : null}
-                  <ConfirmButton
-                    label="Delete"
-                    confirmLabel="Confirm delete"
-                    title={`Delete “${source.title}” (download, segments and jobs go; notes and quiz stay)`}
-                    onConfirm={() => onDeleteSource(source.id)}
-                  />
                 </li>
               );
             })}
           </ul>
-        )}
-      </details>
-      <section className="panel overflow-hidden">
-        <div className="p-5 pb-0 sm:px-6">
-          <h3 className="text-ink mt-1 text-base font-semibold">
-            Add videos, PDF pages, audio, text, or articles
-          </h3>
-          <p className="text-muted mt-1 text-xs">
-            Playlists open a selection page — nothing downloads by default. PDF page ranges let you
-            ingest just one chapter or section; audio, Markdown/text uploads, and web articles are
-            available in the forms below.
-          </p>
-        </div>
-        <div className="p-5 sm:px-6">
-          <div
-            className="border-line bg-surface2/50 flex gap-1 rounded-lg border p-1"
-            role="tablist"
-            aria-label="Add content"
-          >
-            {(
-              [
-                ["youtube", "YouTube / playlist"],
-                ["pdf", "PDF book / pages"],
-                ["video", "Video file"],
-              ] as [AddTab, string][]
-            ).map(([key, label]) => (
+          {pageCount > 1 ? (
+            <div className="mt-3 flex items-center justify-between gap-2 text-xs">
               <button
-                key={key}
                 type="button"
-                role="tab"
-                aria-selected={addTab === key}
-                onClick={() => onAddTabChange(key)}
-                className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
-                  addTab === key
-                    ? "bg-surface text-ink shadow-sm"
-                    : "text-muted hover:text-ink"
-                }`}
+                className="btn-quiet text-xs"
+                disabled={safePage === 0}
+                onClick={() => setPage((value) => Math.max(0, value - 1))}
               >
-                {label}
+                Previous
               </button>
-            ))}
-          </div>
-
-          <div className="mt-4">
-            {addTab === "youtube" && (
-              <form onSubmit={onYouTubeSubmit} className="flex flex-col gap-2.5 sm:flex-row">
-                <input
-                  className="input flex-1"
-                  type="url"
-                  required
-                  placeholder="https://youtube.com/watch?v=… or a playlist URL"
-                  value={url}
-                  onChange={(e) => onUrlChange(e.target.value)}
-                  aria-label="YouTube URL"
-                />
-                <button type="submit" className="btn-primary shrink-0" disabled={busy || !url.trim()}>
-                  {busy ? <Spinner className="h-4 w-4" /> : null} Add video
-                </button>
-              </form>
-            )}
-            {addTab === "pdf" && (
-              <>
-                <form onSubmit={onPdfSubmit} className="space-y-3">
-                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-                    <label className="input hover:border-accentline flex-1 cursor-pointer">
-                      {pdfFile ? pdfFile.name : "Choose a PDF book…"}
-                      <input
-                        ref={pdfInputRef}
-                        type="file"
-                        accept="application/pdf"
-                        className="hidden"
-                        onChange={(e) => onPdfFileChange(e.target.files?.[0] ?? null)}
-                        aria-label="PDF file"
-                      />
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      className="input !w-28"
-                      placeholder="From page"
-                      value={pdfPageStart}
-                      onChange={(e) => onPdfPageStartChange(e.target.value)}
-                      aria-label="Starting page (optional)"
-                    />
-                    <input
-                      type="number"
-                      min={1}
-                      className="input !w-28"
-                      placeholder="To page"
-                      value={pdfPageEnd}
-                      onChange={(e) => onPdfPageEndChange(e.target.value)}
-                      aria-label="Ending page (optional)"
-                    />
-                    <button
-                      type="submit"
-                      className="btn-primary shrink-0"
-                      disabled={busy || !pdfFile}
-                    >
-                      {busy ? <Spinner className="h-4 w-4" /> : null} Upload PDF
-                    </button>
-                  </div>
-                  <p className="text-muted text-xs">
-                    Leave the page fields blank for the whole book. Pick a chapter below to fill
-                    the page range, or queue chapters as separate sources.
-                  </p>
-                </form>
-                {pdfFile ? (
-                  <div className="mt-4">
-                    <PdfTocPicker
-                      courseId={courseId}
-                      file={pdfFile}
-                      onApplyRange={(start, end) => {
-                        onPdfPageStartChange(String(start));
-                        onPdfPageEndChange(String(end));
-                      }}
-                      onQueued={() => void onPdfQueued()}
-                      onToast={onToast}
-                    />
-                  </div>
-                ) : null}
-              </>
-            )}
-            {addTab === "video" && (
-              <form onSubmit={onVideoSubmit} className="space-y-3">
-                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-                  <label className="input hover:border-accentline flex-1 cursor-pointer">
-                    {videoFile ? videoFile.name : "Choose a video file…"}
-                    <input
-                      ref={videoInputRef}
-                      type="file"
-                      accept="video/*"
-                      className="hidden"
-                      onChange={(e) => onVideoFileChange(e.target.files?.[0] ?? null)}
-                      aria-label="Video file"
-                    />
-                  </label>
-                  <label className="input hover:border-accentline flex-1 cursor-pointer">
-                    {captionsFile ? captionsFile.name : "Captions (.vtt, optional)…"}
-                    <input
-                      ref={captionsInputRef}
-                      type="file"
-                      accept=".vtt,text/vtt"
-                      className="hidden"
-                      onChange={(e) => onCaptionsFileChange(e.target.files?.[0] ?? null)}
-                      aria-label="Caption file"
-                    />
-                  </label>
-                  <button
-                    type="submit"
-                    className="btn-primary shrink-0"
-                    disabled={busy || !videoFile}
-                  >
-                    {busy ? <Spinner className="h-4 w-4" /> : null} Upload video
-                  </button>
-                </div>
-                <p className="text-muted text-xs">
-                  No captions? Speech-to-text runs automatically once the ASR model is downloaded in
-                  Global Settings → Speech-to-Text.
-                </p>
-              </form>
-            )}
-          </div>
-        </div>
-      </section>
-    </div>
+              <span className="text-muted tabular-nums">
+                Page {safePage + 1} of {pageCount}
+              </span>
+              <button
+                type="button"
+                className="btn-quiet text-xs"
+                disabled={safePage >= pageCount - 1}
+                onClick={() => setPage((value) => Math.min(pageCount - 1, value + 1))}
+              >
+                Next
+              </button>
+            </div>
+          ) : null}
+        </>
+      )}
+    </section>
   );
 }

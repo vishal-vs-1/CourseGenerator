@@ -1,10 +1,12 @@
 /* Global AI-generation build dock: builds keep running on the server while the
  * learner moves between pages; this floating card shows live AI-generation
- * stages, elapsed/ETA timing, completion, cancellation, or failure from
- * anywhere in the app. Live snapshots arrive over /api/events via
+ * stages, indeterminate state, elapsed/ETA timing, failed/skipped counts,
+ * completion, cancellation, or failure from anywhere in the app. Live
+ * snapshots arrive over /api/events via
  * useEventStream; a 3s active-builds poll runs only while the stream is not
  * connected and pauses while the tab is hidden. Running builds can collapse to
- * a pill and expand back to the full compact stepper card. Source processing
+ * a pill (Working… when indeterminate) and expand back to the full compact
+ * stepper card. Source processing
  * runs separately before AI generation and is surfaced on the course page. */
 
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
@@ -16,6 +18,7 @@ import { api } from "../api";
 import { useEventStream } from "../hooks/useEventStream";
 import { BuildStepper } from "./BuildStepper";
 import { DURATION_MICRO, DURATION_PANEL, EASE_OUT_EXPO } from "./motion";
+import { formatBuildItemCounts, formatBuildPercent } from "./course/buildProgressFormat";
 import { Spinner } from "./ui";
 import type { BuildProgress } from "../types";
 
@@ -38,7 +41,7 @@ function runKey(build: Pick<BuildProgress, "course_id" | "started_at">): string 
 }
 
 /** Validate and normalize a build snapshot received over SSE. */
-function parseSnapshot(raw: unknown): BuildProgress | null {
+export function parseSnapshot(raw: unknown): BuildProgress | null {
   if (!raw || typeof raw !== "object") return null;
   const value = raw as Partial<BuildProgress>;
   if (
@@ -86,11 +89,19 @@ function parseSnapshot(raw: unknown): BuildProgress | null {
     ...(typeof value.current_stage === "string" || value.current_stage === null
       ? { current_stage: value.current_stage }
       : {}),
+    ...(typeof value.indeterminate === "boolean" ? { indeterminate: value.indeterminate } : {}),
+    ...(typeof value.work_done === "number" ? { work_done: value.work_done } : {}),
+    ...(typeof value.work_total === "number" ? { work_total: value.work_total } : {}),
+    ...(typeof value.failed_items === "number" ? { failed_items: value.failed_items } : {}),
+    ...(typeof value.skipped_items === "number" ? { skipped_items: value.skipped_items } : {}),
   };
 }
 
 /** Insert or replace one course's snapshot, ignoring stale out-of-order frames. */
-function upsertSnapshot(list: BuildProgress[], snapshot: BuildProgress): BuildProgress[] {
+export function upsertSnapshot(
+  list: BuildProgress[],
+  snapshot: BuildProgress,
+): BuildProgress[] {
   const index = list.findIndex((build) => build.course_id === snapshot.course_id);
   if (index === -1) return [...list, snapshot];
   const existing = list[index];
@@ -413,12 +424,15 @@ export function BuildDock() {
           const collapsedNow = running && collapsed.has(runKey(build));
           // The extra ":pill" suffix lets AnimatePresence crossfade pill/card.
           const itemKey = `${stateKey}${collapsedNow ? ":pill" : ""}`;
+          const itemCounts = formatBuildItemCounts(build);
 
           if (collapsedNow) {
             const activeVerb = build.mode === "regenerate" ? "Regenerating" : "Building";
             const pillLabel = cancelRequested
               ? "Cancelling…"
-              : `${activeVerb} ${build.percent}%`;
+              : build.indeterminate
+                ? "Working…"
+                : `${activeVerb} ${formatBuildPercent(build)}`;
             return (
               <motion.button
                 key={itemKey}
@@ -442,7 +456,7 @@ export function BuildDock() {
                 onClick={() => toggleCollapsed(build)}
                 aria-expanded={false}
                 aria-label={`Show build progress: ${pillLabel} for ${build.course_title}`}
-                title={`Building · ${pillLabel} · ${build.course_title}`}
+                title={`${activeVerb} · ${pillLabel} · ${build.course_title}`}
                 className="border-accentline bg-surface text-ink hover:bg-hover inline-flex max-w-full cursor-pointer items-center gap-2 self-end rounded-full border px-3.5 py-2 text-xs font-medium shadow-lg transition-colors"
               >
                 <Spinner className="h-3.5 w-3.5 shrink-0" />
@@ -503,7 +517,7 @@ export function BuildDock() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <Link
-                      to={`/courses/${build.course_id}?tab=generate`}
+                      to={`/courses/${build.course_id}?tab=materials`}
                       className="text-ink hover:text-accentink min-w-0 flex-1 truncate text-sm font-semibold transition"
                     >
                       {title}
@@ -517,7 +531,7 @@ export function BuildDock() {
                         {running
                           ? cancelRequested
                             ? ""
-                            : `${build.percent}%`
+                            : formatBuildPercent(build)
                           : build.status === "complete"
                             ? "100%"
                             : ""}
@@ -541,9 +555,17 @@ export function BuildDock() {
                     </div>
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span className="chip tint-indigo !px-2 !py-0 text-xs">
-                      Building
-                    </span>
+                    {build.current_stage ? (
+                      <span className="text-muted text-xs">
+                        {build.steps.find((step) => step.key === build.current_stage)?.message ||
+                          build.steps.find((step) => step.key === build.current_stage)?.label}
+                      </span>
+                    ) : null}
+                    {build.eta_seconds != null && running ? (
+                      <span className="text-faint text-xs tabular-nums">
+                        ~{Math.max(1, Math.round(build.eta_seconds / 60))}m left
+                      </span>
+                    ) : null}
                     {build.model ? (
                       <span className="text-faint text-xs">
                         Model: <span className="text-muted font-medium">{build.model}</span>
@@ -554,12 +576,12 @@ export function BuildDock() {
                   {running ? (
                     <div className="mt-1.5">
                       <BuildStepper progress={build} compact />
-                      <div className="mt-2 flex items-center justify-between gap-2">
-                        <span className="text-muted text-xs">
-                          {cancelRequested
-                            ? "Cancelling at the next checkpoint…"
-                            : "You can keep using the app while this runs."}
-                        </span>
+                      <div className="mt-2 flex items-center justify-end gap-2">
+                        {cancelRequested ? (
+                          <span className="text-muted mr-auto text-xs">
+                            Cancelling at the next checkpoint…
+                          </span>
+                        ) : null}
                         <button
                           type="button"
                           className="text-roseink shrink-0 text-xs font-medium hover:underline disabled:opacity-50"
@@ -570,7 +592,7 @@ export function BuildDock() {
                         </button>
                       </div>
                       <Link
-                        to={`/courses/${build.course_id}?tab=generate`}
+                        to={`/courses/${build.course_id}?tab=materials`}
                         className="text-accentink mt-1 inline-block text-xs font-medium hover:underline"
                       >
                         View details
@@ -590,20 +612,29 @@ export function BuildDock() {
                           {build.error}
                         </p>
                       ) : null}
+                      {itemCounts ? (
+                        <p
+                          className={`mt-1 text-xs tabular-nums ${
+                            failed ? "text-roseink" : "text-muted"
+                          }`}
+                        >
+                          {itemCounts}
+                        </p>
+                      ) : null}
                     </>
                   )}
 
                   {!running ? (
                     <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
                       <Link
-                        to={`/courses/${build.course_id}?tab=generate`}
+                        to={`/courses/${build.course_id}?tab=materials`}
                         className="text-accentink font-medium hover:underline"
                       >
                         View details
                       </Link>
                       {failed ? (
                         <Link to="/settings" className="text-muted hover:text-ink hover:underline">
-                          Global Settings
+                          Settings
                         </Link>
                       ) : null}
                       <button

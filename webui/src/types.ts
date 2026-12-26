@@ -1,6 +1,7 @@
 /* API payload types mirroring the FastAPI serializers in web/app.py. */
 
 export type LearnerStatus = "not_started" | "started" | "complete";
+export type ReadingStatus = "not_started" | "reading" | "read";
 
 /** Honest, scope-aware learning stats shared by course list/detail/progress. */
 export interface CourseLearningStats {
@@ -9,6 +10,15 @@ export interface CourseLearningStats {
   questions_seen: number;
   questions_missed: number;
   mastery_pct: number | null;
+  /** Reading completion: topics marked read / total topics. */
+  read_topics: number;
+  mastered_topics: number;
+  reading_pct: number;
+  /** Unique attempted questions / total questions. */
+  coverage_pct: number | null;
+  /** Latest-correct / attempted questions; null when nothing was attempted. */
+  accuracy_pct: number | null;
+  weak_topic_count: number;
   /* Quiz scores are separated by session scope so partial quizzes never inflate. */
   full_quiz_best_score: number | null;
   full_quiz_latest_score: number | null;
@@ -108,16 +118,33 @@ export interface TopicSummary {
   subtopics: number;
   has_note: boolean;
   status: LearnerStatus;
+  reading_status: ReadingStatus;
   accuracy: number | null;
+  coverage_pct: number | null;
   answered: number;
   total: number;
   mastered: number;
   missed: number;
+  wrong_count: number;
   topic_quiz_best_score: number | null;
   topic_quiz_latest_score: number | null;
   topic_quiz_count: number;
-  /** True when the learner explicitly marked this topic complete by hand. */
+  /** True when the learner explicitly marked this topic read by hand. */
   manually_completed: boolean;
+  read: boolean;
+  completed_at: string | null;
+  first_viewed_at: string | null;
+  last_viewed_at: string | null;
+  last_practiced_at: string | null;
+  weak: boolean;
+}
+
+export interface DuplicateTopicGroup {
+  topic_ids: string[];
+  titles: string[];
+  similarity: number;
+  content_similarity: number;
+  reason: string;
 }
 
 export interface GenerationInfo {
@@ -143,7 +170,7 @@ export interface BuildStep {
   done: number;
   total: number;
   percent: number;
-  state: "pending" | "running" | "complete";
+  state: "pending" | "running" | "complete" | "failed";
   message: string;
 }
 
@@ -154,6 +181,11 @@ export interface BuildProgress {
   mode: "build" | "regenerate";
   status: "running" | "complete" | "failed" | "cancelled";
   percent: number;
+  indeterminate?: boolean;
+  work_done?: number;
+  work_total?: number;
+  failed_items?: number;
+  skipped_items?: number;
   message: string;
   error: string | null;
   steps: BuildStep[];
@@ -179,6 +211,7 @@ export interface CourseDetail extends CourseLearningStats {
   generation: GenerationInfo;
   build_progress: BuildProgress | null;
   topics: TopicSummary[];
+  duplicate_topics?: DuplicateTopicGroup[];
   visual_enabled: boolean;
   visual_timing: string;
   visual_height: number;
@@ -271,6 +304,8 @@ export interface SessionPayload {
   items: SessionItem[];
   draft_answers: Record<string, string>;
   submitted: boolean;
+  /** Server-persisted absolute deadline for timed sessions, or null. */
+  timer_expires_at?: string | null;
   /** Last visited question index restored with the draft. */
   current_index: number;
   /** Question ids flagged for later review in this session. */
@@ -280,7 +315,11 @@ export interface SessionPayload {
 export interface MistakesPayload {
   course: { id: string; title: string };
   count: number;
-  questions: (Question & { topic_title: string; times_seen: number })[];
+  questions: (Question & {
+    topic_title: string;
+    times_seen: number;
+    wrong_count: number;
+  })[];
 }
 
 export interface PersonalNotePayload {
@@ -298,21 +337,32 @@ export interface ResultItem {
 export interface SessionResults {
   results: ResultItem[];
   submitted?: boolean;
+  /** Topic ids that transitioned into full question mastery on this submit. */
+  newly_mastered_topic_ids?: string[];
 }
 
 export interface TopicProgress {
   id: string;
   title: string;
   status: LearnerStatus;
+  reading_status: ReadingStatus;
   accuracy: number | null;
+  coverage_pct: number | null;
   answered: number;
   total: number;
   mastered: number;
   missed: number;
+  wrong_count: number;
   topic_quiz_best_score: number | null;
   topic_quiz_latest_score: number | null;
   topic_quiz_count: number;
   manually_completed: boolean;
+  read: boolean;
+  completed_at: string | null;
+  first_viewed_at: string | null;
+  last_viewed_at: string | null;
+  last_practiced_at: string | null;
+  weak: boolean;
 }
 
 export type SessionScopeKind =
@@ -338,6 +388,7 @@ export interface SessionSummary {
   scope_label: string;
   topic_ids: string[];
   mode: string;
+  timer_expires_at?: string | null;
 }
 
 export interface CourseProgress extends CourseLearningStats {

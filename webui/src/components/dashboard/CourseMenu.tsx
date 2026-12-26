@@ -723,9 +723,7 @@ export function CourseMenu({
                               ? "border-accent ring-accent ring-2 ring-offset-1"
                               : "border-white/50"
                           }`}
-                          style={{
-                            background: `linear-gradient(135deg, ${preset.from}, ${preset.to})`,
-                          }}
+                          style={{ backgroundColor: preset.swatch }}
                         />
                       );
                     })}

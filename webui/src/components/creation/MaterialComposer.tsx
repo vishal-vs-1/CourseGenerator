@@ -5,7 +5,8 @@
  *   with active state and arrow-key navigation.
  * - Render per-type inputs: URL fields for YouTube/website; file pickers,
  *   drag-and-drop with auto-detection, PDF page range fields, optional video
- *   captions, and local object-URL previews for PDF/video files.
+ *   captions, a paste-text textarea for text materials, and local object-URL
+ *   previews for PDF/video files.
  * - Hand one validated draft candidate to `onStage` and clear the composer on
  *   success, keeping inline validation errors on failure.
  *
@@ -254,6 +255,7 @@ export function MaterialComposer({
 
   const [url, setUrl] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [pastedText, setPastedText] = useState("");
   const [captions, setCaptions] = useState<File | null>(null);
   const [pageStart, setPageStart] = useState("");
   const [pageEnd, setPageEnd] = useState("");
@@ -268,6 +270,7 @@ export function MaterialComposer({
   function clearFields() {
     setUrl("");
     setFile(null);
+    setPastedText("");
     setCaptions(null);
     setPageStart("");
     setPageEnd("");
@@ -326,6 +329,7 @@ export function MaterialComposer({
       // Auto-detect: switch the active tile and prefill the matching file field.
       onTypeChange(detected);
       setUrl("");
+      setPastedText("");
       setCaptions(null);
       setPageStart("");
       setPageEnd("");
@@ -383,17 +387,22 @@ export function MaterialComposer({
       url: isUrlType ? url.trim() : "",
       file: isUrlType ? null : file,
       captions: activeType === "video" ? captions : null,
+      text: activeType === "text" ? pastedText : "",
       pageStart: activeType === "pdf" ? pageStart : "",
       pageEnd: activeType === "pdf" ? pageEnd : "",
     };
   }
 
   useEffect(() => {
-    const hasInput = isUrlType ? url.trim() !== "" : file !== null;
+    const hasInput = isUrlType
+      ? url.trim() !== ""
+      : activeType === "text"
+        ? file !== null || pastedText.trim() !== ""
+        : file !== null;
     onPendingChange?.(hasInput ? buildCandidate() : null);
     // buildCandidate only reads the fields listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeType, url, file, captions, pageStart, pageEnd, onPendingChange]);
+  }, [activeType, url, file, pastedText, captions, pageStart, pageEnd, onPendingChange]);
 
   /** Validate + stage the current fields; clears them on success. */
   function stageCurrent(focusInput = false): boolean {
@@ -483,7 +492,7 @@ export function MaterialComposer({
                   htmlFor={`${baseId}-url`}
                   className="text-ink block text-sm font-medium"
                 >
-                  {activeType === "youtube" ? "YouTube URL" : "Website URL"}
+                  Link
                 </label>
                 <div className="relative mt-1.5">
                   {urlIcon}
@@ -503,8 +512,15 @@ export function MaterialComposer({
                     disabled={disabled}
                     aria-describedby={`${baseId}-hint`}
                     onChange={(event) => {
-                      setUrl(event.target.value);
+                      const next = event.target.value;
+                      setUrl(next);
                       setError(null);
+                      // Auto-detect YouTube vs website links as soon as a URL is pasted.
+                      if (/^https?:\/\//i.test(next.trim())) {
+                        const isYouTube = /(?:youtube\.com|youtu\.be)/i.test(next);
+                        if (isYouTube && activeType !== "youtube") onTypeChange("youtube");
+                        if (!isYouTube && activeType !== "website") onTypeChange("website");
+                      }
                     }}
                   />
                 </div>
@@ -579,6 +595,31 @@ export function MaterialComposer({
                   ) : null}
                 </div>
               </div>
+
+              {activeType === "text" ? (
+                <div>
+                  <label
+                    htmlFor={`${baseId}-pasted-text`}
+                    className="text-ink block text-xs font-medium"
+                  >
+                    Or paste text
+                  </label>
+                  <textarea
+                    id={`${baseId}-pasted-text`}
+                    className="input mt-1.5 min-h-24 resize-y !py-2 text-xs"
+                    placeholder="Paste Markdown or plain text here…"
+                    value={pastedText}
+                    disabled={disabled}
+                    onChange={(event) => {
+                      setPastedText(event.target.value);
+                      setError(null);
+                    }}
+                  />
+                  <p className="text-muted mt-1 text-xs leading-relaxed">
+                    Pasted text is uploaded as a Markdown file.
+                  </p>
+                </div>
+              ) : null}
 
               {activeType === "pdf" ? (
                 <div className="space-y-2">
@@ -718,29 +759,13 @@ export function MaterialComposer({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              className="btn-primary !py-2 text-xs"
+              className="btn-ghost !py-2 text-xs"
               disabled={disabled}
-              onClick={() => stageCurrent()}
+              onClick={() => stageCurrent(isUrlType)}
             >
               <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-              Add to queue
+              Add another material
             </button>
-            {isUrlType ? (
-              <button
-                type="button"
-                className="btn-ghost !py-2 text-xs"
-                disabled={disabled}
-                title="Stage this URL and keep the field ready for another link"
-                onClick={() => stageCurrent(true)}
-              >
-                Add another
-              </button>
-            ) : null}
-            <span className="text-muted ml-auto text-xs">
-              {isUrlType
-                ? "Add as many links as you need before creating the course."
-                : "Each add stages the file for this course."}
-            </span>
           </div>
         </div>
       </div>

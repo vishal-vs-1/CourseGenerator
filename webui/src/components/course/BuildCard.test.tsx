@@ -1,9 +1,10 @@
-/* Behavior tests for BuildCard's build and regenerate buttons. */
+/* Behavior tests for BuildCard's compact Generate form and advanced actions. */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
+import type { BuildProgress } from "../../types";
 import { BuildCard } from "./BuildCard";
 import type { BuildCardProps } from "./BuildCard";
 
@@ -44,25 +45,124 @@ function renderCard(props: BuildCardProps) {
   );
 }
 
-describe("BuildCard regenerate", () => {
-  it("starts at once and says that edited notes and answers are kept", () => {
+/** Minimal running build snapshot for dialog progress assertions. */
+function makeProgress(overrides: Partial<BuildProgress> = {}): BuildProgress {
+  return {
+    course_id: "c1",
+    course_title: "Test Course",
+    model: "openai/gpt-5",
+    mode: "build",
+    status: "running",
+    percent: 42,
+    message: "Writing notes",
+    error: null,
+    steps: [
+      {
+        key: "notes",
+        label: "Writing notes",
+        done: 1,
+        total: 4,
+        percent: 25,
+        state: "running",
+        message: "",
+      },
+    ],
+    started_at: "2026-12-24T10:00:00Z",
+    updated_at: "2026-12-24T10:00:10Z",
+    finished_at: null,
+    cancel_requested: false,
+    elapsed_seconds: 10,
+    eta_seconds: null,
+    ...overrides,
+  };
+}
+
+describe("BuildCard generate", () => {
+  it("puts regenerate in Advanced and confirms before starting", async () => {
     const onBuildClick = vi.fn();
     renderCard(makeProps({ manualNotes: 2, onBuildClick }));
-
-    expect(screen.getByText(/It keeps questions you answered/)).toHaveTextContent(
-      "and your 2 edited notes.",
+    expect(screen.getByRole("heading", { name: "Generate course" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Regenerate" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Advanced options" }));
+    expect(screen.getByText(/Regenerate overwrites generated notes/)).toHaveTextContent(
+      "preserves your edited notes (2)",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+
+    const trigger = screen.getByRole("button", { name: "Regenerate" });
+    fireEvent.click(trigger);
+    expect(onBuildClick).not.toHaveBeenCalled();
+
+    const dialog = screen.getByRole("dialog", { name: "Confirm regenerate" });
+    expect(
+      within(dialog).getByText(
+        /Regenerate overwrites generated notes and unanswered questions for every topic/,
+      ),
+    ).toHaveTextContent("preserves your edited notes (2)");
+    expect(
+      within(dialog).getByText(/answered, edited, or flagged questions/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Confirm regenerate" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(onBuildClick).not.toHaveBeenCalled();
+
+    fireEvent.click(trigger);
+    const reopened = screen.getByRole("dialog", { name: "Confirm regenerate" });
+    fireEvent.click(within(reopened).getByRole("button", { name: "Regenerate" }));
+    expect(onBuildClick).toHaveBeenCalledTimes(1);
     expect(onBuildClick).toHaveBeenCalledWith("regenerate");
-    expect(screen.queryByText(/overwrite/i)).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Confirm regenerate" }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it("closes the regenerate confirmation on Escape without starting", async () => {
+    const onBuildClick = vi.fn();
+    renderCard(makeProps({ onBuildClick }));
+    fireEvent.click(screen.getByRole("button", { name: "Advanced options" }));
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    expect(screen.getByRole("dialog", { name: "Confirm regenerate" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Confirm regenerate" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(onBuildClick).not.toHaveBeenCalled();
   });
 
   it("starts a normal build and hides Regenerate without topics", () => {
     const onBuildClick = vi.fn();
     renderCard(makeProps({ topicCount: 0, onBuildClick }));
-
-    expect(screen.queryByRole("button", { name: "Regenerate" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Build" }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
     expect(onBuildClick).toHaveBeenCalledWith("build");
+    fireEvent.click(screen.getByRole("button", { name: "Advanced options" }));
+    expect(screen.queryByRole("button", { name: "Regenerate" })).not.toBeInTheDocument();
+  });
+
+  it("shows detailed progress inside the Generate dialog while building", () => {
+    renderCard(makeProps({ building: true, buildProgress: makeProgress() }));
+    expect(screen.getByRole("button", { name: /Generating… 42%/ })).toBeDisabled();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
+    expect(screen.getByText(/Elapsed 00:10/)).toBeInTheDocument();
+    expect(screen.queryByText(/Est\. remaining/)).not.toBeInTheDocument();
+  });
+
+  it("uses the indeterminate label instead of 0% for unknown work totals", () => {
+    renderCard(
+      makeProps({
+        building: true,
+        buildProgress: makeProgress({ indeterminate: true, percent: 0 }),
+      }),
+    );
+    expect(screen.getByRole("button", { name: /Generating… Working…/ })).toBeDisabled();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Generating… 0%/)).not.toBeInTheDocument();
   });
 });

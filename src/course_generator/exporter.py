@@ -154,6 +154,7 @@ def dump_course(db: Database, course_id: str) -> dict[str, Any]:
     notes_by_topic = notes.list_for_course(course_id)
     questions_by_topic: dict[str | None, list[dict[str, Any]]] = {}
     stats = questions.stats_for_course(course_id)
+    mastery_details = questions.mastery_details_for_course(course_id)
     question_versions = {
         str(row["id"]): str(row["prompt_version"])
         for row in db.query(
@@ -162,6 +163,11 @@ def dump_course(db: Database, course_id: str) -> dict[str, Any]:
     }
     for question in questions.list_for_course(course_id):
         seen, correct, wrong = stats.get(question.id, (0, 0, 0))
+        details = mastery_details.get(question.id)
+        stats_payload: dict[str, Any] = {"seen": seen, "correct": correct, "wrong": wrong}
+        if details:
+            stats_payload["last_correct"] = details.get("last_correct")
+            stats_payload["last_seen_at"] = details.get("last_seen_at")
         questions_by_topic.setdefault(question.topic_id, []).append(
             {
                 "id": question.id,
@@ -174,7 +180,7 @@ def dump_course(db: Database, course_id: str) -> dict[str, Any]:
                 "difficulty": question.difficulty,
                 "source_ref": _citation_json(question.source_ref),
                 "prompt_version": question_versions.get(question.id, PROMPT_VERSION),
-                "stats": {"seen": seen, "correct": correct, "wrong": wrong},
+                "stats": stats_payload,
             }
         )
 
@@ -249,6 +255,7 @@ def dump_course(db: Database, course_id: str) -> dict[str, Any]:
                 parsed_flags = []
         if not isinstance(parsed_flags, list):
             parsed_flags = []
+        parsed_newly_mastered = _parse_json(row["newly_mastered_topic_ids_json"], [])
         session_rows.append(
             {
                 "id": row["id"],
@@ -264,6 +271,11 @@ def dump_course(db: Database, course_id: str) -> dict[str, Any]:
                 "submitted": bool(row["submitted_at"]) or bool(stored_answers),
                 "submitted_at": row["submitted_at"],
                 "created_at": row["created_at"],
+                "scope_kind": row["scope_kind"],
+                "scope_label": row["scope_label"],
+                "question_bank_size": row["question_bank_size"],
+                "timer_expires_at": row["timer_expires_at"],
+                "newly_mastered_topic_ids": [str(tid) for tid in parsed_newly_mastered],
             }
         )
 
@@ -603,8 +615,14 @@ def _import_questions(
         correct = int(stats.get("correct") or 0)
         wrong = int(stats.get("wrong") or 0)
         if seen or correct or wrong:
-            last_correct = 1 if wrong == 0 and correct > 0 else 0
-            stats_rows.append((new_question_id, seen, correct, wrong, utcnow(), last_correct))
+            raw_last = stats.get("last_correct")
+            last_correct = (
+                int(bool(raw_last))
+                if raw_last is not None
+                else (1 if wrong == 0 and correct > 0 else 0)
+            )
+            last_seen_at = str(stats.get("last_seen_at") or utcnow())
+            stats_rows.append((new_question_id, seen, correct, wrong, last_seen_at, last_correct))
     for version, items in pending.items():
         questions_repo.add_many(items, version)
     if stats_rows:
@@ -646,6 +664,14 @@ def _import_sessions(
             ]
             if mapped_topics:
                 scope["topic_ids"] = mapped_topics
+        if isinstance(old_scope.get("question_ids"), list):
+            mapped_requested = [
+                question_map[str(qid)]
+                for qid in old_scope["question_ids"]
+                if str(qid) in question_map
+            ]
+            if mapped_requested:
+                scope["question_ids"] = mapped_requested
         if old_scope.get("mode"):
             scope["mode"] = old_scope["mode"]
         raw_orders = _as_dict(raw.get("option_orders"))
@@ -653,11 +679,20 @@ def _import_sessions(
         for old_qid, order in raw_orders.items():
             if old_qid in question_map and isinstance(order, list):
                 orders[question_map[str(old_qid)]] = [int(i) for i in order]
+        raw_bank_size = raw.get("question_bank_size")
         session = sessions.create(
             json.dumps(scope),
             int(raw.get("seed") or 0),
             remapped_qids,
             orders,
+            scope_kind=str(raw["scope_kind"]) if raw.get("scope_kind") else None,
+            scope_label=str(raw["scope_label"]) if raw.get("scope_label") else None,
+            question_bank_size=(
+                int(raw_bank_size) if isinstance(raw_bank_size, (int, float)) else None
+            ),
+            timer_expires_at=(
+                str(raw["timer_expires_at"]) if raw.get("timer_expires_at") else None
+            ),
         )
         raw_answers = _as_dict(raw.get("answers"))
         mapped_answers = {
@@ -709,9 +744,20 @@ def _import_sessions(
             if isinstance(raw_flags, list)
             else None
         )
+        raw_newly_mastered = raw.get("newly_mastered_topic_ids")
+        mapped_newly_mastered: list[str] | None = None
+        if isinstance(raw_newly_mastered, list):
+            mapped_newly_mastered = [
+                topic_map[str(tid)] for tid in raw_newly_mastered if str(tid) in topic_map
+            ]
         submitted = bool(raw.get("submitted")) or bool(mapped_answers)
         if submitted:
-            sessions.save_answers(session.id, mapped_answers, mapped_results)
+            sessions.save_answers(
+                session.id,
+                mapped_answers,
+                mapped_results,
+                newly_mastered_topic_ids=mapped_newly_mastered,
+            )
             if current_index is not None or flags is not None:
                 db.execute(
                     "UPDATE quiz_sessions SET current_index = COALESCE(?, current_index),"

@@ -1,8 +1,11 @@
 /* Pure reading-position persistence helpers for the Learn reader.
  *
  * Responsibilities:
- * - Store a per-course map of topic id -> scroll ratio (0..1) in localStorage
- *   under `cg-scroll:<courseId>` so reopening a topic restores the reading spot.
+ * - Store a per-course map of topic id -> anchored position in localStorage
+ *   under `cg-scroll:<courseId>`: current section id/index + relative position
+ *   within that section, plus the legacy whole-document ratio as a fallback.
+ * - Read legacy numeric ratio entries transparently, so reopening existing
+ *   positions keeps working after fonts/references change layout.
  * - Clamp/validate values defensively so malformed or blocked storage never
  *   breaks the reader (storage failures degrade to "no saved position").
  *
@@ -195,4 +198,139 @@ export function writeReadingPosition(
   } catch {
     // Quota or private-mode failures must not interrupt reading.
   }
+}
+
+
+/** Anchored reading position: section id + relative offset, ratio fallback. */
+export interface ReadingPositionDetail {
+  ratio: number;
+  sectionId?: string;
+  sectionIndex?: number;
+  sectionRatio?: number;
+}
+
+/** Parse a structured-or-legacy entry map, keeping invalid entries out. */
+export function parseReadingPositionDetails(
+  raw: string | null | undefined,
+): Record<string, ReadingPositionDetail> {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const result: Record<string, ReadingPositionDetail> = {};
+    for (const [topicId, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === "number" && Number.isFinite(value)) {
+        result[topicId] = { ratio: clampRatio(value) };
+      } else if (value && typeof value === "object") {
+        const record = value as Record<string, unknown>;
+        if (typeof record.ratio !== "number" || !Number.isFinite(record.ratio)) continue;
+        const detail: ReadingPositionDetail = { ratio: clampRatio(record.ratio) };
+        if (typeof record.sectionId === "string" && record.sectionId) {
+          detail.sectionId = record.sectionId;
+        }
+        if (typeof record.sectionIndex === "number" && Number.isFinite(record.sectionIndex)) {
+          detail.sectionIndex = Math.max(0, Math.trunc(record.sectionIndex));
+        }
+        if (typeof record.sectionRatio === "number" && Number.isFinite(record.sectionRatio)) {
+          detail.sectionRatio = clampRatio(record.sectionRatio);
+        }
+        result[topicId] = detail;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Read the anchored reading position for one topic (null when absent).
+ */
+export function readReadingPositionDetail(
+  courseId: string,
+  topicId: string,
+  storage?: StorageLike | null,
+): ReadingPositionDetail | null {
+  const store = resolveStorage(storage);
+  if (!store) return null;
+  try {
+    const details = parseReadingPositionDetails(store.getItem(readingPositionKey(courseId)));
+    return Object.prototype.hasOwnProperty.call(details, topicId) ? details[topicId] : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Persist an anchored section position while preserving other topics.
+ */
+export function writeReadingPositionDetail(
+  courseId: string,
+  topicId: string,
+  detail: ReadingPositionDetail,
+  storage?: StorageLike | null,
+): void {
+  const store = resolveStorage(storage);
+  if (!store) return;
+  try {
+    const details = parseReadingPositionDetails(store.getItem(readingPositionKey(courseId)));
+    details[topicId] = {
+      ratio: clampRatio(detail.ratio),
+      ...(detail.sectionId ? { sectionId: detail.sectionId } : {}),
+      ...(detail.sectionIndex !== undefined
+        ? { sectionIndex: Math.max(0, Math.trunc(detail.sectionIndex)) }
+        : {}),
+      ...(detail.sectionRatio !== undefined
+        ? { sectionRatio: clampRatio(detail.sectionRatio) }
+        : {}),
+    };
+    store.setItem(readingPositionKey(courseId), JSON.stringify(details));
+  } catch {
+    // Quota or private-mode failures must not interrupt reading.
+  }
+}
+
+/**
+ * Compute the anchored section + relative position from a scroll offset.
+ *
+ * Args:
+ *   sections: Section metrics in document order ({id, index, top, height}).
+ *   scrollY: Current window scroll offset.
+ *
+ * Returns:
+ *   Section id/index and relative 0..1 position, or null when no section fits
+ *   (including when scrollY is above the first section, so callers keep the
+ *   whole-document ratio fallback instead of jumping past the lesson intro).
+ */
+export function locateReadingSection(
+  sections: ReadonlyArray<{ id: string; index: number; top: number; height: number }>,
+  scrollY: number,
+): { sectionId: string; sectionIndex: number; sectionRatio: number } | null {
+  if (sections.length === 0) return null;
+  // Above the first note section the reader is still in the lesson heading /
+  // summary intro; omitting the anchor keeps the whole-document ratio fallback.
+  if (scrollY < sections[0].top) return null;
+  let chosen: (typeof sections)[number] | null = null;
+  for (const section of sections) {
+    if (section.top <= scrollY + 80) chosen = section;
+    else break;
+  }
+  if (!chosen) return null;
+  const height = Math.max(1, chosen.height);
+  const offset = scrollY - chosen.top;
+  return {
+    sectionId: chosen.id,
+    sectionIndex: chosen.index,
+    sectionRatio: clampRatio(offset / height),
+  };
+}
+
+/** Compute the scroll target for an anchored section position. */
+export function scrollTopForSection(
+  section: { top: number; height: number } | null | undefined,
+  sectionRatio: number | null | undefined,
+  fallbackTarget: number,
+): number {
+  if (!section || sectionRatio === null || sectionRatio === undefined) return fallbackTarget;
+  return Math.round(section.top + clampRatio(sectionRatio) * Math.max(1, section.height));
 }

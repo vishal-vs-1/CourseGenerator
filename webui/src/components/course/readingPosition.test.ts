@@ -8,11 +8,15 @@ import {
   clampRatio,
   computeScrollRatio,
   computeScrollTop,
+  locateReadingSection,
+  parseReadingPositionDetails,
   parseReadingPositions,
   readingPositionKey,
   readReadingPosition,
   readReadingPositions,
+  scrollTopForSection,
   writeReadingPosition,
+  writeReadingPositionDetail,
 } from "./readingPosition";
 import type { StorageLike } from "./readingPosition";
 
@@ -105,5 +109,47 @@ describe("readingPosition helpers", () => {
     expect(() => writeReadingPosition("course-1", "t1", 0.5, throwing)).not.toThrow();
     expect(readReadingPositions("course-1", null)).toEqual({});
     expect(() => writeReadingPosition("course-1", "t1", 0.5, null)).not.toThrow();
+  });
+
+  it("stores anchored section positions and locates the active section", () => {
+    const storage = makeStorage();
+    writeReadingPositionDetail(
+      "course-1",
+      "t1",
+      { ratio: 0.4, sectionId: "note-section-2", sectionIndex: 2, sectionRatio: 0.5 },
+      storage,
+    );
+    const detail = parseReadingPositionDetails(storage.data["cg-scroll:course-1"]);
+    expect(detail.t1).toEqual({
+      ratio: 0.4,
+      sectionId: "note-section-2",
+      sectionIndex: 2,
+      sectionRatio: 0.5,
+    });
+    const located = locateReadingSection(
+      [
+        { id: "note-section-0", index: 0, top: 100, height: 400 },
+        { id: "note-section-1", index: 1, top: 500, height: 200 },
+      ],
+      620,
+    );
+    expect(located).toEqual({ sectionId: "note-section-1", sectionIndex: 1, sectionRatio: 0.6 });
+    expect(scrollTopForSection({ top: 500, height: 200 }, 0.6, 999)).toBe(620);
+    expect(scrollTopForSection(null, 0.5, 300)).toBe(300);
+  });
+
+  it("omits the section anchor while scrolled above the first note section", () => {
+    const sections = [
+      { id: "note-section-0", index: 0, top: 300, height: 400 },
+      { id: "note-section-1", index: 1, top: 800, height: 300 },
+    ];
+    expect(locateReadingSection(sections, 0)).toBeNull();
+    expect(locateReadingSection(sections, 100)).toBeNull();
+    expect(
+      locateReadingSection([{ id: "note-section-0", index: 0, top: 100, height: 200 }], 20),
+    ).toBeNull();
+    // Once the first section begins, anchoring resumes.
+    expect(locateReadingSection(sections, 300)?.sectionId).toBe("note-section-0");
+    expect(locateReadingSection([], 400)).toBeNull();
   });
 });

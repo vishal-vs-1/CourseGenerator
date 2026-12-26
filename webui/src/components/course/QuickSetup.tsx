@@ -22,7 +22,7 @@ export type QuickAddResult = "added" | "playlist" | "error";
 
 export interface QuickSetupProps {
   courseTitle: string;
-  palette: { from: string; to: string };
+  palette: { from: string; mid?: string; to: string };
   /** True while a source upload/add request is in flight. */
   busy: boolean;
   /** True while a build is being started or is already running. */
@@ -138,10 +138,8 @@ export function QuickSetup({
       <div className="panel overflow-hidden">
         <div className="border-line flex items-start gap-4 border-b px-5 py-5 sm:px-7">
           <span
-            className="text-accent-contrast flex h-11 w-11 shrink-0 items-center justify-center rounded-xl shadow-sm"
-            style={{
-              backgroundImage: `linear-gradient(135deg, ${palette.from}, ${palette.to})`,
-            }}
+            className="text-white flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
+            style={{ backgroundColor: palette.mid ?? palette.from }}
             aria-hidden="true"
           >
             <svg
@@ -264,7 +262,7 @@ export function QuickSetup({
 
             {file && kind ? (
               <div className="border-line bg-surface mt-4 inline-flex max-w-full items-center gap-2 rounded-lg border px-3 py-1.5 text-left text-xs">
-                <span className={`chip ${kind === "pdf" ? "tint-rose" : "tint-indigo"}`}>
+                <span className="chip tint-neutral">
                   {kind === "pdf" ? "PDF" : "Video"}
                 </span>
                 <span className="text-ink2 truncate font-medium" title={file.name}>

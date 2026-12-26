@@ -145,6 +145,11 @@ def _noop_emit(stage: str, completed: int, total: int, message: str) -> None:
     return None
 
 
+def _noop_report_failure(source_id: str) -> None:
+    """Default failure hook when extraction runs without a builder."""
+    return None
+
+
 class LessonExtractor:
     """Extract canonical curriculum topics from a source or a batch of lessons.
 
@@ -173,6 +178,7 @@ class LessonExtractor:
         researcher: Researcher | None = None,
         check_cancelled: Callable[[], None] | None = None,
         emit: Callable[[str, int, int, str], None] | None = None,
+        report_failure: Callable[[str], None] | None = None,
         reference_cache: dict[str, str] | None = None,
     ) -> None:
         """Bind extraction dependencies and progress/cancel hooks.
@@ -186,6 +192,8 @@ class LessonExtractor:
             researcher: Optional web reference resolver.
             check_cancelled: Cancellation checkpoint callback.
             emit: Coarse progress callback.
+            report_failure: Called with a source id when its lesson extraction
+                fails and is skipped, so callers can report failed item counts.
             reference_cache: Shared cache of web subject references.
         """
         self._topics = topics
@@ -196,6 +204,7 @@ class LessonExtractor:
         self._researcher = researcher
         self._check_cancelled = check_cancelled or _noop_check_cancelled
         self._emit = emit or _noop_emit
+        self._report_failure = report_failure or _noop_report_failure
         # Web subject reference is cached per extractor/builder instance so
         # batches do not re-query the same subject.
         self._reference_cache: dict[str, str] = (
@@ -592,6 +601,7 @@ class LessonExtractor:
                 raise
             except Exception as exc:  # no fallback: this lesson contributes no topics
                 failures.append(exc)
+                self._report_failure(source_id)
                 if len(failures) >= _MAX_DEAD_CALLS and not extracted:
                     # Nothing has worked yet: assume an outage instead of
                     # waiting through a full timeout for every lesson.
