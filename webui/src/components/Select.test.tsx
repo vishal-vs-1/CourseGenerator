@@ -87,6 +87,39 @@ describe("Select", () => {
     await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
   });
 
+  it("measures before the first open so a cramped trigger animates upward", async () => {
+    const originalHeight = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 320 });
+    try {
+      render(<ControlledSelect />);
+      const select = screen.getByLabelText("Letter");
+      select.getBoundingClientRect = () =>
+        ({
+          top: 260,
+          bottom: 290,
+          left: 20,
+          right: 120,
+          width: 100,
+          height: 30,
+          x: 20,
+          y: 260,
+          toJSON: () => ({}),
+        }) as DOMRect;
+
+      fireEvent.mouseDown(select);
+      const listbox = await screen.findByRole("listbox", { name: "Letter options" });
+      expect(listbox.style.bottom).toBe("66px");
+      expect(listbox.style.top).toBe("");
+      expect(listbox.className).toContain("origin-bottom");
+      expect(listbox.style.clipPath).toContain("inset(100%");
+    } finally {
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        value: originalHeight,
+      });
+    }
+  });
+
   it("does not open when disabled", () => {
     render(<ControlledSelect disabled />);
     const select = screen.getByLabelText("Letter");

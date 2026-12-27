@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   AnimatedModal,
+  DropdownPanel,
   DURATION_PANEL,
   EASE_OUT_EXPO,
   PageTransition,
@@ -137,6 +138,49 @@ const OPTIONS: Array<SegmentedOption<Mode>> = [
   { value: "missed", label: "Missed" },
   { value: "unseen", label: "Unseen" },
 ];
+
+describe("DropdownPanel", () => {
+  it("re-seeds the entrance from the measured edge during the first pre-paint flip", () => {
+    const { rerender } = render(
+      <DropdownPanel open placement="bottom">
+        <span>Menu item</span>
+      </DropdownPanel>,
+    );
+    const downward = screen.getByText("Menu item").parentElement;
+    expect(downward).not.toBeNull();
+    expect(downward?.style.clipPath).toContain("inset(0");
+
+    rerender(
+      <DropdownPanel open placement="top">
+        <span>Menu item</span>
+      </DropdownPanel>,
+    );
+    const upward = screen.getByText("Menu item").parentElement;
+    expect(upward).not.toBeNull();
+    expect(upward).not.toBe(downward);
+    expect(downward?.isConnected).toBe(false);
+    expect(upward?.style.clipPath).toContain("inset(100%");
+  });
+
+  it("keeps children and focus mounted when placement flips after the open settles", async () => {
+    const { rerender } = render(
+      <DropdownPanel open placement="bottom">
+        <input aria-label="Menu search" />
+      </DropdownPanel>,
+    );
+    const input = screen.getByLabelText("Menu search");
+    input.focus();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    rerender(
+      <DropdownPanel open placement="top">
+        <input aria-label="Menu search" />
+      </DropdownPanel>,
+    );
+    expect(screen.getByLabelText("Menu search")).toBe(input);
+    expect(input).toHaveFocus();
+  });
+});
 
 describe("SlidingPill", () => {
   it("wraps within narrow viewports and preserves tab selection semantics", () => {

@@ -331,7 +331,7 @@ src/course_generator/
   web/          # FastAPI app, routers, services, and built SPA host
 webui/          # React + Vite + Tailwind SPA source and frontend tests
 tests/          # offline unit/integration tests and Markdown golden files
-docs/           # HLD and LLD design documents
+docs/           # HLD, LLD, and component design-system references
 ```
 
 ## Documentation
@@ -339,6 +339,8 @@ docs/           # HLD and LLD design documents
 - [`docs/HLD.md`](docs/HLD.md) — high-level design, components, and decisions.
 - [`docs/LLD.md`](docs/LLD.md) — low-level design, schemas, API contracts, and
   testing strategy.
+- [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) — component design values,
+  tokens, typography, motion, and interaction conventions.
 - [`AGENTS.md`](AGENTS.md) — engineering rules for agents and humans working in
   this repository.
 

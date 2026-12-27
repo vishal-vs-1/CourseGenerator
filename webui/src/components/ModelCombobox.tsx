@@ -209,7 +209,14 @@ export function ModelCombobox({
         aria-haspopup="listbox"
         aria-expanded={open}
         disabled={disabled}
-        onClick={() => setOpen((next) => !next)}
+        onClick={() => {
+          if (!open) {
+            // Measure before opening so the first animation uses the measured
+            // upward/downward placement instead of the fallback "bottom".
+            updateMenuPosition();
+          }
+          setOpen((next) => !next);
+        }}
       >
         <span className={`truncate ${selected || value ? "text-ink" : "text-muted"}`}>
           {selected ? modelOptionLabel(selected) : value || placeholder}

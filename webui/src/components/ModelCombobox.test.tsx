@@ -42,6 +42,42 @@ describe("ModelCombobox floating menu", () => {
     expect(menu?.querySelectorAll(".chip")).toHaveLength(0);
   });
 
+  it("measures before the first open so a cramped trigger animates upward", () => {
+    const originalHeight = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 320 });
+    try {
+      render(
+        <ModelCombobox value="" options={OPTIONS} onChange={vi.fn()} ariaLabel="Default model" />,
+      );
+      const trigger = screen.getByRole("button", { name: "Default model" });
+      trigger.getBoundingClientRect = () =>
+        ({
+          top: 260,
+          bottom: 290,
+          left: 20,
+          right: 120,
+          width: 100,
+          height: 30,
+          x: 20,
+          y: 260,
+          toJSON: () => ({}),
+        }) as DOMRect;
+
+      fireEvent.click(trigger);
+      const menu = document.querySelector(".model-combobox-menu") as HTMLElement | null;
+      expect(menu).not.toBeNull();
+      expect(menu?.style.bottom).toBe("66px");
+      expect(menu?.style.top).toBe("");
+      expect(menu?.className).toContain("origin-bottom");
+      expect(menu?.style.clipPath).toContain("inset(100%");
+    } finally {
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        value: originalHeight,
+      });
+    }
+  });
+
   it("filters search and selects with click, and closes on outside mousedown", async () => {
     const onChange = vi.fn();
     render(

@@ -2,7 +2,9 @@
 
 Status: living document. Update in the same change that alters architecture, data
 flow, concurrency, storage, or external systems. Implementation detail lives in
-[`LLD.md`](LLD.md); engineering rules live in [`AGENTS.md`](../AGENTS.md).
+[`LLD.md`](LLD.md); component values, tokens, and motion choices live in
+[`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md); engineering rules live in
+[`AGENTS.md`](../AGENTS.md).
 
 ## 1. Purpose
 
@@ -208,14 +210,16 @@ Goals:
   reading lesson titles, AA-contrast mid stops and solid white glyphs, semantic
   and danger tokens, shared reusable controls (`SettingRow`, `CheckboxRow`,
   `InfoHint`, `MetricProgress`, `CollapsibleSection`, animated `Select`),
-  purposeful motion (button press, menus and selects unfolding downward on open
-  and collapsing on close, progress
+  purposeful motion (button press, menus and selects unfolding from their
+  measured trigger edge upward/downward on open and collapsing on close,
+  progress
   fill, animated disclosures, check pop, course-card hover; dropdown chevrons
   stay downward open or closed) with OS and in-app reduced-motion support,
   static `PageTransition` (no
   whole-page navigation animation), AnimatedModal focus trap/restore with
   shrink-wrapped dialog surface matching the form width, viewport-aware menu
-  placement that flips card menus upward near the viewport edge,
+  placement that flips card menus upward near the viewport edge with the first
+  open already animating from the measured edge,
   coarse-pointer touch targets, compact 320px header/tab wrapping, no
   document-level horizontal scrolling, and no cross-course quiz averages.
   Appearance preferences (System/Light/Dark/Dark Glass theme mode, reading
@@ -1009,8 +1013,8 @@ Invariants:
 | 66 | Storage API + Settings Storage UI: `GET /api/storage` (resolved `paths`, disjoint `breakdown`, per-course `courses` usage), `POST /api/storage/open` (validated `data`/`logs`/`models`/`course` targets), `POST /api/storage/cleanup` (`logs`/`media`/`artifacts`, optional course scope, symlink/traversal-safe, never DB/settings/models/learner data, shared uploads preserved); Settings shows real paths with copy/open, breakdown, Manage storage confirmations; Usage UI removed while backend token tracking stays for diagnostics/build history | Learners can see and safely reclaim disk space without risking personal data or models | Opaque storage paths, destructive cleanup, user-facing token Usage clutter |
 | 67 | On-demand duplicate/coverage read models: duplicate detection removed from course detail and served by `GET /api/courses/{id}/duplicate-topics` (Unicode/C++/C# normalization, actual note content, reasons, conservative cluster scores); `GET /coverage` returns cheap summary counts/topic rows and `GET /coverage/topic/{topic_id}` returns the detailed matrix; CoveragePanel filters unsupported topics and lazy-loads detail | Polled course detail and large coverage panels stay lightweight while review tools remain available | Eager duplicate/coverage computation on every poll, full-matrix DOM |
 | 68 | Appearance preferences: `cg-theme-mode` System/Light/Dark/Dark Glass (legacy `cg-theme` kept in sync; Dark Glass sets `html[data-theme="dark"]` + `html[data-glass="true"]` to opt every `.panel`/glass/reader-paper surface into the transparent glass theme, other modes keep original solid surfaces; note text near pointer lights up with a soft glow via CSS Custom Highlight), `cg-reader-width` + `html[data-reader-width]`, `cg-reduce-motion` + `html[data-reduce-motion]`; App applies stored preferences at startup and follows OS color-scheme changes in System mode; Settings Appearance applies instantly; search label clarified to "Search course content" | Theme/motion/width choices persist and apply before interaction without reloads, and controls describe what they search | Per-page preferences, reload-required settings, ambiguous search label |
-| 69 | Animated dropdowns everywhere: `components/Select.tsx` wraps a real native `<select>` trigger for labels/values/forms and renders a shared `motion.tsx::DropdownPanel` listbox (unfolds downward from the trigger edge with clip-path + translateY + opacity, reverses on close, keyboard navigation, scroll/resize tracking); all popup menus use the same `DropdownPanel`; `AnimatedDetails` keeps native `<details>` semantics with animated body open/close and renders a static downward chevron; `Collapse` animates controlled sections; every dropdown/disclosure chevron stays downward open or closed; reduced motion collapses durations to zero |
-| 70 | Modal/menu geometry fixes: shared `AnimatedModal` shell uses `w-fit` so each dialog matches its caller-sized form instead of a full-width blank surface; shared `hooks/useViewportPlacement.ts` measures trigger/panel space and flips anchored menus (Library card `CourseMenu`) upward near the viewport bottom; `AnimatedDetails` supplies the disclosure chevron for all callers |
+| 69 | Animated dropdowns everywhere: `components/Select.tsx` wraps a real native `<select>` trigger for labels/values/forms and renders a shared `motion.tsx::DropdownPanel` listbox (unfolds from the measured trigger edge upward/downward with clip-path + translateY + opacity, reverses on close, keyboard navigation, scroll/resize tracking; first pre-paint placement flip re-seeds the entrance without remounting later); all popup menus use the same `DropdownPanel`; `AnimatedDetails` keeps native `<details>` semantics with animated body open/close and renders a static downward chevron; `Collapse` animates controlled sections; every dropdown/disclosure chevron stays downward open or closed; reduced motion collapses durations to zero |
+| 70 | Modal/menu geometry fixes: shared `AnimatedModal` shell uses `w-fit` so each dialog matches its caller-sized form instead of a full-width blank surface; shared `hooks/useViewportPlacement.ts` measures trigger/panel space and flips anchored menus (Library card `CourseMenu`) upward near the viewport bottom, with entrance direction settled before first paint and Select/ModelCombobox measuring before open; `AnimatedDetails` supplies the disclosure chevron for all callers |
 | 71 | Minimal LRU Continue slider: `ContinueCard` renders one active slide at a time with prev/next buttons and dots; slides sort by move-to-front LRU (`cg-continue-lru`, no duplicates/stacking) from clicked targets, then newest `lastActiveAt` (local last-visited epoch or session `last_interacted_at`/`created_at`). Clicking a resume link moves that target to the LRU front so it appears first next visit |
 | 72 | Prompt-guided topic regeneration + single previous version: `POST .../regenerate?preview=true` requires non-blank `{instruction}` (max 2000 chars) appended to the versioned notes prompt; the Regenerate tab requires the field (no guidance paragraph or optional label) and disables preview until filled; preview stays non-mutating. Accepting snapshots the current note+question rows into `topic_previous_versions` (migration `030`, one row per topic) before replacing; `GET .../regenerate/previous` reports availability and `POST .../regenerate/redo` atomically swaps current and stored previous versions (only current + last kept, toggleable) |
 | 73 | Long-book topic extraction fix: books/text are grouped into bounded ~50-page / ~80k-character chunks isolated per extraction call (`_source_text_blocks`), preserving page boundaries and yielding many topics instead of collapsing the whole PDF into one 1–3-topic call; first-build same-title extracted topics are grouped and regenerated from old + new subtopics so cross-chunk duplicate names do not create duplicate topics; `_split_content` now splits newline-free paragraphs and long media by words/chars under the cap; normal videos under the cap keep existing batched behavior |

@@ -2,7 +2,8 @@
 
 Status: living document. Update in the same change that alters interfaces, schemas,
 algorithms, prompts, error handling, config, or the test strategy. Architecture
-lives in [`HLD.md`](HLD.md); rules live in [`AGENTS.md`](../AGENTS.md).
+lives in [`HLD.md`](HLD.md); component values and motion choices live in
+[`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md); rules live in [`AGENTS.md`](../AGENTS.md).
 
 ## 1. Package layout
 
@@ -745,16 +746,20 @@ otherwise). Local Parakeet needs no API key.
   locks body scroll), `CountUp`, `layoutId`
   `SlidingPill`/`SlidingUnderline` (0.18 s ease-out, wrap within narrow
   viewports), reduced-motion-aware `DropdownPanel` (single shared menu/select/
-  popover surface; unfolds downward from the anchor edge with clip-path +
-  translateY + opacity easing and reverses on close; drops interactive
-  role/aria-label while exiting so shortcut guards release immediately) and
-  `Collapse` (height/opacity section motion);
+  popover surface; unfolds from the measured trigger edge upward/downward with
+  clip-path + translateY + opacity easing and reverses on close; re-seeds its
+  entrance placement during the first pre-paint placement flip, then freezes so
+  later scroll/resize flips do not remount children or drop focus; drops
+  interactive role/aria-label while exiting so shortcut guards release
+  immediately) and `Collapse` (height/opacity section motion);
   `AnimatedDetails` wraps native `<details>` with animated body open/close,
   delayed native `open` clearing, and one built-in static downward chevron;
   `Select` wraps a labelled native `<select>` trigger and renders a portaled
-  animated listbox with keyboard navigation and scroll/resize positioning;
-  `hooks/useViewportPlacement.ts` measures anchor/panel space and flips
-  anchored menus (`CourseMenu`) upward near the viewport bottom; all
+  animated listbox with keyboard navigation, scroll/resize positioning, and
+  pre-open measurement so first opens animate from the measured edge;
+  `ModelCombobox` measures before opening too;
+  `hooks/useViewportPlacement.ts` measures anchor/panel space in a layout effect
+  and flips anchored menus (`CourseMenu`) upward near the viewport bottom; all
   dropdown/disclosure chevrons remain static downward icons in open and closed
   states. `MasteryRing` and `DURATION_RING`
   are removed. `Stagger`/sliding indicators honor reduced motion
@@ -809,7 +814,7 @@ otherwise). Local Parakeet needs no API key.
   lift, all disabled under `prefers-reduced-motion` and
   `html[data-reduce-motion="true"]`; dropdowns, selects, popup menus, and
   disclosures animate both opening and closing via Framer Motion
-  (downward unfold/reverse collapse in the shared `DropdownPanel` used by
+  (edge-aware unfold/reverse collapse in the shared `DropdownPanel` used by
   `Select` and all menus, plus `AnimatedDetails`/`Collapse`) and never rotate
   their chevrons; reader width
   uses `html[data-reader-width="wide"]` (88ch) / `"normal"` (68ch). Utilities
@@ -4027,9 +4032,12 @@ webui/src/
   counts from builder hooks.
 - Frontend specs cover: `Select` native value/change compatibility + animated
   listbox selection/outside close/keyboard/skip-disabled/static downward
-  chevron; `AnimatedDetails` native open + delayed close/lazy mount/built-in
-  static chevron; `AnimatedModal` shrink-wrapped `w-fit` shell; shared
-  `useViewportPlacement` upward flip near viewport bottom/downward fallback;
+  chevron/first-open upward measurement; `ModelCombobox` first-open upward
+  measurement/portal close; `DropdownPanel` pre-paint placement re-seed and
+  focus-preserving later flips; `AnimatedDetails` native open + delayed
+  close/lazy mount/built-in static chevron; `AnimatedModal` shrink-wrapped
+  `w-fit` shell; shared `useViewportPlacement` upward flip near viewport
+  bottom/downward fallback;
   CollapsibleSection open/close motion and static arrow; ModelCombobox
   portal close; Dashboard compact Library tabs/attention tabs/filter
   dropdown/folder chips/Grid-List persistence/Continue learning LRU slider one-slide navigation + move-to-front ordering/

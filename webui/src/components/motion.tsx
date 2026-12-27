@@ -18,7 +18,7 @@ import {
   useReducedMotion,
 } from "framer-motion";
 import type { HTMLMotionProps } from "framer-motion";
-import { forwardRef, useEffect, useId, useRef, useState } from "react";
+import { forwardRef, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -430,14 +430,35 @@ const DropdownPanelSurface = forwardRef<HTMLDivElement, Omit<DropdownPanelProps,
   ) {
     const reduce = useReducedMotion();
     const isPresent = useIsPresent();
+    // Placement may be measured in a parent layout effect after the first
+    // render; re-seed the entrance state only during that initial pre-paint
+    // settle, then freeze it so later resize/scroll flips update geometry and
+    // exit direction without replaying the entrance or remounting children.
+    const [entrancePlacement, setEntrancePlacement] = useState(placement);
+    const settledRef = useRef(false);
+    useLayoutEffect(() => {
+      if (!settledRef.current && entrancePlacement !== placement) {
+        setEntrancePlacement(placement);
+      }
+    }, [entrancePlacement, placement]);
+    useEffect(() => {
+      const timer = window.setTimeout(() => {
+        settledRef.current = true;
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }, []);
     // Unfold from the edge touching the trigger: a dropdown below unrolls
     // downward from its top edge; an upward menu mirrors that from its bottom.
     const hiddenClip = placement === "top" ? "inset(100% 0 0 0)" : "inset(0 0 100% 0)";
     const hiddenY = placement === "top" ? 10 : -12;
+    const entranceClip =
+      entrancePlacement === "top" ? "inset(100% 0 0 0)" : "inset(0 0 100% 0)";
+    const entranceY = entrancePlacement === "top" ? 10 : -12;
     return (
       <motion.div
+        key={entrancePlacement}
         ref={ref}
-        initial={reduce ? false : { opacity: 0, y: hiddenY, clipPath: hiddenClip }}
+        initial={reduce ? false : { opacity: 0, y: entranceY, clipPath: entranceClip }}
         animate={{ opacity: 1, y: 0, clipPath: "inset(0 0 0% 0)" }}
         exit={
           reduce

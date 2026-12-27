@@ -240,13 +240,16 @@ export function Select({
     if (event.defaultPrevented || disabled) return;
     event.preventDefault();
     selectRef.current?.focus();
-    setOpen((current) => {
-      if (!current) {
-        const start = selectedIndex >= 0 ? selectedIndex : 0;
-        setActiveIndex(start);
-      }
-      return !current;
-    });
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    // Measure before opening so the first render already has the real
+    // placement (the entrance clip direction depends on it).
+    updatePosition();
+    const start = selectedIndex >= 0 ? selectedIndex : 0;
+    setActiveIndex(start);
+    setOpen(true);
   }
 
   /** Move the active option, skipping disabled rows. */
@@ -279,6 +282,8 @@ export function Select({
         event.key === " "
       ) {
         event.preventDefault();
+        // Measure before opening so keyboard opens also animate the right way.
+        updatePosition();
         const start = selectedIndex >= 0 ? selectedIndex : 0;
         setActiveIndex(start);
         setOpen(true);
