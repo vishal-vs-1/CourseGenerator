@@ -206,6 +206,7 @@ export function CommandPalette({ onToggleTheme }: CommandPaletteProps) {
     const root = document.documentElement;
     const next = root.dataset.theme === "dark" ? "light" : "dark";
     root.dataset.theme = next;
+    root.dataset.glass = "false";
     try {
       localStorage.setItem("cg-theme", next);
     } catch {

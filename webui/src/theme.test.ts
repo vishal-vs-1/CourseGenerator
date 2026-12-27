@@ -187,6 +187,26 @@ describe("style contracts", () => {
     expect(css).toContain("white-space: nowrap;");
   });
 
+  it("scopes tinted liquid-glass to the Dark Glass appearance switch", () => {
+    expect(css).toMatch(/\.liquid-glass:not\(\.panel\)\s*\{[\s\S]*var\(--surface\) 95%/);
+    expect(css).toMatch(
+      /html\[data-glass="true"\]\s+\.liquid-glass[\s\S]*html\[data-glass="true"\]\s+\.panel[\s\S]*html\[data-glass="true"\]\s+\.reader-paper\s*\{[\s\S]*backdrop-filter:\s*blur\(18px\)\s*saturate\(150%\)/,
+    );
+    expect(css).toMatch(
+      /html\[data-glass="true"\]\s+\.liquid-glass::before,\s*html\[data-glass="true"\]\s+\.panel::before\s*\{[\s\S]*var\(--glass-x/,
+    );
+    expect(css).toMatch(
+      /html\[data-glass="true"\]\s+\.panel::before\s*\{[\s\S]*var\(--glass-tint[\s\S]*var\(--glass-glow/,
+    );
+    expect(css).toMatch(/html\[data-glass="true"\]\s+\.liquid-glass\.liquid-glass-clear\s*\{/);
+    expect(css).not.toMatch(/\[data-theme="dark"\]\s+\.liquid-glass/);
+
+    const noteGlow = /::highlight\(note-proximity\)\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(noteGlow).toMatch(/color:\s*#fff4dc/);
+    expect(noteGlow).toMatch(/text-shadow:/);
+    expect(noteGlow).not.toContain("background-color");
+  });
+
   it("disables hover transforms under prefers-reduced-motion", () => {
     const reduceBlock = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
     expect(reduceBlock).toMatch(/\.panel-hover:hover[\s\S]*transform:\s*none\s*!important/);

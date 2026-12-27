@@ -85,3 +85,21 @@ def test_notes_prompt_does_not_request_timestamps_or_gaps() -> None:
     assert "GAPS:" not in user
     assert "TIMESTAMP" not in user.upper()
     assert "TOPIC: Ownership\nEVIDENCE:\nevidence" in user
+
+
+def test_notes_prompt_includes_optional_rewrite_instruction() -> None:
+    """A regeneration instruction is sent to the model and overrides extend wording."""
+    user = notes_messages(
+        "Ownership",
+        "evidence",
+        existing_note="Old note",
+        instruction="Explain it more simply with two examples.",
+    )[1].content
+    assert "REWRITE INSTRUCTION:" in user
+    assert "Explain it more simply with two examples." in user
+    assert "Use the existing note only as context" in user
+    assert "Update and extend the existing note" not in user
+
+    default_user = notes_messages("Ownership", "evidence", existing_note="Old note")[1].content
+    assert "REWRITE INSTRUCTION:" not in default_user
+    assert "Update and extend the existing note" in default_user

@@ -321,6 +321,8 @@ export default function CoursePage() {
                 {selectedTopic ? (
                   <TopicReader
                     courseId={courseId}
+                    courseTitle={detail.course.title}
+                    coverColor={detail.cover_color}
                     topic={selectedTopic}
                     topicIndex={selectedIndex}
                     topicsCount={detail.topics.length}

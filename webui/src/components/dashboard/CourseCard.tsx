@@ -9,10 +9,11 @@ import { Link } from "react-router-dom";
 
 import type { CourseUpdateInput } from "../../api";
 import { monogram, recordLastVisited } from "../../courseTheme";
+import { glassPointerHandlers } from "../../hooks/glassPointer";
 import type { CourseSummary } from "../../types";
 import { ProgressBar } from "../ui";
 import { CourseMenu } from "./CourseMenu";
-import { coverSolidFor, coverPresetKey } from "./coverPresets";
+import { coverGlassStyle, coverPresetKey, coverSolidFor } from "./coverPresets";
 import { deriveCourseSignals, formatLastStudied } from "./librarySignals";
 import type { CourseSignals } from "./librarySignals";
 
@@ -62,6 +63,7 @@ export function CourseCard({
     : 0;
   const recordVisit = () => recordLastVisited(course.id);
   const iconColor = coverSolidFor(course.title, course.cover_color);
+  const glassStyle = coverGlassStyle(course.title, course.cover_color);
   const lastTopic = course.last_studied_topic_title?.trim() || null;
   const lastStudied = course.last_studied_at ? formatLastStudied(course.last_studied_at) : null;
   const readyToStart = course.topic_count > 0 && course.read_topics <= 0;
@@ -69,15 +71,20 @@ export function CourseCard({
 
   return (
     <article
-      className="panel panel-hover course-card group flex h-full flex-col p-4"
+      className="panel liquid-glass panel-hover course-card group flex h-full flex-col p-4"
       data-view="grid"
       data-course-id={course.id}
       data-failed={state.failedCount > 0 ? "true" : undefined}
       style={
         state.failedCount > 0
-          ? { borderLeftWidth: "3px", borderLeftColor: "var(--rose-ink)" }
-          : undefined
+          ? {
+              ...glassStyle,
+              borderLeftWidth: "3px",
+              borderLeftColor: "var(--rose-ink)",
+            }
+          : glassStyle
       }
+      {...glassPointerHandlers}
     >
       <div className="flex items-start gap-3">
         <span
@@ -169,6 +176,10 @@ export function CourseCard({
         </div>
       )}
 
+      {/* Push the reading state to the bottom so Ready to start / progress
+          align across cards regardless of optional last-studied or chip rows. */}
+      <div className="min-h-3 flex-1" aria-hidden="true" />
+
       <div className="mt-4">
         {course.topic_count === 0 ? (
           <p className="text-muted text-xs">No topics yet</p>
@@ -184,8 +195,6 @@ export function CourseCard({
           </div>
         )}
       </div>
-
-      <div className="min-h-3 flex-1" aria-hidden="true" />
 
       <div className="border-line mt-3 flex items-center gap-2 border-t pt-3">
         <Link

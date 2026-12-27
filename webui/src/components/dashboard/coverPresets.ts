@@ -11,6 +11,8 @@
  * - Purely presentational constants/helpers; no API calls and no React state.
  */
 
+import type { CSSProperties } from "react";
+
 import { coursePalette, type CoursePalette } from "../../courseTheme";
 
 /** Preset keys accepted by the backend `cover_color` field. */
@@ -114,6 +116,33 @@ export function coverSolidFor(
 ): string {
   const palette = coverPaletteFor(title, coverColor);
   return palette.mid;
+}
+
+/** Inline CSS variables that tint a liquid-glass surface with a cover palette. */
+export type CoverGlassStyle = CSSProperties & {
+  "--glass-tint": string;
+  "--glass-tint-2": string;
+};
+
+/**
+ * Build the liquid-glass tint variables for a course's current cover color.
+ *
+ * Args:
+ *   title: Course title for deterministic Auto palette fallback.
+ *   coverColor: Selected `cover_color` preset key or null for Auto.
+ *
+ * Returns:
+ *   Inline style with `--glass-tint` (mid) and `--glass-tint-2` (to) stops.
+ */
+export function coverGlassStyle(
+  title: string,
+  coverColor: string | null | undefined,
+): CoverGlassStyle {
+  const palette = coverPaletteFor(title, coverColor);
+  return {
+    "--glass-tint": palette.mid,
+    "--glass-tint-2": palette.to,
+  };
 }
 
 /**

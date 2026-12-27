@@ -7,7 +7,8 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { monogram, recordLastVisited } from "../../courseTheme";
-import { coverSolidFor } from "./coverPresets";
+import { glassPointerHandlers } from "../../hooks/glassPointer";
+import { coverGlassStyle, coverSolidFor } from "./coverPresets";
 
 /** Last reading position the dashboard can offer to resume. */
 export interface ContinueReadingInfo {
@@ -132,8 +133,20 @@ export function ContinueCard({ reading = null, drafts = [] }: ContinueCardProps)
     setActive((current) => Math.min(current, Math.max(0, ordered.length - 1)));
   }, [ordered.length]);
 
+  const activeIndex = Math.min(active, ordered.length - 1);
+  const activeSlide = ordered[activeIndex]?.slide;
+  const glassStyle = coverGlassStyle(
+    activeSlide?.data.courseTitle ?? "",
+    activeSlide?.data.coverColor ?? null,
+  );
+
   return (
-    <section className="panel overflow-hidden" aria-label="Continue learning">
+    <section
+      className="panel liquid-glass overflow-hidden"
+      aria-label="Continue learning"
+      style={glassStyle}
+      {...glassPointerHandlers}
+    >
       <div className="border-line flex items-center justify-between gap-3 border-b px-4 py-2.5">
         <h2 className="text-ink text-sm font-semibold">Continue learning</h2>
         {ordered.length > 1 ? (
@@ -166,7 +179,7 @@ export function ContinueCard({ reading = null, drafts = [] }: ContinueCardProps)
       <div className="overflow-hidden">
         <div
           className="flex transition-transform duration-300 ease-out"
-          style={{ transform: `translateX(-${Math.min(active, ordered.length - 1) * 100}%)` }}
+          style={{ transform: `translateX(-${activeIndex * 100}%)` }}
         >
           {ordered.map(({ slide, key }, index) => {
             const isActive = index === active;

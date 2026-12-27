@@ -27,6 +27,12 @@ import type { ReaderFont, ReaderSize } from "../components/ReaderControls";
 import { SetupCard } from "../components/SetupCard";
 import { useToast } from "../components/ToastProvider";
 import {
+  THEME_CHANGE_EVENT,
+  applyThemeMode,
+  readThemeMode,
+} from "../themeMode";
+import type { ThemeMode } from "../themeMode";
+import {
   ConfirmButton,
   ErrorBanner,
   ProgressBar,
@@ -36,13 +42,9 @@ import {
 import type { AsrModelStatus, SettingsStatus, StorageInfo } from "../types";
 
 /* Local appearance preference keys shared with App.tsx and main.tsx. */
-type ThemeMode = "system" | "light" | "dark";
 type ReaderWidth = "normal" | "wide";
-const THEME_MODE_KEY = "cg-theme-mode";
-const LEGACY_THEME_KEY = "cg-theme";
 const READER_WIDTH_KEY = "cg-reader-width";
 const REDUCE_MOTION_KEY = "cg-reduce-motion";
-const THEME_CHANGE_EVENT = "cg-theme-change";
 const READER_WIDTH_CHANGE_EVENT = "cg-reader-width-change";
 const REDUCE_MOTION_CHANGE_EVENT = "cg-reduce-motion-change";
 
@@ -53,48 +55,6 @@ function safeGetItem(key: string): string | null {
   } catch {
     return null;
   }
-}
-
-/** Read the persisted theme mode, falling back to the legacy explicit theme. */
-function readThemeMode(): ThemeMode {
-  const stored = safeGetItem(THEME_MODE_KEY);
-  if (stored === "system" || stored === "light" || stored === "dark") return stored;
-  const legacy = safeGetItem(LEGACY_THEME_KEY);
-  if (legacy === "light" || legacy === "dark") return legacy;
-  return "system";
-}
-
-/** Whether the operating system currently prefers a dark color scheme. */
-function systemPrefersDark(): boolean {
-  try {
-    return (
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches
-    );
-  } catch {
-    // Restricted environments fall back to light rather than throwing.
-    return false;
-  }
-}
-
-/** Resolve a stored theme mode into the concrete light/dark DOM value. */
-function resolveTheme(mode: ThemeMode): "light" | "dark" {
-  return mode === "system" ? (systemPrefersDark() ? "dark" : "light") : mode;
-}
-
-/** Apply a theme mode to the document and optionally persist the choice. */
-function applyThemeMode(mode: ThemeMode, persist: boolean): void {
-  document.documentElement.dataset.theme = resolveTheme(mode);
-  if (persist) {
-    try {
-      localStorage.setItem(THEME_MODE_KEY, mode);
-      if (mode === "system") localStorage.removeItem(LEGACY_THEME_KEY);
-      else localStorage.setItem(LEGACY_THEME_KEY, mode);
-    } catch {
-      /* Private mode: the theme still applies for this session. */
-    }
-  }
-  window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
 }
 
 /** Read the persisted reading-width preference. */
@@ -434,7 +394,10 @@ export default function SettingsPage() {
 
       <section className="panel px-4 py-2 sm:px-6" aria-label="Appearance">
         <h2 className="text-ink pt-3 text-base font-semibold">Appearance</h2>
-        <SettingRow label="Theme" hint="System follows this device's light or dark setting.">
+        <SettingRow
+          label="Theme"
+          hint="System follows this device's light or dark setting. Dark Glass adds transparent glass surfaces."
+        >
           <Select
             className="input !w-auto !py-1.5 text-sm"
             aria-label="Theme"
@@ -444,6 +407,7 @@ export default function SettingsPage() {
             <option value="system">System</option>
             <option value="light">Light</option>
             <option value="dark">Dark</option>
+            <option value="dark-glass">Dark Glass</option>
           </Select>
         </SettingRow>
         <SettingRow label="Reading size" hint="Text size inside lesson notes.">
@@ -701,7 +665,7 @@ export default function SettingsPage() {
         ) : null}
       </section>
 
-      <section className="panel px-4 py-4 sm:px-6" aria-labelledby="storage-title">
+      <section className="panel min-w-0 px-4 py-4 sm:px-6" aria-labelledby="storage-title">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="storage-title" className="text-ink text-base font-semibold">
             Storage
@@ -748,7 +712,7 @@ export default function SettingsPage() {
         ) : null}
 
         {storage ? (
-          <div className="mt-3 space-y-4">
+          <div className="mt-3 min-w-0 space-y-4">
             <div className="bg-surface2/60 border-line rounded-lg border p-3">
               <p className="eyebrow">Data folder</p>
               <p className="text-ink mt-1 font-mono text-xs break-all select-all">
@@ -774,7 +738,7 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            <ul className="space-y-1.5 text-xs" aria-label="Runtime paths">
+            <ul className="min-w-0 space-y-1.5 text-xs" aria-label="Runtime paths">
               {(
                 [
                   ["Database file", storage.paths.db_path],
@@ -785,16 +749,16 @@ export default function SettingsPage() {
               ).map(([label, path]) => (
                 <li
                   key={label}
-                  className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-3"
+                  className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-3"
                 >
                   <span className="text-muted shrink-0">{label}</span>
-                  <span className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
-                    <code className="text-ink2 min-w-0 font-mono break-all select-all">
+                  <span className="flex min-w-0 flex-1 items-start gap-2 sm:justify-end">
+                    <code className="text-ink2 min-w-0 flex-1 font-mono break-all select-all sm:text-right">
                       {path}
                     </code>
                     <button
                       type="button"
-                      className="btn-quiet text-[11px] whitespace-nowrap"
+                      className="btn-quiet shrink-0 text-[11px] whitespace-nowrap"
                       aria-label={`Copy ${label} path`}
                       onClick={() => void copyPath(`${label} path`, path)}
                     >

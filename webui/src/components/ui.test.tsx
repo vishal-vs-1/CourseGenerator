@@ -11,6 +11,7 @@ import {
   CollapsibleSection,
   InfoHint,
   MetricProgress,
+  NoticeBanner,
   ProgressBar,
 } from "./ui";
 
@@ -197,5 +198,43 @@ describe("CheckboxRow", () => {
     expect(screen.getByRole("checkbox", { name: /Shuffle answers/ })).toHaveClass(
       "check-pop",
     );
+  });
+});
+
+
+describe("NoticeBanner", () => {
+  it("auto-dismisses after 2 seconds and cancels when the message changes", () => {
+    vi.useFakeTimers();
+    try {
+      const onDismiss = vi.fn();
+      const { rerender } = render(
+        <NoticeBanner message="Deleted Java." onDismiss={onDismiss} />,
+      );
+      expect(screen.getByText("Deleted Java.")).toBeInTheDocument();
+      vi.advanceTimersByTime(1500);
+      rerender(<NoticeBanner message="Imported Rust." onDismiss={onDismiss} />);
+      vi.advanceTimersByTime(1999);
+      expect(onDismiss).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("allows an explicit dismiss and disables auto-dismiss when requested", () => {
+    vi.useFakeTimers();
+    try {
+      const onDismiss = vi.fn();
+      render(
+        <NoticeBanner message="Saved." onDismiss={onDismiss} autoDismissMs={0} />,
+      );
+      vi.advanceTimersByTime(5000);
+      expect(onDismiss).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

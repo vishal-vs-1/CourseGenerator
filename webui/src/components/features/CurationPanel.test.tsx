@@ -17,6 +17,10 @@ vi.mock("../../api", () => ({
     getQuiz: vi.fn(),
     getCourse: vi.fn(),
     deleteQuestion: vi.fn(),
+    getPreviousTopicVersion: vi.fn(),
+    regenerateTopic: vi.fn(),
+    acceptTopicRegeneration: vi.fn(),
+    redoPreviousTopicVersion: vi.fn(),
   },
 }));
 
@@ -88,6 +92,7 @@ beforeEach(() => {
   vi.mocked(api.getQuiz).mockResolvedValue(QUIZ);
   vi.mocked(api.getCourse).mockResolvedValue(COURSE);
   mockDeleteResponse({ ok: true });
+  vi.mocked(api.getPreviousTopicVersion).mockResolvedValue({ available: false, saved_at: null });
 });
 
 describe("CurationPanel question deletion", () => {
@@ -154,5 +159,111 @@ describe("CurationPanel question deletion", () => {
       expect(onToast).toHaveBeenCalledWith("Question deleted", "success"),
     );
     expect(onToast).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe("CurationPanel topic regeneration", () => {
+  it("requires a non-blank rewrite instruction before previewing", async () => {
+    render(
+      <MemoryRouter>
+        <CurationPanel courseId="c1" open onClose={vi.fn()} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("tab", { name: "Regenerate" }));
+    const instruction = await screen.findByLabelText(/How should the note read/);
+    const preview = screen.getByRole("button", { name: /Preview regeneration/ });
+    expect(instruction).toBeRequired();
+    expect(screen.queryByText(/\(optional\)/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Describe how you want the note/)).not.toBeInTheDocument();
+    expect(preview).toBeDisabled();
+    fireEvent.change(instruction, { target: { value: "   " } });
+    expect(preview).toBeDisabled();
+    fireEvent.change(instruction, { target: { value: "Add more examples." } });
+    expect(preview).toBeEnabled();
+  });
+
+  it("sends the rewrite instruction and exposes Redo for the previous version", async () => {
+    vi.mocked(api.getPreviousTopicVersion).mockResolvedValueOnce({
+      available: false,
+      saved_at: null,
+    });
+    const proposed = {
+      topic_id: "t1",
+      summary: "Simpler proposed summary.",
+      sections: [{ heading: "Simpler heading", body: "Simpler body." }],
+      examples: [],
+      key_points: ["Simpler point."],
+      diagram: null,
+      prompt_version: "2026-12-26",
+      edited: false,
+    };
+    vi.mocked(api.regenerateTopic).mockResolvedValueOnce({
+      preview: true,
+      topic: { id: "t1", title: "Algebra" },
+      current_note: null,
+      proposed_note: proposed,
+      current_questions: QUIZ.questions,
+      proposed_questions: QUIZ.questions,
+    } as never);
+    vi.mocked(api.acceptTopicRegeneration).mockResolvedValueOnce({
+      note: proposed,
+      questions: QUIZ.questions as never,
+      previous_version: { available: true, saved_at: "2026-12-26T00:00:00Z" },
+    } as never);
+    vi.mocked(api.redoPreviousTopicVersion).mockResolvedValueOnce({
+      note: null,
+      questions: QUIZ.questions as never,
+      previous_version: { available: true, saved_at: "2026-12-26T00:01:00Z" },
+    } as never);
+
+    const onChanged = vi.fn();
+    const onToast = vi.fn();
+    render(
+      <MemoryRouter>
+        <CurationPanel
+          courseId="c1"
+          open
+          onClose={vi.fn()}
+          onChanged={onChanged}
+          onToast={onToast}
+        />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("tab", { name: "Regenerate" }));
+    await waitFor(() =>
+      expect(api.getPreviousTopicVersion).toHaveBeenCalledWith("c1", "t1"),
+    );
+    expect(screen.queryByRole("button", { name: /Redo previous version/ })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/How should the note read/), {
+      target: { value: "Explain it more simply." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Preview regeneration/ }));
+    await waitFor(() =>
+      expect(api.regenerateTopic).toHaveBeenCalledWith(
+        "c1",
+        "t1",
+        true,
+        "Explain it more simply.",
+      ),
+    );
+    expect(await screen.findByText("Simpler proposed summary.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Accept new" }));
+    await waitFor(() =>
+      expect(api.acceptTopicRegeneration).toHaveBeenCalledWith(
+        "c1",
+        "t1",
+        expect.objectContaining({
+          note: expect.objectContaining({ summary: "Simpler proposed summary." }),
+        }),
+      ),
+    );
+    const redo = await screen.findByRole("button", { name: /Redo previous version/ });
+    fireEvent.click(redo);
+    await waitFor(() => expect(api.redoPreviousTopicVersion).toHaveBeenCalledWith("c1", "t1"));
+    expect(await screen.findByText("Previous version restored.")).toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalled();
   });
 });

@@ -8,12 +8,10 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import type { BuildProgress } from "../../types";
-import { BuildStepper } from "../BuildStepper";
 import { ModelCombobox } from "../ModelCombobox";
 import type { ModelOption } from "../ModelCombobox";
 import { AnimatedModal } from "../motion";
 import { Spinner } from "../ui";
-import { formatBuildPercent } from "./buildProgressFormat";
 
 export interface BuildCardProps {
   building: boolean;
@@ -72,7 +70,6 @@ export function BuildCard({
   const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   const manualNoteCount = Math.max(0, manualNotes);
   const progressing = building || buildingBusy;
-  const progressLabel = buildProgress ? formatBuildPercent(buildProgress) : null;
 
   // Never leave a destructive confirmation open after a run starts elsewhere.
   useEffect(() => {
@@ -96,6 +93,32 @@ export function BuildCard({
   function confirmRegenerateNow() {
     setConfirmRegenerate(false);
     onBuildClick("regenerate");
+  }
+
+  // Once a build starts, keep the Generate dialog minimal: just Working… and
+  // Cancel. Detailed stage/progress UI lives in the global BuildDock.
+  if (progressing) {
+    return (
+      <section
+        className="flex flex-wrap items-center gap-2"
+        aria-label="Generation in progress"
+      >
+        <button type="button" className="btn-primary !py-2" disabled>
+          <Spinner className="h-4 w-4" />
+          Working…
+        </button>
+        {building ? (
+          <button
+            type="button"
+            className="btn-ghost !py-2"
+            disabled={cancelling || Boolean(buildProgress?.cancel_requested)}
+            onClick={() => void onCancelBuild()}
+          >
+            {cancelling || buildProgress?.cancel_requested ? "Cancelling…" : "Cancel"}
+          </button>
+        ) : null}
+      </section>
+    );
   }
 
   return (
@@ -155,26 +178,10 @@ export function BuildCard({
         <button
           type="button"
           className="btn-primary !py-2"
-          disabled={progressing}
           onClick={() => onBuildClick("build")}
         >
-          {progressing ? <Spinner className="h-4 w-4" /> : null}
-          {progressing
-            ? progressLabel
-              ? `Generating… ${progressLabel}`
-              : "Generating…"
-            : "Generate"}
+          Generate
         </button>
-        {building ? (
-          <button
-            type="button"
-            className="btn-ghost !py-2"
-            disabled={cancelling || Boolean(buildProgress?.cancel_requested)}
-            onClick={() => void onCancelBuild()}
-          >
-            {cancelling || buildProgress?.cancel_requested ? "Cancelling…" : "Cancel"}
-          </button>
-        ) : null}
         {!buildModel ? (
           <Link to="/settings" className="text-accentink text-xs underline">
             Set up a model
@@ -189,19 +196,6 @@ export function BuildCard({
           {advanced ? "Hide advanced" : "Advanced options"}
         </button>
       </div>
-
-      {building ? (
-        <div className="border-line bg-surface2/40 rounded-lg border p-3">
-          {buildProgress ? (
-            <BuildStepper progress={buildProgress} compact />
-          ) : (
-            <div className="text-muted flex items-center gap-2 text-xs" role="status">
-              <Spinner className="h-3.5 w-3.5" />
-              Starting the build…
-            </div>
-          )}
-        </div>
-      ) : null}
 
       {advanced ? (
         <div className="border-line space-y-3 rounded-lg border p-3">

@@ -137,10 +137,11 @@ export function GenerateDialog({
   visual,
   notesSummary,
 }: GenerateDialogProps) {
+  const working = build.building || build.buildingBusy;
   return (
     <AnimatedModal open={open} onClose={onClose} ariaLabel="Generation settings">
       <div className="panel max-h-[90vh] w-[min(94vw,36rem)] overflow-y-auto p-5">
-        <div className="mb-4 flex items-center gap-2">
+        <div className={working ? "flex items-center gap-2" : "mb-4 flex items-center gap-2"}>
           <h2 className="text-ink min-w-0 flex-1 text-lg font-semibold">Generate</h2>
           <button
             type="button"
@@ -151,13 +152,17 @@ export function GenerateDialog({
             <X className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
           </button>
         </div>
-        <div className="space-y-5">
-          <VisualCard {...visual} />
-          <div className="border-line border-t pt-4">
-            <BuildCard {...build} />
+        {working ? (
+          <BuildCard {...build} />
+        ) : (
+          <div className="space-y-5">
+            <VisualCard {...visual} />
+            <div className="border-line border-t pt-4">
+              <BuildCard {...build} />
+            </div>
+            {notesSummary ? <p className="text-muted text-xs">{notesSummary}</p> : null}
           </div>
-          {notesSummary ? <p className="text-muted text-xs">{notesSummary}</p> : null}
-        </div>
+        )}
       </div>
     </AnimatedModal>
   );

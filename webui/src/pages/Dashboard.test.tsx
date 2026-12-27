@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../api";
+import { getCoverPreset } from "../components/dashboard/coverPresets";
 import type {
   BuildProgress,
   CourseProgress,
@@ -429,12 +430,57 @@ describe("Dashboard", () => {
     expect(within(startedCard).getByText("18 of 55 topics read")).toBeInTheDocument();
     expect(within(startedCard).getByText("Unfinished quiz")).toBeInTheDocument();
     expect(within(startedCard).queryByText(/%/)).not.toBeInTheDocument();
+    // Reading progress sits after the flexible spacer so it stays pinned just
+    // above the action footer for every card, whatever optional rows exist.
+    const startedSpacer = startedCard.querySelector<HTMLElement>(
+      ':scope > div.flex-1[aria-hidden="true"]',
+    );
+    expect(startedSpacer?.nextElementSibling).toContainElement(
+      within(startedCard).getByRole("progressbar"),
+    );
 
     const freshCard = findCard("c2");
-    expect(within(freshCard).getByText("Ready to start")).toBeInTheDocument();
+    const ready = within(freshCard).getByText("Ready to start");
+    expect(ready).toBeInTheDocument();
+    const freshSpacer = freshCard.querySelector<HTMLElement>(
+      ':scope > div.flex-1[aria-hidden="true"]',
+    );
+    expect(freshSpacer?.nextElementSibling).toContainElement(ready);
     expect(within(freshCard).getByText("12 topics")).toBeInTheDocument();
     expect(within(freshCard).queryByText(/0 of 12/)).not.toBeInTheDocument();
     expect(within(freshCard).queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("tints liquid-glass cards only around the pointer with the selected cover color", async () => {
+    const rose = getCoverPreset("rose");
+    expect(rose).not.toBeNull();
+    await renderCourses([
+      makeCourse({ id: "c-glass", title: "Glass Course", cover_color: "rose" }),
+    ]);
+    const card = findCard("c-glass");
+    expect(card).toHaveClass("liquid-glass");
+    expect(card.style.getPropertyValue("--glass-tint")).toBe(rose!.mid);
+    expect(card.style.getPropertyValue("--glass-tint-2")).toBe(rose!.to);
+    expect(card.style.getPropertyValue("--glass-glow")).toBe("");
+
+    vi.spyOn(card, "getBoundingClientRect").mockReturnValue({
+      x: 100,
+      y: 40,
+      left: 100,
+      top: 40,
+      width: 300,
+      height: 200,
+      right: 400,
+      bottom: 240,
+      toJSON: () => ({}),
+    });
+    fireEvent.pointerMove(card, { clientX: 220, clientY: 150, pointerType: "mouse" });
+    expect(card.style.getPropertyValue("--glass-x")).toBe("-2%");
+    expect(card.style.getPropertyValue("--glass-y")).toBe("1%");
+    expect(card.style.getPropertyValue("--glass-glow")).toBe("1");
+
+    fireEvent.pointerLeave(card);
+    expect(card.style.getPropertyValue("--glass-glow")).toBe("0");
   });
 
   it("hosts backup import in the Library actions menu and opens the imported course", async () => {

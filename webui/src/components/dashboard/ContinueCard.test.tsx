@@ -4,9 +4,10 @@
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CONTINUE_LRU_KEY, ContinueCard } from "./ContinueCard";
+import { getCoverPreset } from "./coverPresets";
 
 function renderContinue(
   props: Partial<Parameters<typeof ContinueCard>[0]> = {},
@@ -79,6 +80,35 @@ describe("ContinueCard", () => {
     );
     fireEvent.click(within(section).getByRole("button", { name: "Previous continue item" }));
     expect(within(section).getByText("2 / 3")).toBeInTheDocument();
+  });
+
+  it("renders as liquid glass tinted by the active slide cover color", () => {
+    renderContinue({ reading: READING, drafts: DRAFTS });
+    const section = screen.getByRole("region", { name: "Continue learning" });
+    expect(section).toHaveClass("liquid-glass");
+    expect(section.style.getPropertyValue("--glass-tint")).toBe(getCoverPreset("emerald")!.mid);
+    expect(section.style.getPropertyValue("--glass-tint-2")).toBe(getCoverPreset("emerald")!.to);
+
+    vi.spyOn(section, "getBoundingClientRect").mockReturnValue({
+      x: 20,
+      y: 100,
+      left: 20,
+      top: 100,
+      width: 600,
+      height: 100,
+      right: 620,
+      bottom: 200,
+      toJSON: () => ({}),
+    });
+    fireEvent.pointerMove(section, { clientX: 260, clientY: 130, pointerType: "mouse" });
+    expect(section.style.getPropertyValue("--glass-x")).toBe("-2%");
+    expect(section.style.getPropertyValue("--glass-y")).toBe("-4%");
+    expect(section.style.getPropertyValue("--glass-glow")).toBe("1");
+    fireEvent.pointerLeave(section);
+    expect(section.style.getPropertyValue("--glass-glow")).toBe("0");
+
+    fireEvent.click(within(section).getByRole("button", { name: "Next continue item" }));
+    expect(section.style.getPropertyValue("--glass-tint")).toBe(getCoverPreset("indigo")!.mid);
   });
 
   it("orders slides by newest activity first", () => {

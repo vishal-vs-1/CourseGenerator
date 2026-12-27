@@ -14,6 +14,15 @@ import {
 import { api } from "./api";
 import { BuildDock } from "./components/BuildDock";
 import CommandPalette, { OPEN_COMMAND_EVENT } from "./components/CommandPalette";
+import { installGlassPointerDelegation } from "./hooks/glassPointer";
+import {
+  LEGACY_THEME_KEY,
+  THEME_CHANGE_EVENT,
+  THEME_MODE_KEY,
+  applyThemeMode,
+  readThemeMode as readStoredThemeMode,
+  resolveTheme,
+} from "./themeMode";
 import { PageTransition } from "./components/motion";
 import ShortcutHelp, { shouldToggleShortcutHelp } from "./components/ShortcutHelp";
 import { ToastProvider } from "./components/ToastProvider";
@@ -38,12 +47,8 @@ const NAV_PILL_TRANSITION = {
 
 /* Appearance preferences are stored in localStorage under shallow string keys
  * so the pre-paint theme bootstrap and Settings page share one contract. */
-type ThemeMode = "system" | "light" | "dark";
-const THEME_MODE_KEY = "cg-theme-mode";
-const LEGACY_THEME_KEY = "cg-theme";
 const REDUCE_MOTION_KEY = "cg-reduce-motion";
 const READER_WIDTH_KEY = "cg-reader-width";
-const THEME_CHANGE_EVENT = "cg-theme-change";
 const REDUCE_MOTION_CHANGE_EVENT = "cg-reduce-motion-change";
 const READER_WIDTH_CHANGE_EVENT = "cg-reader-width-change";
 
@@ -56,54 +61,6 @@ function safeGetItem(key: string): string | null {
   } catch {
     return null;
   }
-}
-
-/** Read the persisted theme mode, falling back to the legacy explicit theme. */
-function readStoredThemeMode(): ThemeMode {
-  const stored = safeGetItem(THEME_MODE_KEY);
-  if (stored === "system" || stored === "light" || stored === "dark") return stored;
-  const legacy = safeGetItem(LEGACY_THEME_KEY);
-  if (legacy === "light" || legacy === "dark") return legacy;
-  return "system";
-}
-
-/** Whether the operating system currently prefers a dark color scheme. */
-function systemPrefersDark(): boolean {
-  try {
-    return (
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches
-    );
-  } catch {
-    // Non-browser or restricted environments default to light.
-    return false;
-  }
-}
-
-/** Resolve a theme mode into the concrete light/dark value applied to the DOM. */
-function resolveTheme(mode: ThemeMode): "light" | "dark" {
-  return mode === "system" ? (systemPrefersDark() ? "dark" : "light") : mode;
-}
-
-/**
- * Apply a theme mode to the document and optionally persist the user's choice.
- *
- * Args:
- *   mode: Stored preference (system follows the OS color scheme).
- *   persist: When true, write `cg-theme-mode` and the legacy `cg-theme` key.
- */
-function applyThemeMode(mode: ThemeMode, persist: boolean): void {
-  document.documentElement.dataset.theme = resolveTheme(mode);
-  if (persist) {
-    try {
-      localStorage.setItem(THEME_MODE_KEY, mode);
-      if (mode === "system") localStorage.removeItem(LEGACY_THEME_KEY);
-      else localStorage.setItem(LEGACY_THEME_KEY, mode);
-    } catch {
-      /* private mode: theme still applies for this session */
-    }
-  }
-  window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
 }
 
 /** Read the persisted reduce-motion preference (defaults to OS/user setting). */
@@ -396,6 +353,10 @@ export default function App() {
       media?.removeEventListener?.("change", onSystemThemeChange);
     };
   }, []);
+
+  // Dark Glass panels use the same pointer-driven flow variables as cards;
+  // delegation keeps callers free of per-panel handlers.
+  useEffect(() => installGlassPointerDelegation(), []);
 
   useEffect(() => {
     applyReaderWidthPreference(readReaderWidthPreference());

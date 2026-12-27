@@ -62,6 +62,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   window.localStorage.clear();
   delete document.documentElement.dataset.theme;
+  delete document.documentElement.dataset.glass;
   delete document.documentElement.dataset.readerWidth;
   delete document.documentElement.dataset.reduceMotion;
 });
@@ -128,6 +129,22 @@ describe("App appearance preferences", () => {
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(window.localStorage.getItem("cg-theme-mode")).toBe("light");
     expect(window.localStorage.getItem("cg-theme")).toBe("light");
+  });
+
+  it("applies stored Dark Glass mode and exits glass on manual toggle", () => {
+    window.localStorage.setItem("cg-theme-mode", "dark-glass");
+    renderApp();
+
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.dataset.glass).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "Switch to light mode" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch to light mode" }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.documentElement.dataset.glass).toBe("false");
+    expect(window.localStorage.getItem("cg-theme-mode")).toBe("light");
   });
 
   it("follows OS color-scheme changes in System mode", () => {

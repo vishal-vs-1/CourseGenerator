@@ -11,7 +11,7 @@ from collections.abc import Sequence
 
 from ..ports.llm import Message
 
-PROMPT_VERSION = "2026-12-21"
+PROMPT_VERSION = "2026-12-26"
 
 _MERGE_SYSTEM = (
     "You merge course sources into one curriculum topic. Keep the title as a "
@@ -401,6 +401,7 @@ def notes_messages(
     evidence: str,
     gaps: dict[str, list[str]] | None = None,
     existing_note: str = "",
+    instruction: str = "",
 ) -> list[Message]:
     """Prompt for notes on one merged topic (no references/timestamps asked).
 
@@ -410,18 +411,37 @@ def notes_messages(
         gaps: Unused legacy parameter (gaps stay internal for gap-fill quiz).
         existing_note: Previously generated note text to extend/revise when
             new evidence arrives (empty for first-time topics).
+        instruction: Optional learner rewrite request controlling readability
+            and presentation while keeping the note grounded in evidence.
 
     Returns:
         System+user messages for the notes stage.
     """
+    clean_instruction = instruction.strip()
     user = f"TOPIC: {title}\nEVIDENCE:\n{evidence}"
-    if existing_note:
+    if clean_instruction:
         user += (
-            "\nEXISTING NOTE:\n"
-            f"{existing_note}\n"
-            "Update and extend the existing note with the new evidence; keep "
-            "still-valid points and drop anything the evidence contradicts."
+            "\nREWRITE INSTRUCTION:\n"
+            f"{clean_instruction}\n"
+            "Rewrite the note according to this instruction while staying "
+            "grounded in the EVIDENCE; keep the full deep-note fields "
+            "(summary, sections, examples, key_points)."
         )
+    if existing_note:
+        if clean_instruction:
+            user += (
+                "\nEXISTING NOTE (reference):\n"
+                f"{existing_note}\n"
+                "Use the existing note only as context; follow the REWRITE "
+                "INSTRUCTION and keep facts supported by the evidence."
+            )
+        else:
+            user += (
+                "\nEXISTING NOTE:\n"
+                f"{existing_note}\n"
+                "Update and extend the existing note with the new evidence; keep "
+                "still-valid points and drop anything the evidence contradicts."
+            )
     return [
         Message("system", _NOTES_SYSTEM),
         Message("user", user),

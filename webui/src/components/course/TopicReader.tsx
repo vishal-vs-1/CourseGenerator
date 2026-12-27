@@ -26,7 +26,9 @@ import {
 import { Link } from "react-router-dom";
 
 import { api } from "../../api";
+import { glassPointerHandlers } from "../../hooks/glassPointer";
 import type { Note, TopicReference, TopicSummary } from "../../types";
+import { coverGlassStyle } from "../dashboard/coverPresets";
 import { HighlightsPanel } from "../features/HighlightsPanel";
 import { SelectionPopover } from "../features/SelectionPopover";
 import { AnimatedDetails } from "../AnimatedDetails";
@@ -35,6 +37,7 @@ import { NoteBody, noteWordCount } from "../NoteBody";
 import { ReaderControls, useReaderPrefs, useReaderWidth } from "../ReaderControls";
 import { Spinner } from "../ui";
 import { NoteSearch } from "./NoteSearch";
+import { installNoteProximityHighlight } from "./noteProximity";
 import { PersonalNotesPanel } from "./PersonalNotesPanel";
 import {
   TOPIC_READ_EVENT,
@@ -56,9 +59,9 @@ const SCROLL_SAVE_THROTTLE_MS = 300;
 /** Backend session API caps a requested quiz count at 100 questions. */
 const MAX_TOPIC_QUIZ_COUNT = 100;
 /** Sections above this count mark a lesson as long for sticky navigation. */
-const LONG_LESSON_SECTION_THRESHOLD = 4;
+const LONG_LESSON_SECTION_THRESHOLD = 2;
 /** Word count above this threshold marks a lesson as long. */
-const LONG_LESSON_WORD_THRESHOLD = 1200;
+const LONG_LESSON_WORD_THRESHOLD = 700;
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -93,6 +96,10 @@ function latestTopicQuizResult(topic: TopicSummary): {
 
 export interface TopicReaderProps {
   courseId: string;
+  /** Course title used for the deterministic Auto cover palette. */
+  courseTitle: string;
+  /** Selected cover color preset key, or null for Auto, tinting glass actions. */
+  coverColor: string | null;
   topic: TopicSummary;
   topicIndex: number;
   topicsCount: number;
@@ -153,6 +160,8 @@ function ReaderPanel({
  */
 export function TopicReader({
   courseId,
+  courseTitle,
+  coverColor,
   topic,
   note,
   notesLoaded,
@@ -187,6 +196,7 @@ export function TopicReader({
   const [searchOpen, setSearchOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
+  const noteContentRef = useRef<HTMLDivElement | null>(null);
   const [footerVisible, setFooterVisible] = useState(false);
   const quizCount = Math.min(Math.max(topicQuizCount ?? 0, 0), MAX_TOPIC_QUIZ_COUNT);
   const hasQuiz = quizCount > 0;
@@ -196,6 +206,7 @@ export function TopicReader({
     ((note.sections?.length ?? 0) > LONG_LESSON_SECTION_THRESHOLD ||
       noteWordCount(note) > LONG_LESSON_WORD_THRESHOLD);
   const columnWidthClass = readerWidth === "wide" ? "max-w-[58rem]" : "max-w-[46rem]";
+  const quickActionGlassStyle = coverGlassStyle(courseTitle, coverColor);
 
   const [readOverride, setReadOverride] = useState<{
     topicId: string;
@@ -220,6 +231,14 @@ export function TopicReader({
     setSearchOpen(false);
     setFooterVisible(false);
   }, [topic.id]);
+
+  // Dark Glass note text highlights words near the pointer via CSS Custom
+  // Highlight, without wrapping or re-rendering the markdown DOM.
+  useEffect(() => {
+    const root = noteContentRef.current;
+    if (!root || !note) return undefined;
+    return installNoteProximityHighlight(root);
+  }, [note, topic.id]);
 
   // Hide the long-lesson quick bar once the real bottom footer is in view so
   // the same actions are never shown twice at the end of the lesson.
@@ -448,6 +467,7 @@ export function TopicReader({
     <article
       className="reader-paper animate-rise min-w-0 overflow-hidden transition-colors duration-200"
       key={topic.id}
+      style={quickActionGlassStyle}
     >
       <div className="border-line flex flex-wrap items-center gap-2 border-b px-4 py-2 sm:px-7">
         <span className="ml-auto inline-flex flex-wrap items-center justify-end gap-1">
@@ -638,8 +658,10 @@ export function TopicReader({
 
         {note ? (
           <>
-            <div ref={selection.containerRef} onMouseUp={selection.onMouseUp}>
-              <NoteBody note={note} prefs={prefs} />
+            <div ref={noteContentRef} className="min-w-0">
+              <div ref={selection.containerRef} onMouseUp={selection.onMouseUp}>
+                <NoteBody note={note} prefs={prefs} />
+              </div>
             </div>
             {selection.selection ? (
               <SelectionPopover
@@ -816,7 +838,9 @@ export function TopicReader({
             <div
               role="region"
               aria-label="Lesson quick actions"
-              className="border-line bg-surface/95 fixed bottom-3 left-1/2 z-20 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-full border px-2.5 py-2 shadow-[var(--shadow-pop)] backdrop-blur motion-safe:animate-pop"
+              className="liquid-glass liquid-glass-clear fixed bottom-3 left-1/2 z-20 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-full px-2.5 py-2 motion-safe:animate-pop"
+              style={quickActionGlassStyle}
+              {...glassPointerHandlers}
             >
           <button
             type="button"

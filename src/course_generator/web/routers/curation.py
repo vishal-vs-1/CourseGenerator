@@ -108,6 +108,12 @@ class _AcceptBody(BaseModel):
     questions: list[_ProposedQuestion] = Field(default_factory=list)
 
 
+class _RegenerateBody(BaseModel):
+    """POST /api/courses/{id}/topics/{tid}/regenerate body."""
+
+    instruction: str = Field(default="", max_length=2000)
+
+
 def _note_from_body(topic_id: str, body: _NoteUpdateBody, *, default_version: str) -> Note:
     """Validate a proposed note body into a domain Note."""
     summary = (body.summary or "").strip()
@@ -289,11 +295,17 @@ def build_curation_router(container: AppContainer) -> APIRouter:
 
     @router.post("/api/courses/{course_id}/topics/{topic_id}/regenerate")
     def api_regenerate_topic(
-        course_id: str, topic_id: str, preview: bool = False
+        course_id: str,
+        topic_id: str,
+        preview: bool = False,
+        body: _RegenerateBody | None = None,
     ) -> dict[str, Any]:
         """Preview or apply single-topic regeneration (preview=true mutates nothing)."""
         container.courses.get(course_id)
-        result = container.builder.preview_topic_regenerate(course_id, topic_id)
+        instruction = body.instruction if body is not None else ""
+        result = container.builder.preview_topic_regenerate(
+            course_id, topic_id, instruction=instruction
+        )
         if preview:
             return {
                 "preview": True,
@@ -315,6 +327,7 @@ def build_curation_router(container: AppContainer) -> APIRouter:
         return {
             "note": _note_json(note),
             "questions": [_question_json(question) for question in questions],
+            "previous_version": curation.previous_version_info(course_id, topic_id),
         }
 
     @router.post("/api/courses/{course_id}/topics/{topic_id}/regenerate/accept")
@@ -331,6 +344,24 @@ def build_curation_router(container: AppContainer) -> APIRouter:
         return {
             "note": _note_json(saved_note),
             "questions": [_question_json(question) for question in saved_questions],
+            "previous_version": curation.previous_version_info(course_id, topic_id),
+        }
+
+    @router.get("/api/courses/{course_id}/topics/{topic_id}/regenerate/previous")
+    def api_previous_topic_version(course_id: str, topic_id: str) -> dict[str, Any]:
+        """Report whether the topic has one stored previous version for Redo."""
+        container.courses.get(course_id)
+        return curation.previous_version_info(course_id, topic_id)
+
+    @router.post("/api/courses/{course_id}/topics/{topic_id}/regenerate/redo")
+    def api_redo_topic_version(course_id: str, topic_id: str) -> dict[str, Any]:
+        """Swap the topic's current note/questions with the stored previous version."""
+        container.courses.get(course_id)
+        note, questions = curation.restore_previous_version(course_id, topic_id)
+        return {
+            "note": _note_json(note) if note is not None else None,
+            "questions": [_question_json(question) for question in questions],
+            "previous_version": curation.previous_version_info(course_id, topic_id),
         }
 
     return router

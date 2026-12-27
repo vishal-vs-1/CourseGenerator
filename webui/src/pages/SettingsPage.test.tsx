@@ -150,6 +150,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   delete document.documentElement.dataset.theme;
+  delete document.documentElement.dataset.glass;
   delete document.documentElement.dataset.readerWidth;
   delete document.documentElement.dataset.reduceMotion;
 });
@@ -211,7 +212,16 @@ describe("SettingsPage appearance", () => {
       target: { value: "dark" },
     });
     expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.dataset.glass).toBe("false");
     expect(window.localStorage.getItem("cg-theme-mode")).toBe("dark");
+    expect(window.localStorage.getItem("cg-theme")).toBe("dark");
+
+    fireEvent.change(within(appearance).getByLabelText("Theme"), {
+      target: { value: "dark-glass" },
+    });
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.dataset.glass).toBe("true");
+    expect(window.localStorage.getItem("cg-theme-mode")).toBe("dark-glass");
     expect(window.localStorage.getItem("cg-theme")).toBe("dark");
 
     fireEvent.change(within(appearance).getByLabelText("Reading size"), {
@@ -268,6 +278,7 @@ describe("SettingsPage appearance", () => {
       target: { value: "light" },
     });
     expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.documentElement.dataset.glass).toBe("false");
     expect(window.localStorage.getItem("cg-theme-mode")).toBe("light");
     expect(window.localStorage.getItem("cg-theme")).toBe("light");
 
@@ -417,6 +428,15 @@ describe("SettingsPage storage", () => {
     expect(within(storage).getByText(LLM_SETTINGS_PATH)).toBeInTheDocument();
     expect(within(storage).getByText(LOGS_DIR)).toBeInTheDocument();
     expect(within(storage).getByText(MODELS_DIR)).toBeInTheDocument();
+
+    // Long Windows paths must shrink/wrap inside the panel instead of
+    // stretching the Storage section horizontally.
+    const runtimePaths = within(storage).getByRole("list", { name: "Runtime paths" });
+    expect(runtimePaths).toHaveClass("min-w-0");
+    const dbPath = within(runtimePaths).getByText(DB_PATH);
+    expect(dbPath.parentElement).toHaveClass("min-w-0", "flex-1");
+    expect(dbPath).toHaveClass("min-w-0", "flex-1", "break-all");
+    expect(dbPath.closest("li")).toHaveClass("min-w-0");
 
     for (const size of ["42 MB", "2.3 GB", "650 MB", "120 MB", "4 MB", "3.1 GB"]) {
       expect(within(storage).getByText(size)).toBeInTheDocument();

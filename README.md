@@ -16,8 +16,11 @@ using the API key you configure; local ASR and OCR stay on this machine.
   thumbnails, Shorts/long filters, range select, and saved-playlist sync checks
   for newly added videos), local video (+ optional sidecar VTT captions), local
   audio (transcribed by local Parakeet ASR), PDF books (optional page range, TOC
-  chapter picker, and scanned-page OCR when **Extract slide text** is enabled),
-  Markdown/text uploads, and public web articles (with an SSRF guard).
+  chapter picker, scanned-page OCR when **Extract slide text** is enabled, and
+  ~50-page chunks for long-book topic extraction, with same-title topics from
+  different chunks merged into one topic using combined subtopics; notes/quizzes
+  receive the full chunk or video transcript context), Markdown/text uploads,
+  and public web articles (with an SSRF guard).
 - **Notes & reader**: deep, topic-segmented study notes with explained sections,
   worked examples, key takeaways, and optional Mermaid diagrams. The reader
   renders GitHub-flavored Markdown, LaTeX math (KaTeX), syntax-highlighted code
@@ -29,8 +32,12 @@ using the API key you configure; local ASR and OCR stay on this machine.
   appearance (size, typeface, Normal/Wide width), and More, with the prose
   immediately below and a bottom **Previous** / **Mark as read** / **Test
   yourself** / **Next** row. Zero-question topics offer **Generate questions**;
-  headings carry permalink anchors; long lessons show a sticky quick-action bar
-  that hides when the footer is visible; marking read is optimistic with an
+  headings carry permalink anchors; long lessons show a sticky liquid-glass
+  quick-action bar in Dark Glass mode (50% more transparent than cards) whose
+  selected cover color flows very lightly like water inside it as the pointer
+  moves, hidden when the footer is visible; in Dark Glass mode the reading paper
+  is transparent glass too and words near the pointer in the note text light up
+  with a soft glow; marking read is optimistic with an
   animated check and rollback on failure. More opens in-note search, focus mode,
   personal notes, highlights, one lazily loaded **Sources & references**
   disclosure, and extension questions; the right rail is the only table of
@@ -80,10 +87,17 @@ using the API key you configure; local ASR and OCR stay on this machine.
 - **Library, creation & design**: **Library** header with favorites, pins,
   archive, folders, always-visible search/sort, Grid/List views, distinct muted
   course identity palettes/cover presets, processing/failed signals only when
-  attention is needed, and a minimal **Continue learning** LRU slider with one
-  active **Resume reading** / **Resume quiz** target at a time. Course cards show Ready
-  to start, last studied topic/time, unfinished-quiz indicator, and reading
-  progress without duplicate percentages. **New course** is a simple modal with
+  attention is needed, and a minimal **Continue learning** LRU slider (liquid
+  glass tinted by the active slide's course cover color) with one
+  active **Resume reading** / **Resume quiz** target at a time. In **Dark Glass**
+  mode, the Continue slider and course cards become dark transparent
+  liquid-glass surfaces where the selected cover color flows very lightly like
+  water inside the card following the pointer; the same theme switch makes all
+  panels, including Settings sections, transparent glass, while other themes
+  keep the original solid appearance. Cards show Ready
+  to start (pinned above the action row so it aligns across cards), last studied
+  topic/time, unfinished-quiz indicator, and reading progress without duplicate
+  percentages. **New course** is a simple modal with
   name + material picker (URL auto-detection, file drop type detection, explicit
   paste-text option uploaded as Markdown, PDF page range, optional captions,
   title suggestions, local previews, Add another material), material list only
@@ -99,8 +113,8 @@ using the API key you configure; local ASR and OCR stay on this machine.
   check pop, course-card hover) with OS and in-app reduced-motion support and no
   whole-page navigation animation. One global BuildDock (plus the Generate
   dialog's detailed progress) is the only AI-generation indicator. Settings is
-  one screen: Appearance (System/Light/Dark theme, reading size/typeface/width,
-  reduce motion), AI configuration (single form, model picker + manual Refresh
+  one screen: Appearance (System/Light/Dark/Dark Glass theme, reading
+  size/typeface/width, reduce motion), AI configuration (single form, model picker + manual Refresh
   preserving pending edits, Save disabled until changed), Speech recognition,
   Storage (real runtime paths with copy/open, size breakdown, per-course usage,
   Manage storage cleanup confirmations), and System (missing tools shown
@@ -128,9 +142,12 @@ using the API key you configure; local ASR and OCR stay on this machine.
   and submitted history from immutable snapshots and reports affected sessions.
   Curation slide-over handles topic edits/reorder/merge/delete, manual note
   editing, question edit/flag/report/delete, and preview-then-accept single-topic
-  regeneration. Manual note edits and flagged/edited/answered questions survive
-  incremental rebuilds, and edited notes are skipped before note-generation LLM
-  calls and reported as skipped items.
+  regeneration requiring a rewrite prompt describing how the note should read
+  (e.g. more examples). Accepting snapshots the one
+  previous topic version for a **Redo previous version** swap button; only the
+  current and last versions are kept. Manual note edits and flagged/edited/answered
+  questions survive incremental rebuilds, and edited notes are skipped before
+  note-generation LLM calls and reported as skipped items.
 - **Materials & generation**: **+ Add material** sits at the top of Materials
   using the same picker as course creation; the source list is paginated with
   search/status filters, checkboxes for bulk delete, one controlled row menu at
@@ -139,8 +156,8 @@ using the API key you configure; local ASR and OCR stay on this machine.
   Regenerate with an overwrite/preserve confirmation dialog, Save as default, Use
   default) with exact overwrite/preserve wording. Source readiness/recovery
   stays separate from AI generation, and failures surface only when attention is
-  needed. One global BuildDock (plus the dialog's detailed BuildCard/stepper) is
-  the only AI-generation indicator.
+  needed. Once a build starts the Generate dialog shows only Working… and
+  Cancel; the global BuildDock owns detailed progress.
 - **Builds & exports**: background builds stream SSE progress to the global dock
   and course/dialog views, with fallback polling while disconnected, cancel,
   persisted history, and token telemetry. Progress uses actual completed work

@@ -120,6 +120,7 @@ def generate_note(
     llm: LLMPort,
     excerpts: dict[str, str] | None = None,
     existing_note: Note | None = None,
+    instruction: str = "",
 ) -> Note:
     """Build one notes row from a merged topic.
 
@@ -131,6 +132,8 @@ def generate_note(
         existing_note: Previously generated note for this topic, handed to
             the model to revise/extend with the new evidence instead of
             regenerating blind from the topic name.
+        instruction: Optional learner rewrite request controlling readability
+            and presentation while keeping the note grounded in evidence.
 
     Returns:
         The note to persist with computed gaps, a validated diagram (or None),
@@ -142,7 +145,12 @@ def generate_note(
     schema = llm.complete(
         task="notes",
         prompt_version=PROMPT_VERSION,
-        messages=notes_messages(topic.title, evidence, existing_note=existing_text),
+        messages=notes_messages(
+            topic.title,
+            evidence,
+            existing_note=existing_text,
+            instruction=instruction,
+        ),
         schema=NotesSchema,
     )
     return _note_from_schema(topic, schema, evidence, gaps, llm, existing_text)

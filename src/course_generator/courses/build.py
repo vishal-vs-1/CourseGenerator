@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from itertools import batched
 from typing import Any, cast
 
-from ..domain.enums import QuestionOrigin, SegmentKind
+from ..domain.enums import QuestionOrigin
 from ..domain.errors import BuildCancelled, ConfigError
 from ..domain.models import CourseTopic, Note, Question, SourceCitation
 from ..llm.prompts import PROMPT_VERSION
@@ -70,7 +70,6 @@ from .extraction import (
     _MAX_RESEARCH_TERMS,
     _WORD,
     LessonExtractor,
-    _ts_seconds,
 )
 from .extraction import (
     _meaningful_subject as _meaningful_subject,
@@ -97,6 +96,8 @@ _BATCH_TOPICS = 10
 # Deep notes (sections + worked examples) are output-heavy, so their chunks
 # are smaller to stay inside request timeouts and avoid truncated JSON.
 _NOTES_BATCH_TOPICS = 4
+# Keep full-text note/quiz batches within a safe combined context budget.
+_MAX_BATCH_EXCERPT_CHARS = 240_000
 # Concurrent per-topic quiz calls on the fallback path: the gateway is the
 # bottleneck (one ~20s call per topic, sequentially, was the slowest stage
 # measured). Bounded so a fallback chunk cannot flood the gateway; writes
@@ -105,10 +106,28 @@ _PARALLEL_CALLS = 5
 # Note batches written at the same time. Notes are the longest answers of a
 # build, so this is the largest saving; more would hit provider rate limits.
 _PARALLEL_NOTES = 3
-# Evidence window gathered for a topic's notes: wider than one subtitle line
-# so the model has enough context to explain and give examples.
-_EXCERPT_WINDOW_S = 240.0
-_EXCERPT_CHARS = 6000
+
+
+def _batch_prepared(
+    items: Sequence[tuple[CourseTopic, dict[str, str], Any]],
+    max_topics: int,
+    max_chars: int,
+) -> list[list[tuple[CourseTopic, dict[str, str], Any]]]:
+    """Split prepared (topic, excerpts, existing) items by count and context size."""
+    batches: list[list[tuple[CourseTopic, dict[str, str], Any]]] = []
+    current: list[tuple[CourseTopic, dict[str, str], Any]] = []
+    chars = 0
+    for item in items:
+        item_chars = sum(len(value) for value in item[1].values())
+        if current and (len(current) >= max_topics or chars + item_chars > max_chars):
+            batches.append(current)
+            current = []
+            chars = 0
+        current.append(item)
+        chars += item_chars
+    if current:
+        batches.append(current)
+    return batches
 
 
 @dataclass(frozen=True)
@@ -545,49 +564,24 @@ class CourseBuilder:
         return (touched, note_count, question_count)
 
     def _topic_excerpts(self, topic: CourseTopic) -> dict[str, str]:
-        """Grounded source text per source the topic draws on for its notes.
+        """Full source context per source the topic draws on for notes/quizzes.
 
-        Windows come from the topic's own subtopic refs (media: a few minutes
-        around the ref timestamp; books: the ref page and next two), deduped by
-        segment id and widened so a broad curriculum topic has enough material
-        for in-depth notes. Sources without usable refs fall back to their
-        opening segments. Empty when no segment repository is wired.
+        Media send the complete transcript/OCR text (all subtitles). Books/text
+        send the full ~50-page/~80k-character extraction chunk(s) containing
+        the topic's referenced pages, with no 6000-character truncation.
+        Empty when no segment repository is wired.
         """
         if self._segments is None:
             return {}
         excerpts: dict[str, str] = {}
         for source_id in topic.source_ids:
-            segments = self._segments.list(source_id)
-            if not segments:
-                continue
-            picked: dict[str, str] = {}
-            for subtopic in topic.subtopics:
-                for ref in subtopic.refs:
-                    if ref.source_id != source_id:
-                        continue
-                    if ref.page is not None:
-                        for segment in segments:
-                            if (
-                                segment.kind in (SegmentKind.PDF_TEXT, SegmentKind.TEXT)
-                                and ref.page <= (segment.locator.page_start or 0) <= ref.page + 2
-                            ):
-                                picked.setdefault(segment.id, segment.text)
-                    elif ref.ts is not None:
-                        start = _ts_seconds(ref.ts)
-                        if start is None:
-                            continue
-                        window_start = max(0.0, start - 30.0)
-                        for segment in segments:
-                            seg_start = segment.locator.start_s or 0.0
-                            if (
-                                segment.kind in (SegmentKind.TRANSCRIPT, SegmentKind.OCR)
-                                and window_start <= seg_start < start + _EXCERPT_WINDOW_S
-                            ):
-                                picked.setdefault(segment.id, segment.text)
-            if not picked:
-                for segment in segments[:20]:
-                    picked.setdefault(segment.id, segment.text)
-            text = " ".join(" ".join(picked.values()).split())[:_EXCERPT_CHARS]
+            pages = {
+                ref.page
+                for subtopic in topic.subtopics
+                for ref in subtopic.refs
+                if ref.source_id == source_id and ref.page is not None
+            }
+            text = self._extractor.source_context_text(source_id, pages=pages or None)
             if text:
                 excerpts[source_id] = text
         return excerpts
@@ -748,10 +742,10 @@ class CourseBuilder:
         count = 0
         done = 0
         # Database reads happen here so worker threads only talk to the model.
-        batches = [
-            [(topic, self._topic_excerpts(topic), existing_notes.get(topic.id)) for topic in chunk]
-            for chunk in batched(todo, _NOTES_BATCH_TOPICS)
+        prepared_notes = [
+            (topic, self._topic_excerpts(topic), existing_notes.get(topic.id)) for topic in todo
         ]
+        batches = _batch_prepared(prepared_notes, _NOTES_BATCH_TOPICS, _MAX_BATCH_EXCERPT_CHARS)
 
         def _write_batch(
             items: list[tuple[CourseTopic, dict[str, str], Note | None]],
@@ -870,12 +864,12 @@ class CourseBuilder:
         self._emit("quiz", 0, todo_count, f"Writing quiz questions (0/{todo_count})")
         total = 0
         done = 0
-        for chunk in batched(todo, _BATCH_TOPICS):
+        prepared_quiz = [
+            (topic, self._topic_excerpts(topic), _existing_for(topic) or None) for topic in todo
+        ]
+        for items in _batch_prepared(prepared_quiz, _BATCH_TOPICS, _MAX_BATCH_EXCERPT_CHARS):
+            chunk = [item[0] for item in items]
             self._check_cancelled()
-            items = [
-                (topic, self._topic_excerpts(topic), _existing_for(topic) or None)
-                for topic in chunk
-            ]
             try:
                 built = generate_questions_batch(
                     course_id, items, self._llm, self._questions_per_topic, origin=origin
@@ -904,12 +898,16 @@ class CourseBuilder:
             self._emit("quiz", done, todo_count, f"Writing quiz questions ({done}/{todo_count})")
         return total
 
-    def preview_topic_regenerate(self, course_id: str, topic_id: str) -> dict[str, Any]:
+    def preview_topic_regenerate(
+        self, course_id: str, topic_id: str, instruction: str
+    ) -> dict[str, Any]:
         """Generate proposed note/questions for one topic without writing anything.
 
         Args:
             course_id: Owning course.
             topic_id: Topic to regenerate.
+            instruction: Required learner rewrite request describing how the
+                regenerated note should read; blank is rejected.
 
         Returns:
             Dict with ``topic``, ``current_note``, ``current_questions``,
@@ -917,7 +915,8 @@ class CourseBuilder:
 
         Raises:
             LookupError: Topic does not belong to the course.
-            ValueError: Topic has no subtopics/evidence to regenerate from.
+            ValueError: Topic has no subtopics/evidence to regenerate from or
+                the rewrite instruction is blank.
         """
         topic = next(
             (item for item in self._topics.course_topics(course_id) if item.id == topic_id),
@@ -927,6 +926,9 @@ class CourseBuilder:
             raise LookupError(f"topic not found in course: {topic_id}")
         if not topic.subtopics:
             raise ValueError("topic has no source subtopics to regenerate from")
+        clean_instruction = instruction.strip()
+        if not clean_instruction:
+            raise ValueError("describe how you want this topic rewritten before regenerating")
         existing_note = self._notes.get(topic_id)
         existing_questions = [
             question
@@ -939,6 +941,7 @@ class CourseBuilder:
             self._llm,
             excerpts=excerpts,
             existing_note=existing_note,
+            instruction=clean_instruction[:2000],
         )
         proposed_questions = generate_questions(
             course_id,

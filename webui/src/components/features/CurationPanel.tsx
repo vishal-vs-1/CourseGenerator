@@ -10,7 +10,7 @@
 
 import { Select } from "../Select";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -25,6 +25,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Settings,
   Sparkles,
@@ -1360,46 +1361,65 @@ function DiffColumn({
 interface RegenerateTabProps {
   courseId: string;
   topicId: string | null;
-  topicTitle: string | null;
   onAccepted: () => void;
 }
 
 /** Preview-then-accept single-topic regeneration with a Current/Proposed diff. */
-function RegenerateTab({
-  courseId,
-  topicId,
-  topicTitle,
-  onAccepted,
-}: RegenerateTabProps) {
+function RegenerateTab({ courseId, topicId, onAccepted }: RegenerateTabProps) {
   const [preview, setPreview] = useState<RegeneratePreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [accepting, setAccepting] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
+  const [instruction, setInstruction] = useState("");
+  const [previousAvailable, setPreviousAvailable] = useState(false);
+  const [redoing, setRedoing] = useState(false);
+  const [redoError, setRedoError] = useState<string | null>(null);
+  const [redoNotice, setRedoNotice] = useState<string | null>(null);
+  const promptId = useId();
   const requestSeq = useRef(0);
 
-  // Discard stale proposals and invalidate in-flight previews on topic/course
-  // changes or unmount.
+  // Discard stale proposals, check whether a previous version exists, and
+  // invalidate in-flight requests on topic/course changes or unmount.
   useEffect(() => {
     requestSeq.current += 1;
     setPreview(null);
+    setInstruction("");
     setError(null);
     setAcceptError(null);
     setPreviewing(false);
     setAccepting(false);
+    setPreviousAvailable(false);
+    setRedoError(null);
+    setRedoNotice(null);
+    setRedoing(false);
+    let cancelled = false;
+    if (topicId) {
+      api
+        .getPreviousTopicVersion(courseId, topicId)
+        .then((info) => {
+          if (!cancelled) setPreviousAvailable(Boolean(info.available));
+        })
+        .catch(() => {
+          if (!cancelled) setPreviousAvailable(false);
+        });
+    }
     return () => {
+      cancelled = true;
       requestSeq.current += 1;
     };
   }, [topicId, courseId]);
 
   async function handlePreview() {
-    if (!topicId || previewing || accepting) return;
+    if (!topicId || !instruction.trim() || previewing || accepting || redoing) return;
     const seq = ++requestSeq.current;
     setPreviewing(true);
     setError(null);
     setAcceptError(null);
+    setRedoError(null);
+    setRedoNotice(null);
     try {
-      const result = await api.regenerateTopic(courseId, topicId, true);
+      const result = await api.regenerateTopic(courseId, topicId, true, instruction.trim());
       if (seq !== requestSeq.current) return;
       if (!isRegeneratePreview(result)) {
         setError("Unexpected response from the regeneration preview.");
@@ -1415,20 +1435,42 @@ function RegenerateTab({
   }
 
   async function handleAccept() {
-    if (!topicId || !preview || accepting) return;
+    if (!topicId || !preview || accepting || redoing) return;
     setAccepting(true);
     setAcceptError(null);
     try {
-      await api.acceptTopicRegeneration(courseId, topicId, {
+      const result = await api.acceptTopicRegeneration(courseId, topicId, {
         note: preview.proposed_note,
         questions: preview.proposed_questions,
       });
       setPreview(null);
+      setPreviousAvailable(Boolean(result.previous_version?.available));
+      setRedoNotice("Accepted new version. Redo restores the previous one.");
       onAccepted();
     } catch (err: unknown) {
       setAcceptError(errorMessage(err));
     } finally {
       setAccepting(false);
+    }
+  }
+
+  async function handleRedo() {
+    if (!topicId || previewing || accepting || redoing) return;
+    setRedoing(true);
+    setRedoError(null);
+    setRedoNotice(null);
+    try {
+      const result = await api.redoPreviousTopicVersion(courseId, topicId);
+      setPreview(null);
+      setError(null);
+      setAcceptError(null);
+      setPreviousAvailable(Boolean(result.previous_version?.available));
+      setRedoNotice("Previous version restored.");
+      onAccepted();
+    } catch (err: unknown) {
+      setRedoError(errorMessage(err));
+    } finally {
+      setRedoing(false);
     }
   }
 
@@ -1449,30 +1491,74 @@ function RegenerateTab({
   return (
     <div className="space-y-4">
       <div className="border-line bg-surface rounded-xl border p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h4 className="text-ink text-sm font-semibold">Regenerate this topic with AI</h4>
-            <p className="text-muted mt-0.5 max-w-prose text-xs leading-relaxed">
-              Preview a fresh note and question set for{" "}
-              {topicTitle ? `“${topicTitle}”` : "the selected topic"} without changing anything.
-              Compare it with the current content, then keep the old version or accept the new
-              one.
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h4 className="text-ink min-w-0 text-sm font-semibold">
+            Regenerate this topic with AI
+          </h4>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {previousAvailable ? (
+              <button
+                type="button"
+                className="btn-ghost !py-2 text-xs"
+                onClick={() => void handleRedo()}
+                disabled={previewing || accepting || redoing}
+                title="Swap the current topic note and questions with the previous version"
+              >
+                {redoing ? (
+                  <Spinner className="h-3.5 w-3.5" />
+                ) : (
+                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                )}
+                {redoing ? "Restoring…" : "Redo previous version"}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn-primary shrink-0 !py-2 text-xs"
+              onClick={() => void handlePreview()}
+              disabled={!instruction.trim() || previewing || accepting || redoing}
+            >
+              {previewing ? (
+                <Spinner className="h-4 w-4" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              )}
+              {previewing
+                ? "Generating preview…"
+                : preview
+                  ? "Preview again"
+                  : "Preview regeneration"}
+            </button>
           </div>
-          <button
-            type="button"
-            className="btn-primary shrink-0 !py-2 text-xs"
-            onClick={() => void handlePreview()}
-            disabled={previewing || accepting}
-          >
-            {previewing ? (
-              <Spinner className="h-4 w-4" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            )}
-            {previewing ? "Generating preview…" : preview ? "Preview again" : "Preview regeneration"}
-          </button>
         </div>
+
+        <div className="mt-3">
+          <label htmlFor={promptId} className="text-muted block text-xs font-medium">
+            How should the note read?
+          </label>
+          <textarea
+            id={promptId}
+            className="input mt-1 min-h-20 resize-y text-xs leading-relaxed"
+            value={instruction}
+            maxLength={2000}
+            required
+            aria-required="true"
+            placeholder="e.g. Explain it more simply, make it shorter, and add more examples."
+            onChange={(event) => setInstruction(event.target.value)}
+            disabled={previewing || accepting || redoing}
+          />
+        </div>
+
+        {redoError ? (
+          <div className="mt-3">
+            <ErrorBanner message={redoError} />
+          </div>
+        ) : null}
+        {redoNotice ? (
+          <p role="status" className="text-greenink mt-3 text-xs">
+            {redoNotice}
+          </p>
+        ) : null}
         {previewing ? (
           <p className="text-muted mt-3 flex items-center gap-2 text-xs" role="status">
             <Spinner className="h-3.5 w-3.5" />
@@ -1530,7 +1616,7 @@ function RegenerateTab({
           <div className="border-line bg-surface flex flex-wrap items-center justify-end gap-2 rounded-xl border px-4 py-3">
             <p className="text-muted mr-auto max-w-md text-xs leading-relaxed">
               Nothing has been saved yet. Accepting replaces the current note and this topic's
-              questions.
+              questions; the previous version stays available for Redo.
             </p>
             <button
               type="button"
@@ -2011,7 +2097,6 @@ export function CurationPanel({
             <RegenerateTab
               courseId={courseId}
               topicId={selectedTopicId}
-              topicTitle={selectedTopic?.title ?? null}
               onAccepted={() => handleMutated("Topic regenerated")}
             />
           ) : null}

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../../api";
 import type { Note, TopicSummary } from "../../types";
+import { getCoverPreset } from "../dashboard/coverPresets";
 import { TopicReader } from "./TopicReader";
 import type { TopicReaderProps } from "./TopicReader";
 import { TOPIC_READ_EVENT } from "./readingPosition";
@@ -87,6 +88,8 @@ function makeNote(overrides: Partial<Note> = {}): Note {
 function makeProps(overrides: Partial<TopicReaderProps> = {}): TopicReaderProps {
   return {
     courseId: "course-1",
+    courseTitle: "Course One",
+    coverColor: null,
     topic: makeTopic(),
     topicIndex: 0,
     topicsCount: 2,
@@ -643,28 +646,56 @@ describe("TopicReader visible topic tests and navigation", () => {
     );
     expect(screen.queryByRole("region", { name: "Lesson quick actions" })).not.toBeInTheDocument();
 
+    // Three sections (>2) is enough for the compact sticky bar.
     const longNote = makeNote({
-      sections: Array.from({ length: 5 }, (_, index) => ({
+      sections: Array.from({ length: 3 }, (_, index) => ({
         heading: `Section ${index + 1}`,
         body: "Long lesson body.",
       })),
     });
     rerender(
       <MemoryRouter>
-        <TopicReader {...makeProps({ note: longNote, topicQuizCount: 3, nextTopic })} />
+        <TopicReader
+          {...makeProps({
+            note: longNote,
+            topicQuizCount: 3,
+            nextTopic,
+            coverColor: "teal",
+          })}
+        />
       </MemoryRouter>,
     );
     const bar = screen.getByRole("region", { name: "Lesson quick actions" });
+    expect(bar).toHaveClass("liquid-glass", "liquid-glass-clear");
+    expect(bar.style.getPropertyValue("--glass-tint")).toBe(getCoverPreset("teal")!.mid);
+    expect(bar.style.getPropertyValue("--glass-glow")).toBe("");
+    vi.spyOn(bar, "getBoundingClientRect").mockReturnValue({
+      x: 50,
+      y: 500,
+      left: 50,
+      top: 500,
+      width: 200,
+      height: 50,
+      right: 250,
+      bottom: 550,
+      toJSON: () => ({}),
+    });
+    fireEvent.pointerMove(bar, { clientX: 130, clientY: 530, pointerType: "mouse" });
+    expect(bar.style.getPropertyValue("--glass-x")).toBe("-2%");
+    expect(bar.style.getPropertyValue("--glass-y")).toBe("2%");
+    expect(bar.style.getPropertyValue("--glass-glow")).toBe("1");
+    fireEvent.pointerLeave(bar);
+    expect(bar.style.getPropertyValue("--glass-glow")).toBe("0");
     expect(within(bar).getByRole("button", { name: "Mark as read" })).toBeInTheDocument();
     expect(within(bar).getByRole("button", { name: "Test yourself · 3" })).toBeInTheDocument();
     expect(within(bar).getByRole("button", { name: /Next/ })).toBeInTheDocument();
 
-    // Word-count-based long detection works even with few sections.
+    // Word-count-based long detection works above the 700-word threshold.
     const wordyNote = makeNote({
       sections: [
         {
           heading: "Only section",
-          body: Array.from({ length: 1300 }, () => "word").join(" "),
+          body: Array.from({ length: 720 }, () => "word").join(" "),
         },
       ],
     });

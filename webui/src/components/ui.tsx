@@ -113,13 +113,28 @@ export function ErrorBanner({ message }: { message: string | null }) {
   );
 }
 
+/**
+ * Render a dismissible success/info notice; auto-dismisses after 2 seconds by
+ * default so transient notices never stay pinned on the page.
+ */
 export function NoticeBanner({
   message,
   onDismiss,
+  autoDismissMs = 2000,
 }: {
   message: string | null;
   onDismiss?: () => void;
+  autoDismissMs?: number;
 }) {
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+
+  useEffect(() => {
+    if (!message || !onDismissRef.current || autoDismissMs <= 0) return;
+    const timer = window.setTimeout(() => onDismissRef.current?.(), autoDismissMs);
+    return () => window.clearTimeout(timer);
+  }, [message, autoDismissMs]);
+
   if (!message) return null;
   return (
     <div className="tint-green flex items-start gap-3 rounded-lg border px-4 py-3 text-sm">

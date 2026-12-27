@@ -1055,6 +1055,109 @@ class CurationRepository:
             "created_at": created_at,
         }
 
+    def _snapshot_topic_content(self, topic_id: str) -> dict[str, Any]:
+        """Capture raw note and question rows for the single previous version."""
+        note_row = self._db.query_one("SELECT * FROM notes WHERE topic_id = ?", (topic_id,))
+        question_rows = self._db.query(
+            "SELECT * FROM questions WHERE topic_id = ? ORDER BY created_at, id", (topic_id,)
+        )
+        return {
+            "note": dict(note_row) if note_row is not None else None,
+            "questions": [dict(row) for row in question_rows],
+        }
+
+    def _save_previous_snapshot(self, course_id: str, topic_id: str) -> None:
+        """Replace the stored previous version with the current topic content."""
+        snapshot = self._snapshot_topic_content(topic_id)
+        if snapshot["note"] is None and not snapshot["questions"]:
+            self._db.execute("DELETE FROM topic_previous_versions WHERE topic_id = ?", (topic_id,))
+            return
+        self._db.execute(
+            "INSERT INTO topic_previous_versions"
+            " (topic_id, course_id, snapshot_json, saved_at) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(topic_id) DO UPDATE SET"
+            "  course_id = excluded.course_id,"
+            "  snapshot_json = excluded.snapshot_json,"
+            "  saved_at = excluded.saved_at",
+            (topic_id, course_id, json.dumps(snapshot), utcnow()),
+        )
+
+    def previous_version_info(self, course_id: str, topic_id: str) -> dict[str, Any]:
+        """Return whether one previous version is stored for a topic."""
+        self._require_topic(course_id, topic_id)
+        row = self._db.query_one(
+            "SELECT saved_at FROM topic_previous_versions WHERE course_id = ? AND topic_id = ?",
+            (course_id, topic_id),
+        )
+        return {
+            "available": row is not None,
+            "saved_at": row["saved_at"] if row is not None else None,
+        }
+
+    @staticmethod
+    def _restore_snapshot_row(
+        conn: sqlite3.Connection, table: str, row: dict[str, Any], *, ignore: bool
+    ) -> None:
+        """Insert a raw snapshot row using the current table column order."""
+        columns = [str(info[1]) for info in conn.execute(f"PRAGMA table_info({table})")]
+        present = [column for column in columns if column in row]
+        if not present:
+            return
+        placeholders = ", ".join("?" for _ in present)
+        verb = "INSERT OR IGNORE" if ignore else "INSERT OR REPLACE"
+        conn.execute(
+            f"{verb} INTO {table} ({', '.join(present)}) VALUES ({placeholders})",
+            tuple(row[column] for column in present),
+        )
+
+    def restore_previous_version(
+        self, course_id: str, topic_id: str
+    ) -> tuple[Note | None, list[Question]]:
+        """Swap the current topic content with the stored previous version.
+
+        Exactly one previous version is kept: after the swap the old current
+        content becomes the stored previous version so redo can toggle back.
+        Raises ValueError when no previous version exists for the topic.
+        """
+        self._require_topic(course_id, topic_id)
+        row = self._db.query_one(
+            "SELECT snapshot_json FROM topic_previous_versions"
+            " WHERE course_id = ? AND topic_id = ?",
+            (course_id, topic_id),
+        )
+        if row is None:
+            raise ValueError("no previous version stored for this topic")
+        previous = json.loads(row["snapshot_json"])
+        current = self._snapshot_topic_content(topic_id)
+        with self._db.transaction() as conn:
+            conn.execute("DELETE FROM questions WHERE topic_id = ?", (topic_id,))
+            conn.execute("DELETE FROM notes WHERE topic_id = ?", (topic_id,))
+            previous_note = previous.get("note")
+            if isinstance(previous_note, dict):
+                self._restore_snapshot_row(conn, "notes", previous_note, ignore=False)
+            for question_row in previous.get("questions", []):
+                if isinstance(question_row, dict):
+                    self._restore_snapshot_row(conn, "questions", question_row, ignore=True)
+            if current["note"] is None and not current["questions"]:
+                conn.execute("DELETE FROM topic_previous_versions WHERE topic_id = ?", (topic_id,))
+            else:
+                conn.execute(
+                    "INSERT INTO topic_previous_versions"
+                    " (topic_id, course_id, snapshot_json, saved_at) VALUES (?, ?, ?, ?)"
+                    " ON CONFLICT(topic_id) DO UPDATE SET"
+                    "  course_id = excluded.course_id,"
+                    "  snapshot_json = excluded.snapshot_json,"
+                    "  saved_at = excluded.saved_at",
+                    (topic_id, course_id, json.dumps(current), utcnow()),
+                )
+        final_note = self._notes.get(topic_id)
+        final_questions = [
+            question
+            for question in self._questions.list_for_course(course_id)
+            if question.topic_id == topic_id
+        ]
+        return final_note, final_questions
+
     def replace_note_and_questions(
         self,
         course_id: str,
@@ -1064,13 +1167,16 @@ class CurationRepository:
     ) -> tuple[Note, list[Question]]:
         """Persist an accepted single-topic regeneration proposal.
 
-        Sessions are never deleted here: drafts and submitted results stay
-        intact even though their old question ids may no longer resolve, so
-        learner history and in-progress work are preserved.
+        The current content is first snapshotted as the topic's single previous
+        version so Redo can swap it back. Sessions are never deleted here:
+        drafts and submitted results stay intact even though their old question
+        ids may no longer resolve, so learner history and in-progress work are
+        preserved.
         """
         from ...llm.prompts import PROMPT_VERSION
 
         self._require_topic(course_id, topic_id)
+        self._save_previous_snapshot(course_id, topic_id)
         stored_note = Note(
             topic_id=topic_id,
             summary=note.summary,

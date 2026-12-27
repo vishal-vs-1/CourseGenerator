@@ -15,18 +15,15 @@ import "katex/dist/katex.min.css";
 import "./index.css";
 
 import App from "./App";
+import { applyThemeMode, readThemeMode } from "./themeMode";
 
-/* Theme before first paint: saved choice wins, else system preference. */
+/* Theme before first paint: saved choice (including Dark Glass) wins, else
+ * system preference. The shared helper also sets the `data-glass` switch. */
 try {
-  const stored = localStorage.getItem("cg-theme");
-  document.documentElement.dataset.theme =
-    stored === "dark" || stored === "light"
-      ? stored
-      : window.matchMedia("(prefers-color-scheme: dark)").matches
-        ? "dark"
-        : "light";
+  applyThemeMode(readThemeMode(), false);
 } catch {
   document.documentElement.dataset.theme = "light";
+  document.documentElement.dataset.glass = "false";
 }
 
 const rootElement = document.getElementById("root");

@@ -89,11 +89,16 @@ _GENERIC_SUBJECT_WORDS = frozenset(
     }
 )
 # Whole lesson content per extraction call; a single lesson longer than this
-# (only plausible for books) is split into sequential blocks, one call each.
+# (only plausible for books or very long media) is split into sequential
+# blocks, one call each.
 _MAX_CONTENT_CHARS = 300_000
 # Combined batch content cap for the one-batch-one-send extraction call;
 # above it the batch falls back to per-lesson calls (recall-preserving).
 _MAX_BATCH_CHARS = 600_000
+# Books are chunked into ~50-page / ~20k-token blocks so a long PDF yields
+# multiple extraction calls and many topics instead of one giant prompt.
+_MAX_BOOK_PAGES_PER_CHUNK = 50
+_MAX_BOOK_CHUNK_CHARS = 80_000
 # Model-requested web lookups resolved in one follow-up extraction call.
 _MAX_RESEARCH_TERMS = 3
 
@@ -220,7 +225,7 @@ class LessonExtractor:
         those topics for good, because later builds skip marked sources.
         """
         if self._sources is not None:
-            for source_id in self._unsaved_source_ids:
+            for source_id in dict.fromkeys(self._unsaved_source_ids):
                 self._sources.mark_topics_extracted(source_id, PROMPT_VERSION)
         self._unsaved_source_ids = []
 
@@ -310,9 +315,9 @@ class LessonExtractor:
     def _split_content(self, text: str, *, max_chars: int | None = None) -> list[str]:
         """Split an over-long lesson into sequential blocks under the cap.
 
-        Only books realistically exceed the cap; each block gets its own
-        extraction call and its topics merge downstream like separate
-        lessons. Short content passes through as a single block.
+        Handles both paragraph-separated prose and single flattened blocks
+        (books/transcripts may have no newlines), falling back to word and
+        character slicing so no extraction call exceeds ``max_chars``.
         """
         cap = _MAX_CONTENT_CHARS if max_chars is None else max_chars
         if len(text) <= cap:
@@ -320,15 +325,188 @@ class LessonExtractor:
         blocks: list[str] = []
         current: list[str] = []
         size = 0
-        for paragraph in text.split("\n"):
-            if current and size + len(paragraph) > cap:
+
+        def flush() -> None:
+            nonlocal current, size
+            if current:
                 blocks.append("\n".join(current))
                 current, size = [], 0
+
+        for paragraph in text.split("\n"):
+            if len(paragraph) > cap:
+                flush()
+                blocks.extend(self._split_long_paragraph(paragraph, cap))
+                continue
+            if current and size + len(paragraph) + 1 > cap:
+                flush()
             current.append(paragraph)
-            size += len(paragraph)
-        if current:
-            blocks.append("\n".join(current))
+            size += len(paragraph) + 1
+        flush()
         return blocks or [text]
+
+    @staticmethod
+    def _split_long_paragraph(paragraph: str, cap: int) -> list[str]:
+        """Split one newline-free paragraph on word boundaries under ``cap``."""
+        blocks: list[str] = []
+        current: list[str] = []
+        size = 0
+        for word in paragraph.split():
+            # A single pathological token still has to respect the cap.
+            while len(word) > cap:
+                if current:
+                    blocks.append(" ".join(current))
+                    current, size = [], 0
+                blocks.append(word[:cap])
+                word = word[cap:]
+            if not word:
+                continue
+            if current and size + len(word) + 1 > cap:
+                blocks.append(" ".join(current))
+                current, size = [], 0
+            current.append(word)
+            size += len(word) + (1 if len(current) > 1 else 0)
+        if current:
+            blocks.append(" ".join(current))
+        return blocks
+
+    def _chunk_document_entries(
+        self, segments: Sequence[Segment], *, max_chars: int
+    ) -> list[tuple[int | None, int | None, str]]:
+        """Group sorted book/text segments into bounded page/char chunk entries.
+
+        Returns ``(start_page, end_page, text)`` per chunk; page bounds let
+        note/quiz generation recover the full chunk containing topic refs.
+        """
+        chunks: list[tuple[int | None, int | None, str]] = []
+        current: list[str] = []
+        current_chars = 0
+        current_pages = 0
+        chunk_start: int | None = None
+        chunk_end: int | None = None
+
+        def flush() -> None:
+            nonlocal current, current_chars, current_pages, chunk_start, chunk_end
+            if current:
+                chunks.append((chunk_start, chunk_end, "\n\n".join(current)))
+                current, current_chars, current_pages = [], 0, 0
+                chunk_start, chunk_end = None, None
+
+        for segment in segments:
+            text = " ".join(segment.text.split())
+            if not text:
+                continue
+            raw_start = segment.locator.page_start or segment.locator.page_end
+            raw_end = segment.locator.page_end or raw_start
+            start_page = raw_start or 1
+            end_page = raw_end or start_page
+            segment_pages = max(1, end_page - start_page + 1)
+            pieces = (
+                self._split_content(text, max_chars=max_chars) if len(text) > max_chars else [text]
+            )
+            for piece in pieces:
+                if current and (
+                    current_pages + segment_pages > _MAX_BOOK_PAGES_PER_CHUNK
+                    or current_chars + len(piece) + 2 > max_chars
+                ):
+                    flush()
+                if chunk_start is None and raw_start is not None:
+                    chunk_start = raw_start
+                if raw_end is not None:
+                    chunk_end = raw_end
+                current.append(piece)
+                current_chars += len(piece) + 2
+                current_pages += segment_pages
+        flush()
+        return chunks
+
+    def _chunk_document_segments(self, segments: Sequence[Segment], *, max_chars: int) -> list[str]:
+        """Return just the text portion of ``_chunk_document_entries``."""
+        return [
+            text
+            for _start, _end, text in self._chunk_document_entries(segments, max_chars=max_chars)
+        ]
+
+    def source_context_text(self, source_id: str, *, pages: set[int] | None = None) -> str:
+        """Return the full extraction-chunk text for a topic's source context.
+
+        Books/text select the full ~50-page chunk(s) whose page range contains
+        any of the topic's referenced pages (or all chunks when no pages are
+        known), without the old 6000-character truncation. Media return the
+        complete transcript/OCR text (all subtitles).
+        """
+        if self._segments is None:
+            return ""
+        segments = self._segments.list(source_id)
+        document_segments = [
+            segment
+            for segment in segments
+            if segment.kind in (SegmentKind.PDF_TEXT, SegmentKind.TEXT)
+        ]
+        if document_segments:
+            pages_sorted = sorted(
+                document_segments,
+                key=lambda segment: segment.locator.page_start or 0,
+            )
+            entries = self._chunk_document_entries(pages_sorted, max_chars=_MAX_BOOK_CHUNK_CHARS)
+            if pages:
+                selected = [
+                    text
+                    for start, end, text in entries
+                    if start is None or any(start <= page <= (end or start) for page in pages)
+                ]
+                if selected:
+                    return "\n\n".join(selected)
+            return "\n\n".join(text for _start, _end, text in entries)
+        picked = [
+            segment
+            for segment in segments
+            if segment.kind in (SegmentKind.TRANSCRIPT, SegmentKind.OCR)
+        ]
+        picked.sort(key=lambda segment: segment.locator.start_s or 0.0)
+        text = " ".join(" ".join(segment.text.split()) for segment in picked)
+        return " ".join(text.split())
+
+    def _source_text_blocks(
+        self, source_id: str, *, max_content_chars: int | None = None
+    ) -> tuple[list[str], bool]:
+        """Return extraction text blocks for one source and whether to isolate them.
+
+        Books/text are grouped into ~50-page/~80k-char chunks; multi-chunk
+        books are isolated per chunk so the model can return 1-3 topics for
+        each instead of collapsing the whole book in one batch answer. Media
+        below the content cap stays one block and keeps the existing batching.
+        """
+        if self._segments is None:
+            return [], False
+        segments = self._segments.list(source_id)
+        document_segments = [
+            segment
+            for segment in segments
+            if segment.kind in (SegmentKind.PDF_TEXT, SegmentKind.TEXT)
+        ]
+        if document_segments:
+            pages = sorted(
+                document_segments,
+                key=lambda segment: segment.locator.page_start or 0,
+            )
+            cap = _MAX_CONTENT_CHARS if max_content_chars is None else max_content_chars
+            book_cap = min(_MAX_BOOK_CHUNK_CHARS, cap)
+            chunks = self._chunk_document_segments(pages, max_chars=book_cap)
+            return chunks, len(chunks) > 1
+        picked = [
+            segment
+            for segment in segments
+            if segment.kind in (SegmentKind.TRANSCRIPT, SegmentKind.OCR)
+        ]
+        picked.sort(key=lambda segment: segment.locator.start_s or 0.0)
+        text = " ".join(" ".join(segment.text.split()) for segment in picked)
+        text = " ".join(text.split())
+        if not text:
+            return [], False
+        cap = _MAX_CONTENT_CHARS if max_content_chars is None else max_content_chars
+        if len(text) > cap:
+            return self._split_content(text, max_chars=cap), True
+        return [text], False
 
     def _subject(self, course_id: str) -> str:
         """Meaningful course-title subject hint, or ``""`` for generic titles."""
@@ -569,15 +747,19 @@ class LessonExtractor:
             wanted = set(only_source_ids)
             ordered = [sid for sid in ordered if sid in wanted]
         lessons: list[tuple[str, str]] = []  # (source_id, whole content)
+        separate: list[tuple[str, str]] = []  # isolated book/media chunks
         for source_id in ordered:
             if source_id in extracted_source_ids:
                 continue
-            text, _is_book = self._full_content(source_id)
-            if len(text) >= 40:
-                lessons.append((source_id, text))
-        if not lessons:
+            blocks, isolate = self._source_text_blocks(source_id, max_content_chars=content_cap)
+            target = separate if isolate else lessons
+            for text in blocks:
+                if len(text) >= 40:
+                    target.append((source_id, text))
+        if not lessons and not separate:
             self._emit("extract", 1, 1, "Sources already extracted")
             return []
+        lesson_count = len(lessons) + len(separate)
 
         extracted: list[ExtractedTopic] = []
         # Lessons whose own call failed; decides at the end whether this run
@@ -655,13 +837,13 @@ class LessonExtractor:
 
             return build
 
-        total_units = max(1, len(chunks) + len(oversized))
+        total_units = max(1, len(chunks) + len(oversized) + len(separate))
         unit_done = 0
         self._emit(
             "extract",
             0,
             total_units,
-            f"Extracting topics from {len(lessons)} lesson(s)",
+            f"Extracting topics from {lesson_count} lesson(s)",
         )
         for chunk in chunks:
             self._check_cancelled()
@@ -692,7 +874,7 @@ class LessonExtractor:
                 total_units,
                 f"Extracting topics ({unit_done}/{total_units})",
             )
-        for source_id, text in oversized:
+        for source_id, text in (*oversized, *separate):
             self._check_cancelled()
             extract_lesson(source_id, text)
             unit_done += 1
@@ -705,10 +887,10 @@ class LessonExtractor:
         if failures and not extracted:
             # Reporting "0 topics" as a finished build hides the real problem.
             raise PermanentError(
-                f"no topics could be extracted from {len(lessons)} lesson(s): {failures[-1]}"
+                f"no topics could be extracted from {lesson_count} lesson(s): {failures[-1]}"
             ) from failures[-1]
         if extracted:
-            logger.info("extracted %d topic(s) from %d lesson(s)", len(extracted), len(lessons))
+            logger.info("extracted %d topic(s) from %d lesson(s)", len(extracted), lesson_count)
         return [
             ExtractedTopic(
                 key=f"x{index}",

@@ -327,6 +327,7 @@ def test_single_topic_regenerate_preview_is_non_mutating_then_accept_persists(
     preview = client.post(
         f"/api/courses/{course_id}/topics/{topic_id}/regenerate",
         params={"preview": "true"},
+        json={"instruction": "Add more concrete examples."},
     )
     assert preview.status_code == 200
     payload = preview.json()
@@ -357,11 +358,86 @@ def test_single_topic_regenerate_preview_is_non_mutating_then_accept_persists(
     )
 
 
+def test_regenerate_instruction_and_redo_swap_single_previous_version(
+    client: TestClient,
+) -> None:
+    """Instruction reaches the note prompt; accept snapshots one previous version."""
+    seeded = _seed_course(client)
+    course_id, topic_id = seeded["course_id"], seeded["topic_id"]
+    db = client.app.state.db
+    seen: list[str] = []
+
+    class RecordingStub(StubLLM):
+        def complete(self, **kwargs: Any) -> Any:
+            seen.append(kwargs["messages"][-1].content)
+            return super().complete(**kwargs)
+
+    client.app.state.builder._llm = RecordingStub()
+
+    previous_before = client.get(f"/api/courses/{course_id}/topics/{topic_id}/regenerate/previous")
+    assert previous_before.status_code == 200
+    assert previous_before.json() == {"available": False, "saved_at": None}
+
+    preview = client.post(
+        f"/api/courses/{course_id}/topics/{topic_id}/regenerate",
+        params={"preview": "true"},
+        json={"instruction": "Explain it more simply with a short example."},
+    )
+    assert preview.status_code == 200
+    assert any("Explain it more simply with a short example." in message for message in seen)
+    payload = preview.json()
+    assert payload["current_note"]["summary"] == "Original summary."
+    assert "no REWRITE" not in payload["proposed_note"]["summary"]
+
+    accept = client.post(
+        f"/api/courses/{course_id}/topics/{topic_id}/regenerate/accept",
+        json={
+            "note": payload["proposed_note"],
+            "questions": payload["proposed_questions"],
+        },
+    )
+    assert accept.status_code == 200
+    accepted = accept.json()
+    assert accepted["previous_version"]["available"] is True
+    assert NotesRepository(db).get(topic_id).summary == payload["proposed_note"]["summary"]
+
+    # Exactly one previous-version row is kept, and Redo swaps current/last.
+    assert db.query_one("SELECT COUNT(*) AS n FROM topic_previous_versions")["n"] == 1
+    redo = client.post(f"/api/courses/{course_id}/topics/{topic_id}/regenerate/redo")
+    assert redo.status_code == 200
+    restored = redo.json()
+    assert restored["note"]["summary"] == "Original summary."
+    assert any(q["id"] == seeded["question_id"] for q in restored["questions"])
+    assert restored["previous_version"]["available"] is True
+    assert db.query_one("SELECT COUNT(*) AS n FROM topic_previous_versions")["n"] == 1
+
+    # Swapping back returns the accepted version.
+    redo_again = client.post(f"/api/courses/{course_id}/topics/{topic_id}/regenerate/redo")
+    assert redo_again.status_code == 200
+    assert redo_again.json()["note"]["summary"] == payload["proposed_note"]["summary"]
+
+    # No previous version returns a clear 400/404 error, not a crash.
+    db.execute("DELETE FROM topic_previous_versions")
+    missing = client.post(f"/api/courses/{course_id}/topics/{topic_id}/regenerate/redo")
+    assert missing.status_code in {400, 404, 409}
+
+
+def test_single_topic_regenerate_requires_rewrite_instruction(client: TestClient) -> None:
+    """Regeneration without a non-blank rewrite instruction is rejected."""
+    seeded = _seed_course(client)
+    url = f"/api/courses/{seeded['course_id']}/topics/{seeded['topic_id']}/regenerate"
+    for kwargs in ({}, {"json": {}}, {"json": {"instruction": "   "}}):
+        response = client.post(url, params={"preview": "true"}, **kwargs)
+        assert response.status_code == 400
+        assert "describe how you want this topic rewritten" in response.json()["detail"].lower()
+
+
 def test_single_topic_regenerate_apply_without_preview(client: TestClient) -> None:
     """Non-preview regenerate writes the generated note and questions immediately."""
     seeded = _seed_course(client)
     response = client.post(
-        f"/api/courses/{seeded['course_id']}/topics/{seeded['topic_id']}/regenerate"
+        f"/api/courses/{seeded['course_id']}/topics/{seeded['topic_id']}/regenerate",
+        json={"instruction": "Explain ownership with more examples."},
     )
     assert response.status_code == 200
     assert response.json()["note"]["summary"] != "Original summary."

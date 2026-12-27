@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from course_generator.courses.build import CourseBuilder
+from course_generator.courses.extraction import LessonExtractor
 from course_generator.courses.merger import (
     ExtractedSubtopic,
     ExtractedTopic,
@@ -201,14 +202,14 @@ def test_build_stores_each_source_topic_and_generates_notes_and_quiz(
 
     report = make_builder(db, BuildLLM()).build(course.id)
 
-    # Batch 1 stores each source's extracted topic directly: no fusion.
-    assert report.topics == 2
+    # Both sources extracted the same topic title, so batch 1 merges them into
+    # one topic with the video and book subtopics/coverage combined.
+    assert report.topics == 1
     topics = TopicRepository(db).course_topics(course.id)
-    assert len(topics) == 2
-    covered = {
-        frozenset(sid for sub in topic.subtopics for sid in sub.covered_by) for topic in topics
-    }
-    assert covered == {frozenset({video_id}), frozenset({book_id})}
+    assert len(topics) == 1
+    assert topics[0].title == "Ownership and borrowing"
+    covered = {sid for sub in topics[0].subtopics for sid in sub.covered_by}
+    assert covered == {video_id, book_id}
     assert NotesRepository(db).list_for_course(course.id)
     assert QuestionRepository(db).list_for_course(course.id)
 
@@ -238,6 +239,176 @@ def test_pdf_topics_are_extracted_by_the_model(db: Database) -> None:
     assert titles == {"Ownership", "Borrowing"}
     assert report.topics >= 1
     assert NotesRepository(db).list_for_course(course.id)
+
+
+class PdfChunkCountingLLM(BookLLM):
+    """Count extraction prompts and returned topics for long-PDF chunk tests."""
+
+    def __init__(self) -> None:
+        self.extraction_prompts: list[str] = []
+
+    def complete(self, **kwargs: object) -> object:
+        if kwargs.get("schema") is ContentTopicsSchema:
+            messages = kwargs.get("messages", [])
+            self.extraction_prompts.append(
+                "\n".join(
+                    str(getattr(message, "content", ""))
+                    for message in messages  # type: ignore[union-attr]
+                )
+            )
+        return super().complete(**kwargs)  # type: ignore[arg-type]
+
+
+def test_long_pdf_is_chunked_into_multiple_extraction_calls(db: Database) -> None:
+    """A 60-page PDF becomes 50-page + 10-page chunks and multiple topic calls."""
+    course = CourseRepository(db).create("Long book")
+    source = SourceRepository(db).add(course.id, SourceKind.PDF, "Long Book", "long.pdf")
+    SegmentRepository(db).add_many(
+        source.id,
+        [
+            Segment(
+                id=f"seg_long_{page}",
+                source_id=source.id,
+                kind=SegmentKind.PDF_TEXT,
+                text=(
+                    f"page {page} ownership borrowing lifetimes "
+                    "algorithms data structures design patterns"
+                ),
+                locator=Locator(page_start=page, page_end=page),
+            )
+            for page in range(1, 61)
+        ],
+    )
+    llm = PdfChunkCountingLLM()
+    report = make_builder(db, llm).build(course.id)
+
+    assert len(llm.extraction_prompts) == 2
+    assert all(len(prompt) < 20_000 for prompt in llm.extraction_prompts)
+    assert "page 1 " in llm.extraction_prompts[0]
+    assert "page 50 " in llm.extraction_prompts[0]
+    assert "page 51 " in llm.extraction_prompts[1]
+    assert "page 60 " in llm.extraction_prompts[1]
+    # Both chunks return the same two titles; they fold into one topic per name.
+    topics = TopicRepository(db).course_topics(course.id)
+    assert report.topics == 2
+    assert [topic.title for topic in topics] == ["Ownership", "Borrowing"]
+    assert [sub.text for sub in topics[0].subtopics] == ["Ownership prevents leaks."]
+    assert [sub.text for sub in topics[1].subtopics] == ["Borrowing avoids copies."]
+
+
+def test_topic_excerpts_send_full_pdf_chunk_instead_of_6000_chars(db: Database) -> None:
+    """Book notes/quizzes receive the full 50-page chunk, not a 6000-char slice."""
+    course = CourseRepository(db).create("Long book")
+    source = SourceRepository(db).add(course.id, SourceKind.PDF, "Long Book", "long.pdf")
+    SegmentRepository(db).add_many(
+        source.id,
+        [
+            Segment(
+                id=f"seg_full_{page}",
+                source_id=source.id,
+                kind=SegmentKind.PDF_TEXT,
+                text=f"Page {page} " + ("ownership borrowing lifetimes patterns " * 20),
+                locator=Locator(page_start=page, page_end=page),
+            )
+            for page in range(1, 61)
+        ],
+    )
+    topics = TopicRepository(db)
+    topic_id = topics.create_topic(course.id, "Ownership", "Memory rules.")
+    topics.replace_subtopics(
+        topic_id,
+        [
+            Subtopic(
+                text="Ownership rules",
+                covered_by=(source.id,),
+                refs=(
+                    SourceCitation(
+                        source_id=source.id, kind=SourceKind.PDF, page=25, excerpt="page 25"
+                    ),
+                ),
+            )
+        ],
+    )
+    topic = topics.course_topics(course.id)[0]
+
+    text = make_builder(db, BookLLM())._topic_excerpts(topic)[source.id]
+
+    assert len(text) > 20_000  # well over the old _EXCERPT_CHARS=6000 cap
+    assert "Page 1 " in text and "Page 50 " in text
+    assert "Page 51 " not in text  # only the referenced ~50-page chunk
+
+
+def test_topic_excerpts_send_all_video_subtitles(db: Database) -> None:
+    """Video notes/quizzes receive the complete transcript, not a time window."""
+    course = CourseRepository(db).create("Video course")
+    source = SourceRepository(db).add(course.id, SourceKind.YOUTUBE_VIDEO, "Lecture", "video")
+    SegmentRepository(db).add_many(
+        source.id,
+        [
+            Segment(
+                id=f"seg_vid_{index}",
+                source_id=source.id,
+                kind=SegmentKind.TRANSCRIPT,
+                text=f"subtitle marker{index} " + ("ownership borrowing " * 10),
+                locator=Locator(start_s=float(index * 300), end_s=float(index * 300 + 30)),
+            )
+            for index in range(5)
+        ],
+    )
+    topics = TopicRepository(db)
+    topic_id = topics.create_topic(course.id, "Ownership", "Memory rules.")
+    topics.replace_subtopics(
+        topic_id,
+        [
+            Subtopic(
+                text="Ownership rules",
+                covered_by=(source.id,),
+                refs=(
+                    SourceCitation(
+                        source_id=source.id,
+                        kind=SourceKind.YOUTUBE_VIDEO,
+                        ts="0:00",
+                        excerpt="start",
+                    ),
+                ),
+            )
+        ],
+    )
+    topic = topics.course_topics(course.id)[0]
+
+    text = make_builder(db, BuildLLM())._topic_excerpts(topic)[source.id]
+
+    assert "subtitle marker0" in text and "subtitle marker4" in text
+    assert len(text) > 1000
+
+
+def test_split_content_breaks_single_long_paragraph_and_long_media(db: Database) -> None:
+    """Newline-free text and over-cap media are split under the character cap."""
+    extractor = LessonExtractor(TopicRepository(db), StubLLM(), segments=SegmentRepository(db))
+    words = ["ownership"] * 40
+    blocks = extractor._split_content(" ".join(words), max_chars=50)
+    assert len(blocks) > 1
+    assert all(len(block) <= 50 for block in blocks)
+    assert " ".join(blocks).split() == words
+
+    course = CourseRepository(db).create("Long audio")
+    source = SourceRepository(db).add(course.id, SourceKind.AUDIO, "Lecture", "lecture.mp3")
+    SegmentRepository(db).add_many(
+        source.id,
+        [
+            Segment(
+                id="seg_long_audio",
+                source_id=source.id,
+                kind=SegmentKind.TRANSCRIPT,
+                text=" ".join(["transcript"] * 30),
+                locator=Locator(start_s=0.0, end_s=60.0),
+            )
+        ],
+    )
+    media_blocks, isolate = extractor._source_text_blocks(source.id, max_content_chars=80)
+    assert isolate is True
+    assert len(media_blocks) > 1
+    assert all(len(block) <= 80 for block in media_blocks)
 
 
 def test_build_is_idempotent_for_questions(db: Database) -> None:
@@ -468,8 +639,8 @@ def test_empty_course_creates_topics_without_regeneration_calls(db: Database) ->
     assert all(sub.covered_by == ("src_a",) for sub in by_title["Ownership"].subtopics)
 
 
-def test_empty_course_stores_identical_topics_separately(db: Database) -> None:
-    """Batch 1 does no grouping: same-subject lessons stay separate topics."""
+def test_empty_course_merges_same_title_topics_and_unions_subtopics(db: Database) -> None:
+    """Batch 1 merges exact same-title extracted topics from old + new claims."""
     course = CourseRepository(db).create("Rust")
     repo = TopicRepository(db)
     llm = CountingLLM()
@@ -484,8 +655,8 @@ def test_empty_course_stores_identical_topics_separately(db: Database) -> None:
         ),
         ExtractedTopic(
             key="x2",
-            title="Ownership",
-            summary=VIDEO_SUMMARY,
+            title=" Ownership ",
+            summary=BOOK_SUMMARY,
             source_id="src_book",
             subtopics=(
                 ExtractedSubtopic("Drop runs exactly once.", "src_book"),
@@ -497,18 +668,33 @@ def test_empty_course_stores_identical_topics_separately(db: Database) -> None:
 
     touched = merge_extracted_topics(repo, llm, course.id, extracted)
 
-    assert llm.complete_calls == 0 and llm.embed_calls == 0
+    assert llm.embed_calls == 0
+    assert llm.complete_calls >= 1  # duplicate group regenerated through merge prompt
     topics = repo.course_topics(course.id)
-    assert len(topics) == 2 and touched == {topic.id for topic in topics}
-    by_source = {
-        sub.covered_by[0]: [s.text for s in topic.subtopics]
-        for topic in topics
-        for sub in topic.subtopics[:1]
-    }
-    assert by_source == {
-        "src_video": ["Ownership moves values."],
-        "src_book": ["Drop runs exactly once.", "Ownership moves values."],
-    }
+    assert len(topics) == 1 and touched == {topics[0].id}
+    topic = topics[0]
+    assert [sub.text for sub in topic.subtopics] == [
+        "Ownership moves values.",
+        "Drop runs exactly once.",
+    ]
+    # Same subtopic name from old + new sources becomes one claim covering both.
+    assert topic.subtopics[0].covered_by == ("src_video", "src_book")
+    assert topic.subtopics[1].covered_by == ("src_book",)
+
+
+def test_empty_course_failed_duplicate_merge_writes_nothing(db: Database) -> None:
+    """A duplicate-merge model failure on batch 1 leaves the course empty."""
+    course = CourseRepository(db).create("Rust")
+    repo = TopicRepository(db)
+    extracted = [
+        _extracted("x1", "Ownership", VIDEO_SUMMARY, "src_video"),
+        _extracted("x2", "Ownership", BOOK_SUMMARY, "src_book"),
+    ]
+
+    with pytest.raises(Exception, match="gateway down"):
+        merge_extracted_topics(repo, ExplodingMergeLLM(), course.id, extracted)
+
+    assert repo.course_topics(course.id) == []
 
 
 def test_fast_path_grounds_claims_when_a_resolver_is_given(db: Database) -> None:
@@ -872,7 +1058,8 @@ def test_batch_extraction_sends_one_combined_call(db: Database) -> None:
 
     assert llm.batched_calls == 1 and llm.single_calls == 0
     topics = TopicRepository(db).course_topics(course.id)
-    assert len(topics) == 2  # batch 1 stores each lesson's topic directly
+    assert len(topics) == 1  # same-title video + book lessons merge in batch 1
+    assert topics[0].title == "Ownership and borrowing"
     covered = {sid for topic in topics for sub in topic.subtopics for sid in sub.covered_by}
     assert covered == {video_id, book_id}
 

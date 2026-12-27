@@ -160,6 +160,12 @@ export interface RegeneratePreview {
   proposed_questions: Question[];
 }
 
+/** Availability metadata for the single stored previous topic version. */
+export interface PreviousTopicVersionInfo {
+  available: boolean;
+  saved_at: string | null;
+}
+
 export const api = {
   /* Courses */
   listCourses: () =>
@@ -533,20 +539,35 @@ export const api = {
     json<{ question: Question }>(`/api/questions/${questionId}`, body, "PATCH"),
   deleteQuestion: (questionId: string) =>
     request<{ ok: boolean }>(`/api/questions/${questionId}`, { method: "DELETE" }),
-  regenerateTopic: (courseId: string, topicId: string, preview = true) =>
+  regenerateTopic: (
+    courseId: string,
+    topicId: string,
+    preview: boolean,
+    instruction: string,
+  ) =>
     json<RegeneratePreview | { note: Note; questions: Question[] }>(
       `/api/courses/${courseId}/topics/${topicId}/regenerate?preview=${preview}`,
-      {},
+      { instruction },
     ),
   acceptTopicRegeneration: (
     courseId: string,
     topicId: string,
     body: { note: Note; questions: Question[] },
   ) =>
-    json<{ note: Note; questions: Question[] }>(
+    json<{ note: Note; questions: Question[]; previous_version: PreviousTopicVersionInfo }>(
       `/api/courses/${courseId}/topics/${topicId}/regenerate/accept`,
       body,
     ),
+  getPreviousTopicVersion: (courseId: string, topicId: string) =>
+    request<PreviousTopicVersionInfo>(
+      `/api/courses/${courseId}/topics/${topicId}/regenerate/previous`,
+    ),
+  redoPreviousTopicVersion: (courseId: string, topicId: string) =>
+    json<{
+      note: Note | null;
+      questions: Question[];
+      previous_version: PreviousTopicVersionInfo;
+    }>(`/api/courses/${courseId}/topics/${topicId}/regenerate/redo`, {}),
 
   /* Bookmarks */
   getBookmarks: (courseId: string) =>

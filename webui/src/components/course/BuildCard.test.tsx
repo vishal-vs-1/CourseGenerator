@@ -146,35 +146,32 @@ describe("BuildCard generate", () => {
     expect(screen.queryByRole("button", { name: "Regenerate" })).not.toBeInTheDocument();
   });
 
-  it("shows detailed progress inside the Generate dialog while building", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-12-24T10:00:10Z"));
-    try {
-      renderCard(makeProps({ building: true, buildProgress: makeProgress() }));
-      expect(screen.getByRole("button", { name: /Generating… 42%/ })).toBeDisabled();
-      expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
-      expect(screen.getByText(/Elapsed 00:10/)).toBeInTheDocument();
-      expect(screen.queryByText(/Est\. remaining/)).not.toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
+  it("shows only Working… and Cancel while building without detailed progress", () => {
+    renderCard(makeProps({ building: true, buildProgress: makeProgress() }));
+    expect(screen.getByRole("button", { name: "Working…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Elapsed/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Currently working on/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Generate" })).not.toBeInTheDocument();
   });
 
-  it("does not show 0% before the first progress snapshot arrives", () => {
+  it("keeps the busy state minimal before progress arrives", () => {
     renderCard(makeProps({ building: true, buildingBusy: true, buildProgress: null }));
-    expect(screen.getByRole("button", { name: "Generating…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Working…" })).toBeDisabled();
     expect(screen.queryByText(/0%/)).not.toBeInTheDocument();
   });
 
-  it("uses the indeterminate label instead of 0% for unknown work totals", () => {
+  it("uses Working… for unknown work totals and allows cancelling", () => {
     renderCard(
       makeProps({
         building: true,
         buildProgress: makeProgress({ indeterminate: true, percent: 0 }),
       }),
     );
-    expect(screen.getByRole("button", { name: /Generating… Working…/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Working…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Generating… 0%/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/0%/)).not.toBeInTheDocument();
   });
 });

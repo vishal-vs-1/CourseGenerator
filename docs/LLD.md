@@ -105,7 +105,7 @@ src/course_generator/
       explanations.py      # ExplanationRepository
       gateway_models.py    # GatewayModelRepository
       build_runs.py        # BuildRunRepository (history/usage)
-      curation.py          # CurationRepository (topics/notes/questions, merge preview/modes/atomic snapshot+undo, question reports; preserves all sessions)
+      curation.py          # CurationRepository (topics/notes/questions, merge preview/modes/atomic snapshot+undo, regeneration previous-version snapshot+redo swap, question reports; preserves all sessions)
       search.py            # SearchRepository + sanitize_fts_query
       annotations.py       # HighlightRepository, ChatRepository
       bookmarks.py         # BookmarkRepository
@@ -113,7 +113,7 @@ src/course_generator/
       flashcards.py        # FlashcardRepository (retained SM-2 state in flashcard_stats)
       playlists.py         # PlaylistRepository (source_playlists)
     migrations/
-      001_initial.sql ... 029_topic_merge_snapshots.sql
+      001_initial.sql ... 030_topic_previous_versions.sql
   web/
     __init__.py
     app.py                 # create_app(): lifespan (stale run cleanup/worker pools), middleware, handlers, routers
@@ -148,8 +148,9 @@ webui/                     # React + Vite + Tailwind + Framer Motion source (`np
   src/
     main.tsx               # Fonts + KaTeX CSS + theme bootstrap + BrowserRouter(basename=/app)
     App.tsx                # Routes/nav (layoutId pill, header search/HelpButton, MotionConfig)/appearance prefs (theme mode, reader width, reduce motion)/ToastProvider/BuildDock/CommandPalette/ShortcutHelp
+    themeMode.ts           # Shared cg-theme-mode System/Light/Dark/Dark Glass -> data-theme + data-glass helpers
     api.ts, types.ts, courseTheme.ts, index.css, coverPresets helpers
-    hooks/useEventStream.ts, useViewportPlacement.ts (+ test)
+    hooks/useEventStream.ts, useViewportPlacement.ts (+ test), glassPointer.ts (+ test; delegated Dark Glass panel tracking)
     test/setup.ts          # Vitest setup: jest-dom matchers, cleanup/storage reset, browser polyfills, promote unexpected React warnings to failures
     pages/                 # Dashboard (+ Dashboard.test.tsx), CoursePage (+ CoursePage.test.tsx), QuizPage (legacy wrapper, not routed), SessionPage (+ test), ResultsPage (+ test),
                            # SelectPage (+ test), SettingsPage (+ test), FlashcardsPage (+ test), NotFoundPage
@@ -162,7 +163,7 @@ webui/                     # React + Vite + Tailwind + Framer Motion source (`np
                            # coverPresets.ts, librarySignals.ts, ActiveBuildsStrip (legacy, unmounted; + test), ContinueCard (+ test), EmptyLibraryOnboarding
       course/              # CourseHeader (+ test), CourseTabs via header, CourseDialogs, CourseBackupCard, CoursePracticeTab (+ test),
                            # TopicSidebar (+ test), TopicReader (+ test), CoverTiles (+ test),
-                           # NoteSearch (+ test), noteSearchLogic (+ test), PersonalNotesPanel (+ test),
+                           # NoteSearch (+ test), noteSearchLogic (+ test), noteProximity (+ test), PersonalNotesPanel (+ test),
                            # readingPosition (+ test), groupTopics (+ test), courseTabs (+ test), buildProgressFormat (+ test),
                            # errorDiagnosis (+ test), TopicReferences, ReaderRail (+ test), GenerationCard, TopicQuizTag,
                            # MaterialCard (+ test), BuildCard (+ test), VisualCard, ModelFallbackModal, QuickSetup,
@@ -293,8 +294,10 @@ content-hashed files under `/static/spa/assets/` are sent with a one-year
 | `PUT /api/courses/{id}/topics/{tid}/note` | Save manual note edits (stamps `edited_at`; optional manual note creation) |
 | `PATCH /api/questions/{qid}` / `DELETE /api/questions/{qid}` | Edit question fields/flag/topic (MCQ invariants enforced); delete question and stats while preserving all sessions (drafts and submitted history from immutable snapshots) and returning `{ok: true, affected_sessions: <active unsubmitted sessions referencing it>}` |
 | `POST /api/questions/{qid}/report` | Record a learner report (`{reason?}` truncated to 500 chars) in `question_reports`, flag the question (`flagged=1`), return `{ok:true, flagged:true}`; 404 unknown question |
-| `POST /api/courses/{id}/topics/{tid}/regenerate?preview=` | Generate a proposed note + questions for one topic; `preview=true` returns `{preview, topic, current_note, proposed_note, current_questions, proposed_questions}` without writing; `preview=false` (default) applies immediately and returns `{note, questions}` (all sessions are preserved; snapshots keep drafts/results readable) |
-| `POST /api/courses/{id}/topics/{tid}/regenerate/accept` | Persist a previewed `{note, questions}` proposal without calling the model again (all sessions preserved) |
+| `POST /api/courses/{id}/topics/{tid}/regenerate?preview=` | Generate a proposed note + questions for one topic; required non-blank JSON body `{instruction}` (max 2000 chars; missing/blank returns 400) guides the note rewrite prompt; `preview=true` returns `{preview, topic, current_note, proposed_note, current_questions, proposed_questions}` without writing; non-preview applies immediately and returns `{note, questions, previous_version}` (all sessions are preserved; snapshots keep drafts/results readable) |
+| `POST /api/courses/{id}/topics/{tid}/regenerate/accept` | Persist a previewed `{note, questions}` proposal without calling the model again (all sessions preserved), first snapshotting current note+questions as the single previous version; returns `{note, questions, previous_version}` |
+| `GET /api/courses/{id}/topics/{tid}/regenerate/previous` | Report `{available, saved_at}` for the topic's single stored previous version |
+| `POST /api/courses/{id}/topics/{tid}/regenerate/redo` | Atomically swap current topic note+questions with the stored previous version (old current becomes stored previous; toggleable); returns `{note, questions, previous_version}`; 400 when none stored |
 | `GET /api/settings` | Key/model status (key never returned), stored model list, enriched `model_catalog` (`id,label,reasoning,efforts,vision,free,context`), thinking mode; a saved default absent from the catalog is reported as-is (`stored_model` retained) but `configured` is false when the non-empty catalog does not list it, never auto-replaced |
 | `POST /api/settings` | Save key/model/thinking: blank `api_key`/`thinking` keep stored; `model` omitted keeps, empty string clears, non-empty replaces; never auto-selects first discovered model; rebuild LLM adapter and clear cached explanations only when key or model changes; when a key is present reconciles the gateway catalog (same manual save path as Refresh) |
 | `POST /api/settings/models/refresh` | Re-fetch gateway `/v1/models`, reconcile `gateway_models` only (never rewrites saved default; failed fetch 502 leaves table intact); returns `{added, removed, ...settings}` |
@@ -319,7 +322,7 @@ otherwise). Local Parakeet needs no API key.
   invariants, error taxonomy (+`BuildCancelled`); no I/O or framework imports.
 - `storage/`: SQLite WAL + foreign keys on + busy_timeout 5000, numbered SQL
   migrations tracked in `schema_migrations` (`001_initial` through
-  `029_topic_merge_snapshots`), each migration applied atomically in `BEGIN IMMEDIATE`;
+  `030_topic_previous_versions`), each migration applied atomically in `BEGIN IMMEDIATE`;
   repositories split under `storage/repos/` and re-exported by the
   `storage/repositories.py` compatibility facade (common, courses,
   gateway_models, sources, jobs, segments, topics, notes, questions, sessions,
@@ -363,7 +366,11 @@ otherwise). Local Parakeet needs no API key.
   from `created_at`/`submitted_at`). Migration `029` creates
   `topic_merge_snapshots` (`id`, `course_id` FK cascade, `source_topic_id`,
   `target_topic_id`, `snapshot_json`, `created_at`, indexed by course/created_at)
-  for atomic merge undo. Migrations `022`–`029`
+  for atomic merge undo. Migration `030` creates `topic_previous_versions`
+  (`topic_id` PK FK cascade, `course_id` FK cascade, `snapshot_json`,
+  `saved_at`) holding one previous note+question raw-row snapshot per topic so
+  accept snapshots before replacing and Redo swaps current/last atomically.
+  Migrations `022`–`030`
   are additive and no
   destructive migration has been added: SM-2 columns on `question_stats`,
   `study_activity`, and `flashcard_stats` remain as retained legacy/internal
@@ -414,13 +421,17 @@ otherwise). Local Parakeet needs no API key.
   `visual.py` samples fixed-interval frames and runs Tesseract OCR.
 - `courses/extraction.py`: `LessonExtractor` owns one-batch-one-send whole-content
   extraction (numbered lessons `1. …`, `2. …` in plain prose with optional
-  subject/web reference); `_full_content` prefers document segments (`PDF_TEXT`
-  and uploaded text/web-article `TEXT`) joined in locator order (reported as
-  book-like lessons), else joins `TRANSCRIPT`/`OCR` by start time; `_ground_ref`
-  emits page-based `SourceCitation` for document kinds (`PDF`, `TEXT_FILE`,
-  `WEB_ARTICLE`) and timestamp citations for media/audio. Batch cap `_MAX_BATCH_CHARS=600_000` split into
-  consecutive combined calls, single-lesson block cap `_MAX_CONTENT_CHARS=300_000`,
-  failed combined call falls back to per-lesson calls; model returns 2-6
+  subject/web reference); `_source_text_blocks` groups document segments
+  (`PDF_TEXT`/uploaded text/web-article `TEXT`, locator order) into ~50-page /
+  `_MAX_BOOK_CHUNK_CHARS=80_000` chunks and isolates multi-chunk books per
+  extraction call, while `TRANSCRIPT`/`OCR` media joins by start time and stays
+  one block below `_MAX_CONTENT_CHARS=300_000`; `_full_content` remains the
+  flattened compatibility delegate. `_ground_ref` emits page-based
+  `SourceCitation` for document kinds (`PDF`, `TEXT_FILE`, `WEB_ARTICLE`) and
+  timestamp citations for media/audio. Batch cap `_MAX_BATCH_CHARS=600_000` split
+  into consecutive combined calls; `_split_content` handles newlines,
+  newline-free paragraphs, and long media with word/character slicing under the
+  cap; failed combined call falls back to per-lesson calls; model returns 2-6
   curriculum topics with 1-3 major subtopics per lesson/source
   (`MAX_SUBTOPICS_PER_SOURCE=3`), app maps lesson numbers back to sources and
   grounds each subtopic by word overlap to a segment timestamp/page (first segment
@@ -438,9 +449,12 @@ otherwise). Local Parakeet needs no API key.
   re-raises the original error. `build_in_batches(..., progress=...)` scales each
   batch's local progress into 100 sub-units per batch and prefixes messages with
   `Batch i/N:`; `regenerate` runs notes/quiz over all existing topic ids without
-  extraction/merge/outline. `preview_topic_regenerate(course_id, topic_id)`
-  generates a proposed note + questions for one topic without writing anything
-  (raises LookupError unknown topic, ValueError topic without subtopics).
+  extraction/merge/outline. `preview_topic_regenerate(course_id, topic_id,
+  instruction="")` generates a proposed note + questions for one topic without
+  writing anything; a non-blank instruction is appended to the versioned
+  `notes_messages` rewrite prompt (existing note used as reference rather than
+  extend wording), max 2000 chars. Raises LookupError unknown topic, ValueError
+  topic without subtopics.
   Compatibility delegates retain old method names on the builder (delegating to
   `LessonExtractor`). `extend`/`fill_gaps` remain available to `/quiz/extension`
   and `/quiz/gapfill` (now surfaced in CoveragePanel). Manual preservation:
@@ -495,8 +509,10 @@ otherwise). Local Parakeet needs no API key.
   capability-gated reasoning effort mapped from thinking mode, fallback stripping
   rejected `reasoning_effort`/`json_schema` once; no response cache. `RuntimeLLM`
   rebuilds the adapter when settings change. Prompt builders live in single
-  `llm/prompts.py` with `PROMPT_VERSION = "2026-12-21"` (unchanged; ask and
-  diagram-repair helpers do not alter existing stage contracts).
+  `llm/prompts.py` with `PROMPT_VERSION = "2026-12-26"` (rewrite-instruction
+  block added to the notes prompt, required for single-topic regenerate and
+  absent on normal builds; ask and diagram-repair helpers do not alter existing
+  stage contracts).
 - `notes/generator.py`: deep notes with required `sections` (min 1) and
   `examples` (min 1), plus summary/key_points/optional diagram; loose string
   entries coerced; prompt forbids citations/timestamps/source ids; timestamps
@@ -690,12 +706,14 @@ otherwise). Local Parakeet needs no API key.
   `QuizPage.tsx` remains a thin wrapper for compatibility but is not routed.
   `main.tsx` imports bundled `@fontsource-variable/inter` (+italic),
   `jetbrains-mono` (+italic), `newsreader` (+italic), and `katex/dist/katex.min.css`
-  locally (no CDN), applies theme before first paint from legacy localStorage
-  `cg-theme` or system `prefers-color-scheme`, mounts `<BrowserRouter
+  locally (no CDN), applies theme before first paint via shared `themeMode.ts`
+  (`cg-theme-mode` System/Light/Dark/Dark Glass -> `html[data-theme]` and
+  `html[data-glass]`, legacy `cg-theme` fallback/write-through; Dark Glass
+  resolves to `data-theme="dark"` + `data-glass="true"`), mounts `<BrowserRouter
   basename="/app">`. `App.tsx` applies stored appearance preferences at startup
-  (`cg-theme-mode` System/Light/Dark with legacy `cg-theme` sync and OS
-  color-scheme listener, `cg-reader-width` -> `html[data-reader-width]`,
-  `cg-reduce-motion` -> `html[data-reduce-motion]`), wraps
+  (same theme contract with OS color-scheme listener, `cg-reader-width` ->
+  `html[data-reader-width]`, `cg-reduce-motion` -> `html[data-reduce-motion]`),
+  installs delegated glass pointer tracking for all Dark Glass panels, wraps
   `<MotionConfig reducedMotion={reduceMotion ? "always" : "user"}>` and
   `<ToastProvider>`, refreshes gateway catalog once on mount (`api.refreshModels`,
   failures ignored), renders a "Skip to content" link and a header marked
@@ -749,7 +767,9 @@ otherwise). Local Parakeet needs no API key.
   `open` + `onToggle` callback), plus
   `ErrorBanner`/`NoticeBanner`/`ConfirmButton`/`ProgressBar`/`Skeleton`/`Spinner`/
   `EmptyState`/`JobBadge`/`SourceKindIcon`/`formatSourceMeta` and lucide dismiss
-  controls. Toasts (`ToastProvider.tsx`) are a fixed top-right `aria-live` queue
+  controls; `NoticeBanner` auto-dismisses after 2 seconds by default (timer
+  keyed to message, stable onDismiss ref, configurable/disable via
+  `autoDismissMs`). Toasts (`ToastProvider.tsx`) are a fixed top-right `aria-live` queue
   of at most three non-shifting toasts with deadline-based pause-aware countdown,
   optional action, error alerts, and reduced-motion skip of the rAF bar.
 - **Design system** (`index.css`, `courseTheme.ts`, `coverPresets.ts`): cool
@@ -822,8 +842,12 @@ otherwise). Local Parakeet needs no API key.
   build strip; it shares `build.*` SSE snapshots for course processing/failed
   signals and polls `/api/builds/active` only while SSE is disconnected (and
   pauses when hidden). Listens for `cg:new-course` from CommandPalette.
-  `ContinueCard` is a minimal **Continue learning** slider showing one slide at
-  a time (prev/next buttons, count, clickable dots); slides cover the last
+  `ContinueCard` is a minimal **Continue learning** slider (`panel liquid-glass`)
+  that shows the shared transparent glass surface in Dark Glass mode with
+  selected cover tint variables from the active slide's
+  `coverGlassStyle(courseTitle, coverColor)` and shared `glassPointerHandlers`
+  pointer flow; other themes keep the original solid panel. It shows one
+  slide at a time (prev/next buttons, count, clickable dots); slides cover the last
   visited/studied reading topic (explicit **Resume reading →**) and every
   unfinished quiz draft (explicit **Resume quiz →**). Ordering is move-to-front
   LRU (`cg-continue-lru`, bounded 20, no duplicates/stacking) for clicked
@@ -838,11 +862,22 @@ otherwise). Local Parakeet needs no API key.
   active, folder chips when folders exist, sort Recent/Name/Mastery/Most
   topics/Sources, Grid/List toggle persisted in `cg-library-view`, refresh, and
   an always-visible local search (`Search library…`).
-  `deriveCourseSignals` combines job counts and recent builds; `CourseCard` shows
+  `deriveCourseSignals` combines job counts and recent builds; `CourseCard` uses
+  the shared `liquid-glass` surface in Dark Glass mode (`html[data-glass="true"]`)
+  with selected cover tint variables from `coverGlassStyle(course.title,
+  course.cover_color)` (`--glass-tint`/`--glass-tint-2`: cover preset or Auto
+  title palette, blur/saturate in `index.css`, no top highlight sheen). Other
+  themes keep the original solid `.panel` look. Resting Dark Glass has no tint;
+  shared `glassPointerHandlers` (plus document delegation for all `.panel`
+  surfaces) write normalized `--glass-x`/`--glass-y` flow offsets and
+  `--glass-glow` on pointer move so the `::before` multi-blob gradient drifts
+  very lightly like water inside the card and fades out on leave/cancel. Cards show
   distinct flat identity icon, title, favorite/pin markers, status only when
   useful, folder chip when no failure, last studied topic/time, unfinished-quiz
   chip, Ready to start or reading `ProgressBar` (`N of M topics read`, no
-  duplicate percentage), Continue/Start + Practice, and
+  duplicate percentage) pinned after a flexible spacer just above the action
+  footer so it aligns across cards with or without optional rows,
+  Continue/Start + Practice, and
   row overflow `CourseMenu` (Flashcards link, JSON export, Favorite, Pin, Rename,
   Move to folder, Archive, cover-color swatches including Auto, two-step Delete;
   uses `useViewportPlacement` to open upward near the viewport bottom).
@@ -929,9 +964,23 @@ otherwise). Local Parakeet needs no API key.
   (optimistic toggle via `api.setTopicRead` broadcasting `TOPIC_READ_EVENT` for
   immediate sidebar/header update, animated check, rollback/error toast on
   failure, no success toast), `Test yourself`/`Generate questions`, and `Next`.
-  Long lessons (>4 sections or >1200 words) show a sticky quick-action bar that
-  hides when the footer is visible. Notes render
-  through `NoteBody` without any inline table of contents (the right `ReaderRail`
+  Long lessons (>2 sections or >700 words) show a sticky
+  `.liquid-glass.liquid-glass-clear` quick-action bar: in Dark Glass mode it is
+  50% more transparent than glass cards (surface 16% vs 32%), with backdrop
+  blur/saturation and shared `glassPointerHandlers` very light water-like
+  pointer flow with `--glass-tint` variables from
+  `coverGlassStyle(courseTitle, coverColor)` (selected cover preset or Auto
+  title palette); other themes keep the original solid floating pill. It is
+  hidden when the footer is visible. In Dark Glass mode the `.reader-paper`
+  reading surface joins the shared transparent glass selector
+  (`html[data-glass="true"] .reader-paper`). `noteProximity.ts`
+  (`installNoteProximityHighlight`) scans `#note-body` text into word ranges and
+  uses the CSS Custom Highlight API (`::highlight(note-proximity)`) to light up
+  words within 72px of the pointer with a soft warm color/text-shadow glow (no
+  background highlight box; throttled by rAF, skipped for touch, controls/hidden
+  text/permalink anchors ignored), clearing on pointer leave or when Dark Glass
+  is turned off; the markdown/React DOM stays untouched. Notes
+  render through `NoteBody` without any inline table of contents (the right `ReaderRail`
   is the sole section/key-takeaway/sources TOC). Reading position uses
   `readingPosition.ts` anchored section id + relative section ratio
   (`sectionId`/`sectionIndex`/`sectionRatio`, including `#note-examples` and
@@ -986,8 +1035,10 @@ otherwise). Local Parakeet needs no API key.
   confirmation explaining overwrite/preserve: rewrites generated notes and
   unanswered questions for existing topics while keeping edited notes (count
   shown) and answered, edited, or flagged questions; Esc closes only the nested
-  confirmation, and the confirmation closes if a run starts; live `BuildStepper`
-  inside the card while building);
+  confirmation, and the confirmation closes if a run starts; while building,
+  both GenerateDialog and BuildCard collapse to a minimal disabled `Working…`
+  button + Cancel (setup fields, VisualCard, notes summary, advanced options,
+  and BuildStepper hidden so the global BuildDock owns detailed progress));
   `useCourseBuild` loads persisted `/api/settings` for saved model/thinking
   defaults and
   never triggers a gateway model refresh (the catalog refreshes only at app
@@ -1001,7 +1052,10 @@ otherwise). Local Parakeet needs no API key.
   backup, Markdown notes/quiz, printable HTML, DOCX, Anki TSV, Obsidian ZIP);
   `AddMaterialModal`; `CurationPanel` (topics edit/reorder/merge/delete, manual
   note editing, question edit/flag/report/delete, preview-then-accept single-topic
-  regeneration with Current vs Proposed columns, actionable config errors);
+  regeneration requiring a non-blank rewrite instruction (the Regenerate tab
+  shows only the heading, prompt field, and actions; preview stays disabled
+  until the field has text), Current vs Proposed columns,
+  Redo previous-version swap button/availability check, actionable config errors);
   `AskDrawer`; portal `SourcePlayer`. Legacy `CourseMetadataCard`/`GenerationCard`
   modules are no longer mounted by CoursePage.
 - **Coverage** (`components/features/CoveragePanel.tsx`): loads the cheap
@@ -1138,8 +1192,14 @@ otherwise). Local Parakeet needs no API key.
   `/api/settings/models/refresh` on open; only the explicit Refresh button
   sends that POST, awaits it, updates catalog/status, and announces the result
   while preserving pending unsaved model/thinking/API-key edits and the saved
-  baseline. Sections: Appearance (Theme System/Light/Dark applying/persisting
-  `cg-theme-mode` + legacy `cg-theme`, reading size/typeface/width applying
+  baseline. Sections: Appearance (Theme System/Light/Dark/Dark Glass
+  applying/persisting `cg-theme-mode` + legacy `cg-theme`; Dark Glass sets
+  `html[data-theme="dark"]` + `html[data-glass="true"]` to enable the reusable
+  glass styling on every `.panel`/glass/reader-paper surface, while other modes
+  set `data-glass="false"` and keep original solid surfaces; Storage runtime
+  path rows use `min-w-0`/`flex-1`/`break-all` so long Windows paths wrap inside
+  the panel instead of overflowing horizontally; reading size/typeface/width
+  applying
   immediately with reset `cg-reader-prefs`, Reduce motion toggling
   `cg-reduce-motion`/`html[data-reduce-motion]`); AI configuration (one form
   with no duplicate saved-model summary: key Configured/Not set row with
@@ -1764,6 +1824,13 @@ CREATE TABLE topic_merge_snapshots (   -- 029: pre-merge snapshot for atomic und
 CREATE INDEX idx_topic_merge_snapshots_course
   ON topic_merge_snapshots(course_id, created_at);
 
+CREATE TABLE topic_previous_versions ( -- 030: single last version per topic for Redo swap
+  topic_id      TEXT PRIMARY KEY REFERENCES topics(id) ON DELETE CASCADE,
+  course_id     TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  snapshot_json TEXT NOT NULL,
+  saved_at      TEXT NOT NULL
+);
+
 CREATE TABLE study_activity (          -- 016: retained legacy daily review counters (not written on normal quiz submit)
   day     TEXT PRIMARY KEY,            -- UTC date ISO YYYY-MM-DD
   reviews INTEGER NOT NULL DEFAULT 0,
@@ -2257,12 +2324,17 @@ token. `run_forever` polls every 0.5 s, optionally exits after
   prose (media transcript+OCR segments in time order; PDF pages and uploaded
   text/web-article `TEXT` chunks in page/section order; whitespace collapsed)
   with course subject hint (omitted if generic title: only
-  stop/course words/numbers → `""`) and optional cached web reference. Batches
-  over `_MAX_BATCH_CHARS=600_000` split into consecutive combined chunks that each
-  fit; a single lesson >600k goes through the per-lesson fallback path (where
-  `_split_content` splits at character cap `_MAX_CONTENT_CHARS=300_000` by
-  paragraphs, one extraction call per block). Failed combined chunk falls back
-  to per-lesson calls; a failed lesson call logs and contributes no topics; empty
+  stop/course words/numbers → `""`) and optional cached web reference. Books are
+  first grouped into ~50-page / ~80k-char chunks (`_MAX_BOOK_PAGES_PER_CHUNK=50`,
+  `_MAX_BOOK_CHUNK_CHARS=80_000`, `_chunk_document_segments`) and multi-chunk
+  books are extracted as isolated per-chunk calls so each block returns up to
+  1-3 topics; normal media below `_MAX_CONTENT_CHARS=300_000` keeps the existing
+  batch path. Batches over `_MAX_BATCH_CHARS=600_000` split into consecutive
+  combined chunks that each fit; oversized single lessons go through the
+  per-lesson fallback where `_split_content` splits newline-separated or
+  newline-free paragraphs (word/char slicing) under `_MAX_CONTENT_CHARS=300_000`.
+  Failed combined chunk falls back to per-lesson calls; a failed lesson call logs
+  and contributes no topics; empty
   text (<40 chars) skipped. `ConfigError` and `BuildCancelled` are never swallowed.
   When `_MAX_DEAD_CALLS=2` lesson calls fail before anything was extracted, or every
   lesson failed, extraction raises `PermanentError` so the build ends as failed.
@@ -2346,8 +2418,17 @@ token. `run_forever` polls every 0.5 s, optionally exits after
   5. Apply in one SQLite transaction: create placeholders/new topics, update
      regenerated topic titles/summaries and replace subtopics, replace direct
      subtopics. Any model failure before apply leaves prior course topics intact.
-- First batch/empty course fast path: `_create_direct` stores extracted topics
-  and grounded subtopics directly (zero embeddings/judges/merge LLM calls).
+- First batch/empty course path: `_create_direct` groups extracted topics by
+  exact normalized title (`_group_extracted_by_title`, casefold + whitespace).
+  Singleton groups store extracted topics and grounded subtopics directly
+  (zero embeddings/judges/merge calls). Same-title groups are regenerated
+  together before the transaction via `_merge_duplicate_extracted_groups`
+  (batched 10 per `merge_batch_messages` → `MergeBatchSchema`, per-topic
+  fallback `merge_messages` → `TopicMergeSchema`; evidence lines are all old +
+  new subtopic claims / summary fallback) then `_validated_subtopics` unions
+  exact-name subtopic coverage/refs and `_grounded_subtopics` regrounds refs;
+  `_direct_group_subtopics` is the deterministic union fallback when no
+  subtopics come back. A failure before apply leaves the course empty.
 - Schema aliases: `TopicMergeSchema` title/title/label/name/topic, summary/
   summary/description/overview, subtopics/subtopics/points/claims/sub_topics;
   `SubtopicSchema` text/text/name/title/point/claim/subtopic, covered_by/
@@ -2366,17 +2447,20 @@ token. `run_forever` polls every 0.5 s, optionally exits after
 
 ### 7.8 Notes (`notes/generator.py`, `notes/diagrams.py`)
 
-- `generate_note(topic, llm, excerpts, existing_note)` computes `gaps =
-  compute_gaps(topic)`, builds evidence from excerpts (source text without source
-  ids/coverage lines) + `MAJOR SUBTOPICS` bullets, calls prompt builder
-  `notes_messages(topic.title, evidence, existing_note=...)` → `NotesSchema`,
-  returns `Note` with `timestamps=()`, gaps internal, `prompt_version=PROMPT_VERSION`.
-- `_topic_excerpts` in build: for each source in `topic.source_ids`, picks
-  segments referenced by subtopic refs: document page refs (`PDF_TEXT` and
-  `TEXT` segments) include locators from `ref.page` to `ref.page+2`; media refs
-  include transcript/OCR segments in window `[ts - 30 s, ts + 240 s)`
-  (`_EXCERPT_WINDOW_S=240`); dedupes by segment id; if none picked uses first 20
-  segments; joins whitespace, caps at `_EXCERPT_CHARS=6000` per source.
+- `generate_note(topic, llm, excerpts, existing_note, instruction="")` computes
+  `gaps = compute_gaps(topic)`, builds evidence from excerpts (source text
+  without source ids/coverage lines) + `MAJOR SUBTOPICS` bullets, calls prompt
+  builder `notes_messages(topic.title, evidence, existing_note=...,
+  instruction=...)` → `NotesSchema`, returns `Note` with `timestamps=()`, gaps
+  internal, `prompt_version=PROMPT_VERSION`. A non-blank instruction adds a
+  REWRITE INSTRUCTION block and treats existing note as reference (not extend).
+- `_topic_excerpts` in build delegates per source to
+  `LessonExtractor.source_context_text`: books/text (`PDF_TEXT`/`TEXT`) receive
+  the full ~50-page/~80k-character extraction chunk(s) overlapping the topic's
+  referenced pages (all chunks when no page refs); media receive the complete
+  transcript/OCR text (all subtitles). There is no 6000-character truncation.
+  Prepared note/quiz batches split by `_MAX_BATCH_EXCERPT_CHARS=240_000` in
+  addition to topic counts so full-context calls stay within safe context sizes.
 - Build-time skip: `CourseBuilder._generate_notes` fetches
   `NotesRepository.manual_topic_ids(course_id)` (topics in the course whose note
   has `edited_at` set) and filters those topics out before computing excerpts or
@@ -2414,8 +2498,9 @@ token. `run_forever` polls every 0.5 s, optionally exits after
   topic.title, mermaid, error), schema=DiagramSchema)`; if the repaired mermaid
   is still invalid/empty or raises `ValidationError`, the diagram is dropped
   while the already-validated summary/sections/examples/key points stay verbatim
-  (no whole-`NotesSchema` retry). `PROMPT_VERSION` stays `2026-12-21` because
-  the main notes contract/outputs are unchanged.
+  (no whole-`NotesSchema` retry). `PROMPT_VERSION` is `2026-12-26` (bumped for
+  the note rewrite-instruction block; single-topic regeneration requires a
+  non-blank instruction).
 - Persistence: `NotesRepository.upsert(note, overwrite_manual=False)` stores
   summary, key_points_json, diagram_json, gaps_json, timestamps_json ("[]" for
   new notes), sections_json, examples_json, prompt_version, created_at (unique
@@ -2504,7 +2589,8 @@ token. `run_forever` polls every 0.5 s, optionally exits after
   unsubmitted sessions referencing it (`affected_sessions`).
   `_question_json` exposes `flagged`/`edited` booleans. Note
   single-topic regeneration preview (`CourseBuilder.preview_topic_regenerate`)
-  generates a proposed note via `generate_note` and proposed questions via
+  validates a non-blank rewrite instruction before any LLM call, then generates
+  a proposed note via `generate_note` and proposed questions via
   `generate_questions` without writing; accept/apply uses
   `CurationRepository.replace_note_and_questions`, which preserves all sessions,
   deletes the topic's questions, upserts the note with `overwrite_manual=True`,
@@ -3032,8 +3118,9 @@ sessions.create(json.dumps(scope_json), seed, picked_ids, orders,
 - Extraction integration: `LessonExtractor._full_content` reads document
   segments (`PDF_TEXT` + uploaded text/article `TEXT`) in locator page/section
   order when present, otherwise `TRANSCRIPT`/`OCR` in time order;
-  `CourseBuilder._topic_excerpts` treats `TEXT` like `PDF_TEXT` page windows;
-  `SourceCitation` accepts page-based citations for document kinds
+  `CourseBuilder._topic_excerpts` sends full extraction chunks for `PDF_TEXT`/
+  `TEXT` topics and full transcripts for media; `SourceCitation` accepts
+  page-based citations for document kinds
   (`PDF`, `TEXT_FILE`, `WEB_ARTICLE`) and timestamp-based for media kinds.
   `TEXT` segments are also FTS-indexed and retrieved by grounded Ask.
 
@@ -3261,14 +3348,22 @@ sessions.create(json.dumps(scope_json), seed, picked_ids, orders,
   (prompt/options/answer/explanation/difficulty/flagged/topic_id) -> `{question:
   _question_json}`; `DELETE /api/questions/{qid}` -> `{ok:true,
   affected_sessions}` (404 when missing); `POST /api/questions/{qid}/report {reason?}` -> `{ok:true,
-  flagged:true}`; `POST .../topics/{tid}/regenerate?preview=` calls
-  `preview_topic_regenerate`; `preview=true` returns `{preview:true, topic:{id,
-  title}, current_note, proposed_note, current_questions, proposed_questions}`,
-  otherwise applies proposal immediately returning `{note, questions}`;
+  flagged:true}`; `POST .../topics/{tid}/regenerate?preview=` requires a
+  non-blank `{instruction}` (missing/blank -> 400) and calls
+  `preview_topic_regenerate`; `preview=true` returns
+  `{preview:true, topic:{id, title}, current_note, proposed_note,
+  current_questions, proposed_questions}`, otherwise applies proposal
+  immediately returning `{note, questions, previous_version}`;
   `POST .../regenerate/accept {note, questions}` validates note summary/non-empty
   question bodies via Pydantic request schemas (origin/type valid, MCQ
   invariants; regenerates `q_` ids when missing/invalid prefix), persists via
-  `replace_note_and_questions`, returns `{note, questions}`.
+  `replace_note_and_questions` (which first snapshots current raw note/question
+  rows into `topic_previous_versions`), returns `{note, questions,
+  previous_version}`. `GET .../regenerate/previous` returns `{available,
+  saved_at}`; `POST .../regenerate/redo` calls `restore_previous_version`, which
+  atomically swaps current raw note/question rows with the stored snapshot
+  (saving old current as the new single previous snapshot) and returns `{note,
+  questions, previous_version}`; 400 when no snapshot exists.
   `CourseRepository.update_metadata`/`update_course` (via `PATCH /api/courses/{id}`)
   patches title/library metadata with omitted-field sentinels, trims/clears
   folder, validates cover colors, stamps/clears `archived_at`, and title-cases
@@ -3396,7 +3491,7 @@ Client behavior:
 ## 9. Prompt contracts
 
 Prompts are versioned code in single module `llm/prompts.py`:
-`PROMPT_VERSION = "2026-12-21"`; builders return `Sequence[Message]`:
+`PROMPT_VERSION = "2026-12-26"`; builders return `Sequence[Message]`:
 `content_topics_messages`, `batch_content_topics_messages`,
 `topic_match_messages`, `merge_messages`, `merge_batch_messages`,
 `same_topic_messages`, `notes_messages`, `notes_batch_messages`,
@@ -3405,8 +3500,8 @@ Prompts are versioned code in single module `llm/prompts.py`:
 contract/prompt changes; extraction markers, notes prompt_version, explanations
 cache key all use it. `diagram_repair_messages` (schema `DiagramSchema`) and
 `ask_course_messages` (schema `AskCourseSchema`) are focused helpers added
-without changing existing stage contracts/outputs, so `PROMPT_VERSION` remains
-`2026-12-21`.
+without changing existing stage contracts/outputs; the notes prompt gained a
+rewrite-instruction block, so `PROMPT_VERSION` is `2026-12-26`.
 
 Extraction output (`ContentTopicsSchema`): one batch's numbered lessons in, the
 batch's major canonical curriculum topics out, each with 2-3 major subtopics per
@@ -3621,6 +3716,7 @@ explanations.
 | Extracted topics | ephemeral in-memory per build; source `metadata_json` markers store `prompt_version`; markers from any version count as extracted while the course has topics |
 | Web subject reference | per `CourseBuilder` dict keyed by meaningful subject or `"__content__"`; model term lookups via `lookup()` uncached |
 | Merged topics | stable topic ids; only matched/touched topics regenerate; brand-new topics stored directly; curation edits/reorder/merge persist in DB |
+| Topic previous versions | `topic_previous_versions` stores one last-version raw snapshot per topic (notes + questions rows) before accepted regeneration; Redo swaps current and stored snapshot atomically (only current + last kept) |
 | Notes | upsert by `topic_id`; regenerated when touched, missing, or prompt_version outdated; manual edits (`edited_at`) excluded before LLM calls and skipped by upsert unless `overwrite_manual=True` (curation `save_manual` or accepted regeneration) |
 | Questions | exact unique `content_hash` (course-scoped) in DB + best-effort embedding cosine dedupe (>=0.9) against bank; edited/flagged/answered rows preserved by touched-topic deletion |
 | Explanations | `(question_id, style, answer_hash, prompt_version)`; cleared on settings save only when API key or model changes (prompt version constant) |
@@ -3634,7 +3730,7 @@ explanations.
 | Build progress | in-memory `BuildManager._progress` keyed by course (mode build/regenerate, per-stage `{done,total,samples,message,updated_ts}` + `current_stage`, work-unit `work_done`/`work_total`, monotonic `progress_floor` percent = `work_done/work_total` only when every planned stage total is known and capped 99 until complete (100 only complete), `indeterminate` while running with any stage total unknown, `elapsed_seconds`, sampled current-stage `eta_seconds` reset on stage resume, effective `model`, error, `cancel_requested`, status running/complete/failed/cancelled with terminal sibling stages failed/cancelled, cumulative unique `failed_items`/`skipped_items` from real failures/skips; snapshots returned by `/api/builds/active` for 25 s, pruned after 600 s; cancel events in `_cancel_events`); persisted `build_runs` rows carry status/steps/usage/counts and history survives restart; stale `running` rows marked failed on boot |
 | Live events | in-memory `EventBroker` per-subscriber queues only (default 100, drop-oldest); no replay/persistence; SSE heartbeat 15 s |
 | Full-course backup | Study-content JSON dump/import (`export/json` / `POST /api/courses/import`), format `/2` includes bookmarks plus session frozen `results`/`newly_mastered_topic_ids`/`current_index`/`flags`/frozen scope/bank/timer, question stats `last_correct`/`last_seen_at`, and learner view `last_viewed_at`; `/1` supported; restores course/sources/segments/topics/notes/questions/stats/sessions/bookmarks and the `learner` section with re-keyed ids and remapped snapshot question ids, persisted newly-mastered topic ids, and legacy retry `question_ids` in scope; omits build_runs, Ask chats, question_reports, uploaded files, and playlist-batch progress |
-| SPA local preferences | `cg-theme` theme; `cg-reader-prefs` reader size/font; `cg-library-view` Grid/List library view; `cg-create-prefs` remembered create-course advanced options/last source type; `cg-scroll:<courseId>` per-topic anchored reading position (`{ratio?, sectionId?, sectionIndex?, sectionRatio?}`) with legacy ratio fallback; `cg-topic-groups:<courseId>` collapsed curriculum chapter groups; `cg-source-dock` source player side/bottom dock; `cg-practice:<courseId>` practice pool/size/topic selection/feedback/timed; `cg-session-mode:<sessionId>` sessionStorage feedback mode; `cg-session-timer:<sessionId>` is still written when a timed session starts as a legacy fallback marker/seconds (server `timer_expires_at` is primary); `cg-reported:<questionId>` reported-question marker; `cg-celebrated:<sessionId>` sessionStorage mastery celebration marker; `cg-last-visited:<courseId>` last opened course/topic; `cg-select:<courseId>` playlist items/url/selection in sessionStorage; `results:<sessionId>` sessionStorage result cache `{results,newly_mastered_topic_ids}` (server answers are source of truth); legacy `cg-bookmarks:<courseId>` removed after SQLite migration; legacy `cg-confidence:<sessionId>` / `cg-review-rating:<sessionId>` keys are no longer read or written (old entries remain inert); `cg:new-course`, `cg:open-command`, and `cg-toggle-theme` are window events, not storage |
+| SPA local preferences | `cg-theme-mode` System/Light/Dark/Dark Glass + legacy `cg-theme` theme; `cg-reader-prefs` reader size/font; `cg-library-view` Grid/List library view; `cg-create-prefs` remembered create-course advanced options/last source type; `cg-scroll:<courseId>` per-topic anchored reading position (`{ratio?, sectionId?, sectionIndex?, sectionRatio?}`) with legacy ratio fallback; `cg-topic-groups:<courseId>` collapsed curriculum chapter groups; `cg-source-dock` source player side/bottom dock; `cg-practice:<courseId>` practice pool/size/topic selection/feedback/timed; `cg-session-mode:<sessionId>` sessionStorage feedback mode; `cg-session-timer:<sessionId>` is still written when a timed session starts as a legacy fallback marker/seconds (server `timer_expires_at` is primary); `cg-reported:<questionId>` reported-question marker; `cg-celebrated:<sessionId>` sessionStorage mastery celebration marker; `cg-last-visited:<courseId>` last opened course/topic; `cg-select:<courseId>` playlist items/url/selection in sessionStorage; `results:<sessionId>` sessionStorage result cache `{results,newly_mastered_topic_ids}` (server answers are source of truth); legacy `cg-bookmarks:<courseId>` removed after SQLite migration; legacy `cg-confidence:<sessionId>` / `cg-review-rating:<sessionId>` keys are no longer read or written (old entries remain inert); `cg:new-course`, `cg:open-command`, and `cg-toggle-theme` are window events, not storage |
 | Playlist batches / saved playlists | `playlist_batches` row with items JSON and current source ids (feeder advances one chunk at a time); `source_playlists` stores unique `(course_id, url)` rows with last-checked timestamps |
 | Upload staging | content-addressed video/audio/text blobs under `data/uploads/`; PDF moved to `data/<source_id>/book.pdf`; YouTube downloads in `data/<source_id>/`; local files served inline via `GET .../sources/{sid}/file` (Range/206 supported); source rows unique by `(course_id, kind, location)`; web articles have no local file |
 
@@ -3725,8 +3821,8 @@ They cover:
 
 ```
 webui/src/
-  App.test.tsx                   # header app-header focus-mode marker, narrow compact header, startup appearance prefs/theme mode
-  theme.test.ts                  # AA contrast, dark palette tokens, accent-contrast, reader width, purposeful motion/reduced-motion, focus-mode CSS
+  App.test.tsx                   # header app-header focus-mode marker, narrow compact header, startup appearance prefs/theme mode (including Dark Glass switch)
+  theme.test.ts                  # AA contrast, dark palette tokens, accent-contrast, reader width, purposeful motion/reduced-motion, Dark Glass-scoped liquid-glass CSS, focus-mode CSS
   pages/                         # Dashboard (library compact header/menu import/
                                  # tabs/attention tabs/filter dropdown/folders/grid-list/
                                  # continue row/creation modal/update/delete/signals),
@@ -3757,7 +3853,7 @@ webui/src/
                                  # duplicate keys, page range, material adds),
                                  # AddMaterialModal (partial-failure retry, pending-text
                                  # clearing, pasted text upload, busy close guard)
-  components/course/             # BuildCard (compact generate/regenerate confirmation),
+  components/course/             # BuildCard (compact generate/regenerate confirmation + minimal Working/Cancel), CourseDialogs.test.tsx (Generate dialog minimal building state),
                                  # buildProgressFormat, CoursePracticeTab (two-column
                                  # builder/Mistakes/Weak/Unassigned/shuffle/blank-safe
                                  # custom/unfinished attempts/timer), courseTabs
@@ -3771,7 +3867,8 @@ webui/src/
                                  # useCourseData, useCourseReader, useNoteSelection
   components/features/           # CoveragePanel.test.tsx (summary/unsupported filter/lazy
                                  # detail matrix/reset/focus sync), CurationPanel.test.tsx
-                                 # (delete warning/affected sessions), HighlightsPanel,
+                                 # (delete warning/affected sessions, required prompt
+                                 # gating/instruction, Redo previous-version swap), HighlightsPanel,
                                  # SelectionPopover, SourcePlayer
   components/quiz/               # quizLogic, draftSaveQueue, QuestionNavigator
   components/                    # MermaidDiagram, NoteProse, NoteBody, ShortcutHelp, ModelCombobox
@@ -3873,7 +3970,10 @@ webui/src/
   Unicode/C++/C# normalization, note-content reasons, conservative cluster
   scores, on-demand duplicate endpoint, and coverage summary/topic detail;
   `test_storage_api.py` covers resolved paths, disjoint breakdown, course usage,
-  open targets, and safe logs/media/artifacts cleanup.
+  open targets, and safe logs/media/artifacts cleanup; `test_build.py` covers
+  60-page PDF -> 50+10 page extraction chunks, prompt-size cap on each chunk,
+  newline-free text/long media splitting under the content cap, full PDF chunk
+  context (>6000 chars) for notes/quizzes, and full video transcript context.
 - `tests/integration/test_progress_scopes.py` covers `classify_session_scope`
   rules (including persisted-kind precedence); a single-topic quiz updating only
   its topic's `topic_quiz_*` and mastery while `full_quiz_best_score` stays
@@ -4017,8 +4117,14 @@ webui/src/
   missing-model extension/gapfill errors; curation tests for manual note
   preservation, the `_generate_notes` skip of manually edited notes before LLM
   calls (zero note LLM calls for edited topics), topic
-  rename/reorder/merge/delete, question patch/flag/delete, and non-mutating
-  regeneration preview followed by accept/apply; annotations/chat repo round
+  rename/reorder/merge/delete, question patch/flag/delete, required instruction
+  validation (missing/blank 400) and prompt instruction reaching the notes
+  prompt, non-mutating regeneration preview followed by accept/apply, single
+  stored previous version snapshot, and Redo current/last swap; prompt unit
+  tests assert rewrite-instruction wording and default extend wording; frontend
+  CurationPanel tests cover required instruction gating (preview disabled until
+  non-blank), instruction submission, and the Redo previous-version button;
+  annotations/chat repo round
   trips; bookmarks backup `/2` round-trip and `/1` compatibility; new source
   processors (audio ASR under lock, Markdown heading splitting/paragraph chunks,
   article fetch/split, processor error propagation); PDF mixed text+scanned OCR
@@ -4048,7 +4154,7 @@ webui/src/
 | Build progress / live notes | in-memory work-unit stage snapshots with O(steps + samples) serialization, SSE push shared by dock/course/Dashboard; monotonic percent, indeterminate flag, sampled current-stage ETA constant time; live note refreshes throttled to <=1 request per ~2 s while notes are written; no polling while the SSE stream is connected |
 | Global search | FTS5 `search_index` ranking/snippet query, limited 1–100 (UI 25); no full-table LIKE scans outside fallback retrieval |
 | Self-paced flashcards / legacy review / coverage / duplicates / exports | pure local computation + SQLite queries (including custom cards and mistake notebook reads); coverage summary is cheap per-topic counts and the detailed matrix is fetched only for the selected topic while open; duplicate detection runs only on the on-demand endpoint; zero LLM calls; exports stream in-memory bytes/strings |
-| Dashboard / design system | compact Library cards sit above the fold at 1280x720; cool slate light palette and warm charcoal/amber dark palette (`#121212`/`#1c1c1c`/`#252525`/`#2b2b2b`/`#363636`, amber `#f4ba65` with dark text) on a flat background; distinct muted flat course identity palettes/cover presets; coarse pointers grow controls to 40px min-height; no document-level horizontal scrolling (coverage matrix scrolls inside its container with an 8-source window) |
+| Dashboard / design system | compact Library cards sit above the fold at 1280x720; cool slate light palette and warm charcoal/amber dark palette (`#121212`/`#1c1c1c`/`#252525`/`#2b2b2b`/`#363636`, amber `#f4ba65` with dark text) on a flat background; distinct muted flat course identity palettes/cover presets; Dark Glass theme (`html[data-glass="true"]`) opts every `.panel`, `.reader-paper`, plus `.liquid-glass` surfaces into dark transparent blur/saturation glass with a very light water-like pointer color flow tinted by selected cover color or theme accent, while Light/Dark/System keep solid panels (sticky bar `.liquid-glass-clear` is 50% more transparent in Dark Glass); note words within 72px of the pointer light up with a soft warm color/text-shadow glow via CSS Custom Highlight `::highlight(note-proximity)` (no background box); coarse pointers grow controls to 40px min-height; no document-level horizontal scrolling (coverage matrix scrolls inside its container with an 8-source window) |
 | Motion / animation | purposeful local motion (button press, menus, progress fill, details, check pop, course-card hover) with shared `layoutId` indicators; static `PageTransition` (no whole-page navigation animation); portal overlays avoid clipping; OS `prefers-reduced-motion` and in-app `html[data-reduce-motion="true"]` settle instantly and disable looping/shimmer/motion; toasts skip rAF paint under reduced motion; no confetti celebration |
 | Frontend tests | Vitest + jsdom suite runs offline; `npm run build` type-checks with `tsc --noEmit` then Vite build |
 | Live notes / draft saves / timer | live notes refresh throttled to <=1 request/~2 s while notes are being generated; draft saves serialized single-flight with immediate choice/flag/nav saves and 200 ms short-answer debounce; timed sessions recompute remaining seconds from server `timer_expires_at` against Date.now() on a 500 ms tick only when timed; server rejects post-expiry drafts (`{ok, locked}`) and late submits grade the persisted draft; expired state remains until submit succeeds |

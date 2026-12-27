@@ -237,25 +237,181 @@ def _direct_subtopics(
     return subtopics
 
 
+def _normalized_title(title: str) -> str:
+    """Case/whitespace-folded title key for exact duplicate grouping."""
+    return " ".join(title.casefold().split())
+
+
+def _group_extracted_by_title(
+    extracted: Sequence[ExtractedTopic],
+) -> list[list[ExtractedTopic]]:
+    """Group extracted topics by exact normalized title preserving first order.
+
+    Args:
+        extracted: Ephemeral topics from extraction.
+
+    Returns:
+        Groups of topics sharing the same normalized title; singleton groups
+        keep original order, duplicate members keep extraction order.
+    """
+    groups: dict[str, list[ExtractedTopic]] = {}
+    for topic in extracted:
+        groups.setdefault(_normalized_title(topic.title), []).append(topic)
+    return list(groups.values())
+
+
+def _duplicate_group_lines(group: Sequence[ExtractedTopic]) -> list[tuple[str, str]]:
+    """Evidence lines for regenerating one same-title extracted topic group.
+
+    Args:
+        group: Extracted topics sharing one normalized title.
+
+    Returns:
+        ``(source_id, text)`` pairs for every subtopic claim (or summary claim
+        when extraction returned no subtopics), in group order.
+    """
+    lines: list[tuple[str, str]] = []
+    for topic in group:
+        if topic.subtopics:
+            for claim in topic.subtopics:
+                lines.append((claim.source_id, claim.text))
+        elif topic.summary.strip():
+            lines.append((topic.source_id, topic.summary))
+    return lines
+
+
+def _merge_duplicate_extracted_groups(
+    llm: LLMPort,
+    duplicate_groups: dict[int, list[ExtractedTopic]],
+    ground_refs: Callable[[str, str], SourceCitation | None] | None,
+) -> dict[int, tuple[str, str, list[Subtopic]]]:
+    """Regenerate same-title extracted topics together from old + new claims.
+
+    Args:
+        llm: Structured LLM adapter used for the merge prompt.
+        duplicate_groups: Mapping group index -> extracted topics sharing a title.
+        ground_refs: Optional resolver re-grounding merged subtopics.
+
+    Returns:
+        Mapping group index -> ``(title, summary, grounded_subtopics)``.
+    """
+    results: dict[int, tuple[str, str, list[Subtopic]]] = {}
+    items = list(duplicate_groups.items())
+    for chunk in batched(items, 10):
+        prepared: list[tuple[str, int, str, list[tuple[str, str]], list[ExtractedTopic]]] = []
+        for offset, (group_index, group) in enumerate(chunk, start=1):
+            title = group[0].title
+            lines = _duplicate_group_lines(group)
+            if not lines:
+                continue
+            prepared.append((f"T{offset}", group_index, title, lines, list(group)))
+        if not prepared:
+            continue
+        try:
+            batch = llm.complete(
+                task="merge",
+                prompt_version=PROMPT_VERSION,
+                messages=merge_batch_messages(
+                    [(alias, title, lines) for alias, _index, title, lines, _group in prepared]
+                ),
+                schema=MergeBatchSchema,
+            )
+            by_alias = {item.key: item for item in batch.topics}
+        except Exception:  # whole chunk falls back per duplicate group
+            logger.warning(
+                "batched duplicate-topic merge failed; falling back per topic",
+                exc_info=True,
+            )
+            by_alias = {}
+        for alias, group_index, title, lines, group in prepared:
+            item = by_alias.get(alias)
+            if item is not None:
+                merged = TopicMergeSchema(
+                    title=item.title, summary=item.summary, subtopics=item.subtopics
+                )
+            else:
+                merged = llm.complete(
+                    task="merge",
+                    prompt_version=PROMPT_VERSION,
+                    messages=merge_messages(title, lines),
+                    schema=TopicMergeSchema,
+                )
+            merged_summary = merged.summary.strip() or group[0].summary
+            results[group_index] = (
+                merged.title.strip() or title,
+                merged_summary,
+                _grounded_subtopics(
+                    _validated_subtopics(merged, _allowed_source_ids(None, group)),
+                    ground_refs,
+                ),
+            )
+    return results
+
+
+def _direct_group_subtopics(
+    group: Sequence[ExtractedTopic],
+    ground_refs: Callable[[str, str], SourceCitation | None] | None,
+) -> list[Subtopic]:
+    """Deterministic fallback: union subtopic claims across a duplicate group.
+
+    Used when the merge model returns no usable subtopics so a merged topic is
+    never hollow; exact normalized subtopic names merge coverage/refs.
+    """
+    unioned: list[Subtopic] = []
+    by_marker: dict[str, int] = {}
+    for member in group:
+        for subtopic in _direct_subtopics(member, ground_refs):
+            marker = " ".join(subtopic.text.casefold().split())
+            index = by_marker.get(marker)
+            if index is None:
+                by_marker[marker] = len(unioned)
+                unioned.append(subtopic)
+            else:
+                existing = unioned[index]
+                unioned[index] = Subtopic(
+                    text=existing.text,
+                    covered_by=tuple(dict.fromkeys((*existing.covered_by, *subtopic.covered_by))),
+                    refs=tuple(dict.fromkeys((*existing.refs, *subtopic.refs))),
+                )
+    return unioned
+
+
 def _create_direct(
     topics: TopicRepository,
+    llm: LLMPort,
     course_id: str,
     extracted: Sequence[ExtractedTopic],
     ground_refs: Callable[[str, str], SourceCitation | None] | None,
 ) -> set[str]:
-    """Persist extracted topics as-is; zero model calls.
+    """Persist extracted topics, merging duplicates that share a title.
 
-    Used only when the course has no topics yet: each extracted topic is
-    stored verbatim — one topic row plus its subtopic rows (grounded when
-    a resolver is given). No embedding, no grouping, no matching, no
-    judging, no regeneration: batch 1 has nothing to merge into, so the
-    extracted topics ARE the course topics. One transaction persists all.
+    Used only when the course has no topics yet. Exact normalized-title
+    duplicates are grouped and regenerated together through the merge prompt
+    from all their subtopics (old + new), so the first PDF/book build keeps one
+    topic per name with every distinct subtopic and merged coverage. Unique
+    topics still store verbatim without extra model calls. All planning happens
+    before one atomic transaction persists the topics.
     """
+    groups = _group_extracted_by_title(extracted)
+    duplicate_groups = {index: group for index, group in enumerate(groups) if len(group) > 1}
+    merged_groups = (
+        _merge_duplicate_extracted_groups(llm, duplicate_groups, ground_refs)
+        if duplicate_groups
+        else {}
+    )
     real_ids: set[str] = set()
     with topics._db.transaction():  # create + subtopics land atomically
-        for topic in extracted:
-            topic_id = topics.create_topic(course_id, topic.title, topic.summary)
-            topics.replace_subtopics(topic_id, _direct_subtopics(topic, ground_refs))
+        for index, group in enumerate(groups):
+            if index in merged_groups:
+                title, summary, subtopics = merged_groups[index]
+                if not subtopics:
+                    subtopics = _direct_group_subtopics(group, ground_refs)
+            else:
+                topic = group[0]
+                title, summary = topic.title, topic.summary
+                subtopics = _direct_subtopics(topic, ground_refs)
+            topic_id = topics.create_topic(course_id, title, summary)
+            topics.replace_subtopics(topic_id, subtopics)
             real_ids.add(topic_id)
     return real_ids
 
@@ -425,10 +581,10 @@ def merge_extracted_topics(
 
     existing = topics.course_topics(course_id)
     if not existing:
-        # Fast path: the course is empty (batch 1), so there is nothing to
-        # match, group, or regenerate — extracted topics are stored
-        # directly, verbatim, with zero model calls.
-        return _create_direct(topics, course_id, extracted, ground_refs)
+        # Batch 1 has nothing existing to match, but same-title topics inside
+        # this extracted batch (e.g. from PDF chunks) are still merged together
+        # and regenerated from old + new subtopics before direct storage.
+        return _create_direct(topics, llm, course_id, extracted, ground_refs)
 
     existing_by_id = {topic.id: topic for topic in existing}
     vectors: dict[str, list[float]] = {}
