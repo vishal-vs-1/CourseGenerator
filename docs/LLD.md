@@ -55,6 +55,7 @@ src/course_generator/
     __init__.py
     extraction.py          # LessonExtractor: batched extraction, web references, grounding, markers
     build.py               # CourseBuilder orchestration, notes/quiz batching, regenerate, preview, extend/gapfill
+    parallel.py            # Bounded ordered parallel execution for blocking build HTTP calls
     merger.py              # Embeddings + LLM judge + topic merge/regeneration logic
     outline.py             # Deterministic or LLM-validated outline ordering
     coverage.py            # Pure coverage summary + on-demand per-topic detail (legacy full matrix helper retained)
@@ -263,8 +264,8 @@ content-hashed files under `/static/spa/assets/` are sent with a one-year
 | `POST /api/courses/{id}/session` | Create a seeded randomized session; optional `topic_ids` scope (explicit topic scope is preserved; all-topic selection normalizes to no filter only when no unassigned questions exist; `__unassigned__` selects questions with `topic_id=None`), `mode` (`all`/`missed` = seen and latest attempt wrong/`unseen` = never seen/legacy `due` = explicitly scheduled reviews only), explicit `question_ids` retry pool (takes precedence over `mode`), optional `count` (1-100; omitted = all eligible), optional `timer_seconds` (1-86400; persisted from current UTC clock as `timer_expires_at`), `shuffle_questions`/`shuffle_answers` (both default `true`; false keeps pool order/identity option order); freezes `scope_kind`/`scope_label`/`question_bank_size` and immutable `question_snapshots_json` at creation; returns `{session_id, seed, question_ids, timer_expires_at}` |
 | `GET /api/sessions/{id}` | Session questions from immutable creation snapshots (legacy rows fall back to live bank) with options in stored shuffled order + saved `draft_answers`, navigator `current_index`, `flags` (question ids), `submitted` flag, server `timer_expires_at`, and `last_interacted_at` |
 | `POST /api/sessions/{id}/draft` | Autosave/resume in-progress `answers` plus optional `current_index` (`>= 0`) and `flags` (question ids); omitted navigator fields keep stored values via `COALESCE`; ignored once submitted (including legacy rows with non-empty `answers_json` and NULL `submitted_at`); expired timed sessions reject all changes with `{ok: true, locked: true}` leaving stored state untouched; successful saves stamp `last_interacted_at` |
-| `POST /api/sessions/{id}/results` | Atomically claim first submit inside one transaction, grade `answers` (the only declared field) against immutable question snapshots (legacy rows fall back to live bank), freeze an immutable `results_json` snapshot of serialized question + chosen + correct, record latest-attempt mastery stats (`times_seen`/`correct`/`wrong`/`last_correct`) once, persist `newly_mastered_topic_ids` (migration 027), and return `{results, newly_mastered_topic_ids}` where the ids are topics whose full question mastery transitioned from not-all-mastered to all-mastered during this submit; expired timers ignore late body answers and grade the persisted draft (empty draft = skipped); never auto-schedules SM-2 reviews or `study_activity` (legacy extra `confidence`/`ratings` payload fields are ignored by Pydantic); concurrent/later submits return the stored snapshot/results with `newly_mastered_topic_ids: []` without rewriting answers, re-recording stats, or clearing stored ids |
-| `GET /api/sessions/{id}/results` | Return stored frozen results snapshot (`submitted: true`) plus persisted `newly_mastered_topic_ids` from migration 027 (`[]` for legacy rows without the column); legacy submitted rows without a snapshot are re-graded from stored answers; `{results: [], submitted: false}` until submitted |
+| `POST /api/sessions/{id}/results` | Atomically claim first submit inside one transaction, grade `answers` (the only declared field) against immutable question snapshots (legacy rows fall back to live bank), freeze an immutable `results_json` snapshot of serialized question + chosen + correct, record latest-attempt mastery stats (`times_seen`/`correct`/`wrong`/`last_correct`) once, persist `newly_mastered_topic_ids` (migration 027), and return `{results, newly_mastered_topic_ids}` where results replay the session's `question_ids` order and each question's `options` in its stored `option_orders` permutation (review matches the quiz display while snapshots stay canonical) and the ids are topics whose full question mastery transitioned from not-all-mastered to all-mastered during this submit; expired timers ignore late body answers and grade the persisted draft (empty draft = skipped); never auto-schedules SM-2 reviews or `study_activity` (legacy extra `confidence`/`ratings` payload fields are ignored by Pydantic); concurrent/later submits return the stored snapshot/results in that same session order with `newly_mastered_topic_ids: []` without rewriting answers, re-recording stats, or clearing stored ids |
+| `GET /api/sessions/{id}/results` | Return stored frozen results in the session's frozen question sequence and per-question `option_orders` option order (`submitted: true`) plus persisted `newly_mastered_topic_ids` from migration 027 (`[]` for legacy rows without the column); legacy submitted rows without a snapshot are re-graded from stored answers; `{results: [], submitted: false}` until submitted |
 | `GET /api/sessions/{id}/explain/{qid}` | On-demand styled explanation (`style`, `answer` query params; cached) |
 | `GET /api/reviews/due` | Retained legacy endpoint (no primary UI caller): scheduled review questions where `next_review_at IS NOT NULL AND next_review_at <= now` (unseen questions are never due; optional `course_id` filter) + `count`, `by_course`, `streak`, `today_reviews` |
 | `POST /api/reviews/{question_id}/rate` | Retained legacy explicit SM-2 rating (`rating` 0 Again..3 Easy) -> updated review `state`; 404 unknown question |
@@ -432,7 +433,14 @@ otherwise). Local Parakeet needs no API key.
   timestamp citations for media/audio. Batch cap `_MAX_BATCH_CHARS=600_000` split
   into consecutive combined calls; `_split_content` handles newlines,
   newline-free paragraphs, and long media with word/character slicing under the
-  cap; failed combined call falls back to per-lesson calls; model returns 2-6
+  cap; failed combined call falls back to per-lesson calls. Combined chunks,
+  oversized lessons, and isolated book/media chunks run concurrently up to
+  `_PARALLEL_EXTRACT=MAX_PARALLEL_HTTP_CALLS=50` workers through
+  `courses/parallel.py::run_ordered_parallel`; parsing, fallback, source
+  markers, and progress commit strictly in original dispatch order, so a fast
+  later chunk waits for earlier ones. `_reference_cache` access is lock-guarded
+  and `wrap_task` propagates the builder run context into extraction workers.
+  The model returns 2-6
   curriculum topics with 1-3 major subtopics per lesson/source
   (`MAX_SUBTOPICS_PER_SOURCE=3`), app maps lesson numbers back to sources and
   grounds each subtopic by word overlap to a segment timestamp/page (first segment
@@ -459,9 +467,14 @@ otherwise). Local Parakeet needs no API key.
   Compatibility delegates retain old method names on the builder (delegating to
   `LessonExtractor`). `extend`/`fill_gaps` remain available to `/quiz/extension`
   and `/quiz/gapfill` (now surfaced in CoveragePanel). Manual preservation:
-  notes batches 4 topics/call, `_PARALLEL_NOTES=3` calls at a time (workers only call
-  the model; all database access stays on the stage thread); quiz batches 10 topics/call with per-topic
-  fallback (`_PARALLEL_CALLS=5`); touched-topic question deletion uses
+  notes batches 4 topics/call, `_PARALLEL_NOTES=50` calls at a time (workers
+  only call the model; all database access stays on the stage thread); quiz
+  batches 10 topics/call with per-topic fallback (`_PARALLEL_CALLS=50`); both
+  stages use `run_ordered_parallel` and quiz's per-topic fallback uses the same
+  helper, so batches may complete out of order but notes/questions,
+  pending-work clearing, and progress commit strictly in original
+  topic/batch sequence; touched-topic
+  question deletion uses
   `delete_for_topic(..., preserve_manual=True)`; `_generate_notes` loads
   `NotesRepository.manual_topic_ids(course_id)` and skips manually edited topics
   (`edited_at` set) before computing excerpts or calling the LLM, logging the
@@ -1166,9 +1179,11 @@ otherwise). Local Parakeet needs no API key.
   ids via `question_ids`), Review answers/Show questions to review toggle (hidden
   when every question is correct), Practice
   again, Course notes. `Questions to review` lists incorrect/skipped first by
-  default (all answers when full review toggled), each as a native `<details>`
-  with number, prompt, status, expanded on demand showing topic title,
-  options/ShortAnswerDiff (diff only for wrong non-skipped short answers),
+  default (all answers when full review toggled) in the API-provided session
+  question order, keeping each question's API `options` order (which replays
+  the session's shuffled quiz order) in the expanded view; each as a native
+  `<details>` with number, prompt, status, expanded on demand showing topic
+  title, options/ShortAnswerDiff (diff only for wrong non-skipped short answers),
   correct-answer line for non-correct, static
   explanation, request-style buttons (Explain simply, Give an example, Why was I
   wrong?/Step by step - `why_wrong` omitted for correct answers - results cached
@@ -2338,7 +2353,11 @@ token. `run_forever` polls every 0.5 s, optionally exits after
   combined chunks that each fit; oversized single lessons go through the
   per-lesson fallback where `_split_content` splits newline-separated or
   newline-free paragraphs (word/char slicing) under `_MAX_CONTENT_CHARS=300_000`.
-  Failed combined chunk falls back to per-lesson calls; a failed lesson call logs
+  Combined chunks, oversized lessons, and isolated chunks run in parallel via
+  `run_ordered_parallel` (bounded by `_PARALLEL_EXTRACT=50`), with indexed
+  results committed in original chunk order so out-of-order completions never
+  reorder topics/fallbacks/progress. Failed combined chunk falls back to
+  per-lesson calls; a failed lesson call logs
   and contributes no topics; empty
   text (<40 chars) skipped. `ConfigError` and `BuildCancelled` are never swallowed.
   When `_MAX_DEAD_CALLS=2` lesson calls fail before anything was extracted, or every
@@ -2491,8 +2510,11 @@ token. `run_forever` polls every 0.5 s, optionally exits after
   `_NOTES_BATCH_TOPICS=4` topics into one `notes_batch_messages` call
   (`BatchNotesSchema`, aliases notes/items/topics, item `topic_id` aliases
   topic_id/topic/key/id; aliases T1.. echoed); missing items/whole-chunk failure
-  fall back per topic (`generate_note`). Build only schedules topics touched,
-  missing notes, or notes with older `prompt_version`, and with subtopics.
+  fall back per topic (`generate_note`). Batches run concurrently through
+  `run_ordered_parallel` (`_PARALLEL_NOTES=MAX_PARALLEL_HTTP_CALLS=50`) and
+  commit note upserts/progress in original topic-batch order. Build only
+  schedules topics touched, missing notes, or notes with older
+  `prompt_version`, and with subtopics.
 - Diagram validation (`notes/diagrams.py`): structural only — non-empty, no
   ` ``` ` fence breakout, first non-empty line starts with a known type
   (`flowchart`, `graph`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`,
@@ -2576,8 +2598,10 @@ token. `run_forever` polls every 0.5 s, optionally exits after
 - Batch: `generate_questions_batch` packs up to `_BATCH_TOPICS=10` topics per
   call (`BatchQuizSchema` topics/items/results, item topic_id aliases, aliases
   T1..); missing topic or whole-chunk failure falls back per-topic
-  `generate_questions` via `ThreadPoolExecutor(max_workers=5)` on main thread
-  writes sequential. New questions for a touched topic first go through
+  `generate_questions` via `run_ordered_parallel` (bounded by
+  `_PARALLEL_CALLS=50`); batched calls also run concurrently, and all
+  dedupe/delete/insert/progress writes stay sequential on the stage thread in
+  original batch/topic order. New questions for a touched topic first go through
   `dedupe_against_bank` against the bank without the rows being replaced
   (`QuestionRepository.replaceable_ids`). If none are left, the old questions stay.
   Otherwise `delete_for_topic(topic_id, preserve_manual=True)` removes the old rows
@@ -2742,11 +2766,17 @@ sessions.create(json.dumps(scope_json), seed, picked_ids, orders,
   alter frozen snapshots (`_grade_stored_session` returns snapshot rows; only
   legacy submitted rows without a snapshot re-grade stored answers against
   current bank questions). First submit persists `newly_mastered_topic_ids` into
-  `quiz_sessions.newly_mastered_topic_ids_json` (migration 027). GET
-  `/api/sessions/{id}/results` returns frozen results plus persisted
-  `newly_mastered_topic_ids` (legacy rows with NULL/absent value read as `[]`).
-  Resubmission returns stored results with `newly_mastered_topic_ids: []` without
-  clearing the persisted ids.
+  `quiz_sessions.newly_mastered_topic_ids_json` (migration 027).
+  `_serialize_results(results, session)` orders entries by
+  `session.question_ids` and applies each question's stored
+  `session.option_orders` permutation to its `options` list at response time,
+  so both POST and GET review responses replay the exact question sequence and
+  option order the learner saw during the quiz without mutating the canonical
+  `results_json` snapshot. GET `/api/sessions/{id}/results` returns those
+  ordered frozen results plus persisted `newly_mastered_topic_ids` (legacy rows
+  with NULL/absent value read as `[]`). Resubmission returns stored results in
+  session order with `newly_mastered_topic_ids: []` without clearing the
+  persisted ids.
 - **Scope classification & honest stats** (`web/progress.py::classify_session_scope`):
   a session's parsed `scope_json` is classified using `valid_question_ids`
   (session question ids, or snapshot ids when present), `question_count`, and
@@ -3968,8 +3998,9 @@ webui/src/
   remapping (older backups without newly-mastered ids import with `[]`).
   `test_session_runtime_v2.py` covers concurrent submit stats-once, immutable
   snapshots across edit/delete, server timer draft lock and late-draft grading,
-  shuffle flags, unassigned/explicit topic scope, interaction timestamps, and
-  exact backup timestamps/snapshots; `test_topic_merge_v2.py` covers preview
+  shuffle flags, review replay of session question/option order,
+  unassigned/explicit topic scope, interaction timestamps, and exact backup
+  timestamps/snapshots; `test_topic_merge_v2.py` covers preview
   contract, combine/keep modes, atomic rollback, snapshot undo, and
   delete-question `affected_sessions`; `test_duplicates_coverage_v2.py` covers
   Unicode/C++/C# normalization, note-content reasons, conservative cluster
@@ -3978,7 +4009,11 @@ webui/src/
   open targets, and safe logs/media/artifacts cleanup; `test_build.py` covers
   60-page PDF -> 50+10 page extraction chunks, prompt-size cap on each chunk,
   newline-free text/long media splitting under the content cap, full PDF chunk
-  context (>6000 chars) for notes/quizzes, and full video transcript context.
+  context (>6000 chars) for notes/quizzes, and full video transcript context;
+  `test_parallel_build_order.py` covers out-of-order completion with ordered
+  extraction/notes/quiz commits and progress, `test_parallel_notes.py` covers
+  the 50-call note cap/cancellation, and `tests/unit/test_courses_parallel.py`
+  covers ordered delivery and error propagation in `run_ordered_parallel`.
 - `tests/integration/test_progress_scopes.py` covers `classify_session_scope`
   rules (including persisted-kind precedence); a single-topic quiz updating only
   its topic's `topic_quiz_*` and mastery while `full_quiz_best_score` stays

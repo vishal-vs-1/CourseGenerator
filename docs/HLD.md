@@ -56,8 +56,10 @@ A personal tool that assembles a **study course** from one or more sources and p
   expiry (`{ok, locked}`) and a late submit grades the persisted draft; first
   submit is atomic/idempotent so concurrent submits count stats once. Submitted
   sessions store an immutable results snapshot and GET results replays persisted
-  first-submit mastery transitions; results show Correct/Incorrect/Skipped,
-  incorrect/skipped-first review with explanations expanded on demand (and the
+  first-submit mastery transitions; review responses repeat the session's
+  question sequence and shuffled option order so answers stay in place; results
+  show Correct/Incorrect/Skipped, incorrect/skipped-first review with
+  explanations expanded on demand (and the
   review toggle hidden when all are correct), `why_wrong` omitted for correct
   answers, a typed-answer diff only for wrong short answers, Retry incorrect &
   skipped, and a restrained inline notice only for topics that genuinely entered
@@ -401,14 +403,18 @@ exists is absorbed as new subtopics of that course topic (existing subtopics
 keep their coverage, duplicates merge), while a genuinely new subject becomes a
 new course topic. Touched topics regenerate their notes and quiz from the
 combined old + new evidence (previous notes/questions are handed to the model
-to revise and extend). Notes and quiz for
-one build run concurrently; the whole build runs on a background thread (one build
-per course, builds serialized across courses for SQLite single-writer politeness).
-Each build gets its own `CourseBuilder` and LLM adapter plus a thread-local run
-context, so per-build model/thinking overrides never leak into live requests
-(`/explain`, `/ask`) and concurrent builder calls cannot clobber progress/cancel
-callbacks; notes/quiz runtimes share that context so a failure in one sets a
-local cancel event and stops the sibling at its next checkpoint. The build is
+to revise and extend). Extraction chunks, note batches, and quiz batches are
+blocking HTTP calls and run concurrently up to 50 workers per stage; results are
+applied in original sequence order (a fast later chunk/batch is buffered until
+earlier ones commit) so topics, notes, questions, progress, and fallbacks remain
+deterministic. Notes and quiz for one build run concurrently; the whole build
+runs on a background thread (one build per course, builds serialized across
+courses for SQLite single-writer politeness). Each build gets its own
+`CourseBuilder` and LLM adapter plus a thread-local run context, so per-build
+model/thinking overrides never leak into live requests (`/explain`, `/ask`) and
+concurrent builder calls cannot clobber progress/cancel callbacks; notes/quiz
+runtimes share that context so a failure in one sets a local cancel event and
+stops the sibling at its next checkpoint. The build is
 idempotent for untouched topics: they keep existing notes and questions unless
 missing or prompt-version outdated. Manual curation is preserved: `notes.edited_at`
 notes are excluded before note-generation LLM calls and skipped by generated
@@ -559,7 +565,7 @@ flowchart LR
     ML --> P
     P --> DB
     P -. "ASR/OCR serialized" .-> L["shared ml_lock"]
-    BUILD["Build threads (one per course;<br/>execution serialized; per-run builder + LLM)"] --> LLM["Gateway HTTP calls<br/>notes/quiz stages run concurrently"]
+    BUILD["Build threads (one per course;<br/>execution serialized; per-run builder + LLM)"] --> LLM["Gateway HTTP calls<br/>chunks/notes/quiz parallel (cap 50,<br/>ordered commits); notes+quiz overlap"]
     BUILD --> RUNS[("build_runs")]
     P --> EV["EventBroker"]
     BUILD --> EV
@@ -587,11 +593,13 @@ Invariants:
   against the persisted gateway catalog) and rejects blank or unlisted requests
   instead of falling back to the saved default.
 - Merge, notes, and quiz are LLM-bound. Notes and quiz stages for one build run
-  in parallel (2 worker threads); batched quiz/notes fallback uses bounded
-  concurrency (quiz per-topic fallback pool of 5; notes/quiz batch sizes 4/10).
-  If either sibling raises, a shared per-run cancel event stops the other at its
-  next checkpoint and frees the stage promptly. Batched builds (`build_in_batches`)
-  report batch-scaled progress with `Batch i/N:` messages.
+  in parallel (2 worker threads); extraction chunks, note batches, and quiz
+  batches/fallback calls use blocking HTTP calls on bounded worker pools
+  (`MAX_PARALLEL_HTTP_CALLS=50` per stage) with indexed, order-preserving
+  commits (notes/quiz batch sizes 4/10). If either sibling raises, a shared
+  per-run cancel event stops the other at its next checkpoint and frees the
+  stage promptly. Batched builds (`build_in_batches`) report batch-scaled
+  progress with `Batch i/N:` messages.
 - Background builds own a dedicated `CourseBuilder` + `LLMPort` (`_new_llm`) and
   a thread-local progress/cancel context; live handlers keep using
   `runtime_llm` built from saved/default settings only. Builds remain globally
@@ -1018,6 +1026,8 @@ Invariants:
 | 71 | Minimal LRU Continue slider: `ContinueCard` renders one active slide at a time with prev/next buttons and dots; slides sort by move-to-front LRU (`cg-continue-lru`, no duplicates/stacking) from clicked targets, then newest `lastActiveAt` (local last-visited epoch or session `last_interacted_at`/`created_at`). Clicking a resume link moves that target to the LRU front so it appears first next visit |
 | 72 | Prompt-guided topic regeneration + single previous version: `POST .../regenerate?preview=true` requires non-blank `{instruction}` (max 2000 chars) appended to the versioned notes prompt; the Regenerate tab requires the field (no guidance paragraph or optional label) and disables preview until filled; preview stays non-mutating. Accepting snapshots the current note+question rows into `topic_previous_versions` (migration `030`, one row per topic) before replacing; `GET .../regenerate/previous` reports availability and `POST .../regenerate/redo` atomically swaps current and stored previous versions (only current + last kept, toggleable) |
 | 73 | Long-book topic extraction fix: books/text are grouped into bounded ~50-page / ~80k-character chunks isolated per extraction call (`_source_text_blocks`), preserving page boundaries and yielding many topics instead of collapsing the whole PDF into one 1–3-topic call; first-build same-title extracted topics are grouped and regenerated from old + new subtopics so cross-chunk duplicate names do not create duplicate topics; `_split_content` now splits newline-free paragraphs and long media by words/chars under the cap; normal videos under the cap keep existing batched behavior |
+| 74 | Review ordering fix: `web/routers/sessions.py::_serialize_results` orders result entries by the session's frozen `question_ids` and applies each question's stored `option_orders` permutation to its returned `options` list for both POST submit and GET results, so the review page replays the same question sequence and shuffled option positions as the quiz while persisted canonical snapshots remain immutable. |
+| 75 | Ordered parallel build calls: `courses/parallel.py::run_ordered_parallel` caps blocking HTTP worker pools at `MAX_PARALLEL_HTTP_CALLS=50` (`_PARALLEL_EXTRACT`/`_PARALLEL_NOTES`/`_PARALLEL_CALLS`) and delivers results by original index; extraction chunks/lessons, note batches, and quiz batches/fallback calls overlap while parsing, DB writes, pending-work clearing, fallbacks, and progress commit strictly in chunk/topic order so fast later work waits for earlier work. Extraction wraps worker tasks with the builder run context and locks the shared reference cache. |
 
 ## 14. Open questions
 

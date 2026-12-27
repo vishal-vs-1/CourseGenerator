@@ -70,23 +70,25 @@ def _course_with_topics(db: Database, count: int) -> str:
 
 
 def test_note_batches_run_at_the_same_time(db: Database) -> None:
-    """Twelve topics need three batches; they overlap, never more than three."""
+    """Twelve topics need three batches; all three overlap."""
     llm = SlowNotesLLM()
 
     report = make_builder(db, llm).regenerate(_course_with_topics(db, 12))
 
     assert report.notes == 12
     assert llm.batches == 3
-    assert 2 <= llm.most <= 3
+    assert llm.most == 3
 
 
 def test_cancel_drops_batches_that_have_not_started(db: Database) -> None:
-    """Cancelling during the first round never starts the remaining batches."""
+    """Cancelling during the first wave caps in-flight work at 50 and drops the rest."""
     llm = SlowNotesLLM()
 
     with pytest.raises(BuildCancelled):
         make_builder(db, llm).regenerate(
-            _course_with_topics(db, 40), cancelled=lambda: llm.batches > 0
+            _course_with_topics(db, 220), cancelled=lambda: llm.batches > 0
         )
 
-    assert llm.batches < 10
+    # 220 topics => 55 batches; the cap allows 50 to start, 5 stay queued.
+    assert llm.most <= 50
+    assert llm.batches < 55

@@ -174,7 +174,8 @@ def test_edit_options_and_answer_keeps_open_session_and_original_grading(
     assert graded.status_code == 200, graded.text
     result = graded.json()["results"][0]
     assert result["correct"] is True
-    assert result["question"]["options"] == ["a", "b", "c"]
+    # Review repeats the session's shuffled option order, not canonical bank order.
+    assert result["question"]["options"] == item["options"]
     assert result["question"]["answer"] == "a"
 
 
@@ -367,6 +368,56 @@ def test_session_shuffle_flags_control_question_and_option_order(
     )
     full_body = client.get(f"/api/sessions/{full}").json()
     assert {item["question"]["id"] for item in full_body["items"]} == set(qids)
+
+
+def test_results_replay_session_question_and_option_order(client: TestClient) -> None:
+    """Review returns the same question order and options the session showed."""
+    course_id = make_course(client)
+    topic_id = add_topic(client, course_id)
+    add_questions(client, course_id, topic_id, 3)
+    session_id = create_session(
+        client,
+        course_id,
+        {"shuffle_questions": False, "shuffle_answers": True},
+    )
+    db = client.app.state.db
+    initial_items = client.get(f"/api/sessions/{session_id}").json()["items"]
+    question_ids = [item["question"]["id"] for item in initial_items]
+    assert len(question_ids) == 3
+    orders = {qid: [2, 0, 1] for qid in question_ids}
+    db.execute(
+        "UPDATE quiz_sessions SET option_orders_json = ? WHERE id = ?",
+        (json.dumps(orders), session_id),
+    )
+
+    review_source = client.get(f"/api/sessions/{session_id}").json()["items"]
+    assert [item["question"]["id"] for item in review_source] == question_ids
+    assert all(item["options"] == ["c", "a", "b"] for item in review_source)
+
+    answers = {qid: "a" for qid in question_ids}
+    submitted = client.post(f"/api/sessions/{session_id}/results", json={"answers": answers})
+    assert submitted.status_code == 200
+    submitted_results = submitted.json()["results"]
+    assert [item["question"]["id"] for item in submitted_results] == question_ids
+    for item in submitted_results:
+        assert item["question"]["options"] == ["c", "a", "b"]
+        assert item["question"]["answer"] == "a"
+        assert item["correct"] is True
+
+    fetched = client.get(f"/api/sessions/{session_id}/results")
+    assert fetched.status_code == 200
+    assert fetched.json()["results"] == submitted_results
+
+    # An older stored snapshot whose entries are out of order still reviews in
+    # the session's frozen question sequence.
+    stored = db.query_one("SELECT results_json FROM quiz_sessions WHERE id = ?", (session_id,))
+    reversed_results = list(reversed(json.loads(stored["results_json"])))
+    db.execute(
+        "UPDATE quiz_sessions SET results_json = ? WHERE id = ?",
+        (json.dumps(reversed_results), session_id),
+    )
+    reordered = client.get(f"/api/sessions/{session_id}/results").json()["results"]
+    assert [item["question"]["id"] for item in reordered] == question_ids
 
 
 def test_topic_scope_handles_unassigned_and_preserves_single_topic(

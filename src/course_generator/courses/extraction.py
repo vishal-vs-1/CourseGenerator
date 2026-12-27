@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from collections.abc import Callable, Sequence
+from typing import Any
 
 from ..domain.enums import SegmentKind, SourceKind
 from ..domain.errors import BuildCancelled, ConfigError, PermanentError
@@ -37,6 +39,7 @@ from .merger import (
     ExtractedSubtopic,
     ExtractedTopic,
 )
+from .parallel import MAX_PARALLEL_HTTP_CALLS, run_ordered_parallel
 
 logger = logging.getLogger(__name__)
 # Lesson calls that may fail in a row, with nothing extracted yet, before the
@@ -101,6 +104,8 @@ _MAX_BOOK_PAGES_PER_CHUNK = 50
 _MAX_BOOK_CHUNK_CHARS = 80_000
 # Model-requested web lookups resolved in one follow-up extraction call.
 _MAX_RESEARCH_TERMS = 3
+# Isolated chunks/lessons whose extraction calls may run concurrently.
+_PARALLEL_EXTRACT = MAX_PARALLEL_HTTP_CALLS
 
 
 def _meaningful_subject(title: str) -> str:
@@ -185,6 +190,7 @@ class LessonExtractor:
         emit: Callable[[str, int, int, str], None] | None = None,
         report_failure: Callable[[str], None] | None = None,
         reference_cache: dict[str, str] | None = None,
+        wrap_task: Callable[[Callable[[], Any]], Callable[[], Any]] | None = None,
     ) -> None:
         """Bind extraction dependencies and progress/cancel hooks.
 
@@ -200,6 +206,8 @@ class LessonExtractor:
             report_failure: Called with a source id when its lesson extraction
                 fails and is skipped, so callers can report failed item counts.
             reference_cache: Shared cache of web subject references.
+            wrap_task: Optional task wrapper used to propagate the caller's
+                build context into extraction worker threads.
         """
         self._topics = topics
         self._llm = llm
@@ -210,11 +218,14 @@ class LessonExtractor:
         self._check_cancelled = check_cancelled or _noop_check_cancelled
         self._emit = emit or _noop_emit
         self._report_failure = report_failure or _noop_report_failure
+        self._wrap_task = wrap_task or (lambda task: task)
         # Web subject reference is cached per extractor/builder instance so
-        # batches do not re-query the same subject.
+        # batches do not re-query the same subject; extraction workers may
+        # read/write it concurrently.
         self._reference_cache: dict[str, str] = (
             reference_cache if reference_cache is not None else {}
         )
+        self._reference_lock = threading.Lock()
         # Sources extracted in memory whose topics are not merged yet.
         self._unsaved_source_ids: list[str] = []
 
@@ -526,8 +537,9 @@ class LessonExtractor:
         if self._researcher is None:
             return ""
         cache_key = subject or "__content__"
-        if cache_key in self._reference_cache:
-            return self._reference_cache[cache_key]
+        with self._reference_lock:
+            if cache_key in self._reference_cache:
+                return self._reference_cache[cache_key]
         try:
             reference = self._researcher.reference(subject, context)
         except Exception:  # web lookup is optional, never fatal
@@ -535,7 +547,8 @@ class LessonExtractor:
                 "web reference lookup failed for %r", subject or "(content)", exc_info=True
             )
             reference = ""
-        self._reference_cache[cache_key] = reference
+        with self._reference_lock:
+            self._reference_cache[cache_key] = reference
         return reference
 
     def _lookup_terms(self, terms: Sequence[str], *, max_terms: int | None = None) -> str:
@@ -714,19 +727,24 @@ class LessonExtractor:
         max_batch_chars: int | None = None,
         max_content_chars: int | None = None,
         max_research_terms: int | None = None,
+        max_parallel: int | None = None,
     ) -> list[ExtractedTopic]:
-        """Extract topics for a whole batch in ONE combined call.
+        """Extract topics from every chunk, committing in dispatch order.
 
         Lessons go out numbered (``1. ...``, ``2. ...``; whole content, no
         timestamps or ids) and the model returns the batch's major canonical
         curriculum topics with at most three major subtopics each; each
         subtopic echoes its lesson number in ``source`` and the app maps
-        numbers back to sources here. If the combined call fails validation,
-        each lesson in the batch is retried with its own call. Extracted
-        topics are ephemeral — returned to the merge step in memory, never
-        persisted. Sources that were already extracted are skipped whatever
-        prompt version wrote them. Optional cap overrides let the builder pass
-        its module constants (keeping them patchable).
+        numbers back to sources here. Combined calls, oversized lessons, and
+        isolated book/media chunks run concurrently; parsed topics, fallback
+        decisions, source markers, and progress are applied strictly in the
+        original chunk sequence so a fast later chunk waits for earlier ones.
+        If a combined call fails validation, each lesson in that batch is
+        retried with its own call. Extracted topics are ephemeral — returned
+        to the merge step in memory, never persisted. Sources that were
+        already extracted are skipped whatever prompt version wrote them.
+        Optional cap overrides let the builder pass its module constants
+        (keeping them patchable).
         """
         if self._segments is None:
             return []
@@ -735,6 +753,7 @@ class LessonExtractor:
         batch_cap = _MAX_BATCH_CHARS if max_batch_chars is None else max_batch_chars
         content_cap = _MAX_CONTENT_CHARS if max_content_chars is None else max_content_chars
         research_cap = _MAX_RESEARCH_TERMS if max_research_terms is None else max_research_terms
+        parallel_cap = _PARALLEL_EXTRACT if max_parallel is None else max_parallel
         subject = self._subject(course_id)
         extracted_source_ids: set[str] = set()
         # A marker from any prompt version counts: re-extracting would replace
@@ -837,7 +856,59 @@ class LessonExtractor:
 
             return build
 
-        total_units = max(1, len(chunks) + len(oversized) + len(separate))
+        def batch_task(chunk: list[tuple[str, str]]) -> Callable[[], Any]:
+            """Bind one combined extraction chunk to a worker-thread task."""
+
+            def run() -> tuple[ContentTopicsSchema | None, Exception | None]:
+                try:
+                    return (
+                        self._complete_extraction(
+                            batch_builder([text for _sid, text in chunk]),
+                            subject,
+                            " ".join(text for _sid, text in chunk),
+                            max_research_terms=research_cap,
+                        ),
+                        None,
+                    )
+                except (ConfigError, BuildCancelled):
+                    raise
+                except Exception as exc:  # caller falls back per lesson in order
+                    return None, exc
+
+            return self._wrap_task(run)
+
+        def lesson_task(source_id: str, text: str) -> Callable[[], Any]:
+            """Bind one per-lesson extraction call to a worker-thread task."""
+
+            def run() -> tuple[list[ExtractedTopic] | None, Exception | None]:
+                try:
+                    return (
+                        self._extract_one_lesson(
+                            source_id,
+                            text,
+                            subject=subject,
+                            max_content_chars=content_cap,
+                            max_research_terms=research_cap,
+                        ),
+                        None,
+                    )
+                except (ConfigError, BuildCancelled):
+                    raise
+                except Exception as exc:
+                    return None, exc
+
+            return self._wrap_task(run)
+
+        units: list[tuple[str, Any]] = []
+        tasks: list[Callable[[], Any]] = []
+        for chunk in chunks:
+            units.append(("batch", chunk))
+            tasks.append(batch_task(chunk))
+        for source_id, text in (*oversized, *separate):
+            units.append(("lesson", (source_id, text)))
+            tasks.append(lesson_task(source_id, text))
+
+        total_units = max(1, len(units))
         unit_done = 0
         self._emit(
             "extract",
@@ -845,28 +916,53 @@ class LessonExtractor:
             total_units,
             f"Extracting topics from {lesson_count} lesson(s)",
         )
-        for chunk in chunks:
+
+        def commit_unit(index: int, outcome: Any) -> None:
+            """Apply one completed unit in the original dispatch sequence."""
+            nonlocal unit_done
             self._check_cancelled()
-            try:
-                result = self._complete_extraction(
-                    batch_builder([text for _sid, text in chunk]),
-                    subject,
-                    " ".join(text for _sid, text in chunk),
-                    max_research_terms=research_cap,
-                )
-                batch_topics = self._parse_extracted(result, chunk, default_source=None)
-            except (ConfigError, BuildCancelled):
-                raise
-            except Exception:  # this chunk falls back to per-lesson calls
-                logger.warning("batched extraction failed; falling back per lesson", exc_info=True)
-                batch_topics = []
-            self._check_cancelled()
-            if batch_topics:
-                extracted.extend(batch_topics)
-                self._unsaved_source_ids.extend(source_id for source_id, _text in chunk)
+            kind, payload = units[index]
+            if kind == "batch":
+                chunk: list[tuple[str, str]] = payload
+                result, error = outcome
+                batch_topics: list[ExtractedTopic] = []
+                if error is not None:
+                    logger.warning(
+                        "batched extraction failed; falling back per lesson",
+                        exc_info=(type(error), error, error.__traceback__),
+                    )
+                else:
+                    try:
+                        batch_topics = self._parse_extracted(result, chunk, default_source=None)
+                    except Exception:  # parse failure also falls back per lesson
+                        logger.warning(
+                            "batched extraction failed; falling back per lesson",
+                            exc_info=True,
+                        )
+                self._check_cancelled()
+                if batch_topics:
+                    extracted.extend(batch_topics)
+                    self._unsaved_source_ids.extend(source_id for source_id, _text in chunk)
+                else:
+                    for source_id, text in chunk:
+                        self._check_cancelled()
+                        extract_lesson(source_id, text)
             else:
-                for source_id, text in chunk:
-                    extract_lesson(source_id, text)
+                source_id, text = payload
+                _topics, error = outcome
+                if error is not None:
+                    failures.append(error)
+                    self._report_failure(source_id)
+                    if len(failures) >= _MAX_DEAD_CALLS and not extracted:
+                        raise PermanentError(f"topic extraction keeps failing: {error}") from error
+                    logger.error(
+                        "topic extraction failed for %s; it contributes no topics",
+                        source_id,
+                        exc_info=(type(error), error, error.__traceback__),
+                    )
+                else:
+                    extracted.extend(_topics or [])
+                    self._unsaved_source_ids.append(source_id)
             unit_done += 1
             self._emit(
                 "extract",
@@ -874,16 +970,8 @@ class LessonExtractor:
                 total_units,
                 f"Extracting topics ({unit_done}/{total_units})",
             )
-        for source_id, text in (*oversized, *separate):
-            self._check_cancelled()
-            extract_lesson(source_id, text)
-            unit_done += 1
-            self._emit(
-                "extract",
-                unit_done,
-                total_units,
-                f"Extracting topics ({unit_done}/{total_units})",
-            )
+
+        run_ordered_parallel(tasks, max_workers=parallel_cap, on_result=commit_unit)
         if failures and not extracted:
             # Reporting "0 topics" as a finished build hides the real problem.
             raise PermanentError(

@@ -284,10 +284,10 @@ def test_long_pdf_is_chunked_into_multiple_extraction_calls(db: Database) -> Non
 
     assert len(llm.extraction_prompts) == 2
     assert all(len(prompt) < 20_000 for prompt in llm.extraction_prompts)
-    assert "page 1 " in llm.extraction_prompts[0]
-    assert "page 50 " in llm.extraction_prompts[0]
-    assert "page 51 " in llm.extraction_prompts[1]
-    assert "page 60 " in llm.extraction_prompts[1]
+    first_chunk = next(prompt for prompt in llm.extraction_prompts if "page 1 " in prompt)
+    second_chunk = next(prompt for prompt in llm.extraction_prompts if "page 51 " in prompt)
+    assert "page 50 " in first_chunk and "page 51 " not in first_chunk
+    assert "page 60 " in second_chunk and "page 1 " not in second_chunk
     # Both chunks return the same two titles; they fold into one topic per name.
     topics = TopicRepository(db).course_topics(course.id)
     assert report.topics == 2

@@ -237,6 +237,41 @@ describe("ResultsPage", () => {
     expect(document.querySelector(".cg-confetti-layer")).toBeNull();
   });
 
+  it("renders review questions and options in the session order supplied by the API", async () => {
+    vi.mocked(api.getResults).mockResolvedValue({
+      results: [
+        makeResult("qB", "Option B", false, {
+          options: ["Option C", "Option A", "Option B"],
+        }),
+        makeResult("qA", "Option C", true, {
+          options: ["Option B", "Option C", "Option A"],
+          answer: "Option C",
+        }),
+      ],
+      submitted: true,
+    });
+    renderResults();
+    await screen.findByText("1 / 2 correct");
+    expect(screen.getByText("Prompt qB")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Review answers (2)" }));
+    expect(screen.getAllByText(/^Prompt q/).map((node) => node.textContent)).toEqual([
+      "Prompt qB",
+      "Prompt qA",
+    ]);
+
+    fireEvent.click(screen.getByText("Prompt qB"));
+    const question = screen.getByText("Prompt qB").closest("details") as HTMLElement;
+    const rows = within(question).getAllByRole("listitem");
+    expect(rows.map((item) => item.querySelector("span")?.textContent)).toEqual([
+      "Option C",
+      "Option A",
+      "Option B",
+    ]);
+    expect(rows[1]).toHaveClass("bg-greenbg");
+    expect(rows[2]).toHaveClass("bg-rosebg");
+  });
+
   it("shows the all-correct clean-sweep summary without a Retry action or review toggle", async () => {
     vi.mocked(api.getResults).mockResolvedValue({
       results: [makeResult("q1", "Option A", true)],

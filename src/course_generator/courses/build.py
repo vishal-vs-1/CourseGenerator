@@ -32,11 +32,11 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from concurrent.futures import FIRST_EXCEPTION, Future, ThreadPoolExecutor, as_completed, wait
+from concurrent.futures import FIRST_EXCEPTION, Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from itertools import batched
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 from ..domain.enums import QuestionOrigin
 from ..domain.errors import BuildCancelled, ConfigError
@@ -85,8 +85,10 @@ from .merger import (
     merge_extracted_topics,
 )
 from .outline import order_topics
+from .parallel import MAX_PARALLEL_HTTP_CALLS, run_ordered_parallel
 
 logger = logging.getLogger(__name__)
+T = TypeVar("T")
 BuildProgressCallback = Callable[[str, int, int, str], None]
 # Optional hook on a progress callable: cumulative unique failed/skipped items.
 CountsCallback = Callable[[int, int], None]
@@ -98,14 +100,13 @@ _BATCH_TOPICS = 10
 _NOTES_BATCH_TOPICS = 4
 # Keep full-text note/quiz batches within a safe combined context budget.
 _MAX_BATCH_EXCERPT_CHARS = 240_000
-# Concurrent per-topic quiz calls on the fallback path: the gateway is the
-# bottleneck (one ~20s call per topic, sequentially, was the slowest stage
-# measured). Bounded so a fallback chunk cannot flood the gateway; writes
-# stay sequential on the main thread.
-_PARALLEL_CALLS = 5
-# Note batches written at the same time. Notes are the longest answers of a
-# build, so this is the largest saving; more would hit provider rate limits.
-_PARALLEL_NOTES = 3
+# Concurrent build HTTP calls per stage. LLM calls are blocking network I/O
+# (threads release the GIL), so a shared cap of 50 overlaps long PDF chunk and
+# topic batches while keeping connection/thread use bounded. Writes, progress,
+# and fallbacks still commit strictly in original sequence on the stage thread.
+_PARALLEL_CALLS = MAX_PARALLEL_HTTP_CALLS
+_PARALLEL_NOTES = MAX_PARALLEL_HTTP_CALLS
+_PARALLEL_EXTRACT = MAX_PARALLEL_HTTP_CALLS
 
 
 def _batch_prepared(
@@ -214,6 +215,7 @@ class CourseBuilder:
             ),
             report_failure=lambda source_id: self._record_items(failed=(f"extract:{source_id}",)),
             reference_cache=self._reference_cache,
+            wrap_task=lambda task: self._bind_context(task),
         )
 
     def _run_context(self) -> _BuildContext | None:
@@ -240,24 +242,31 @@ class CourseBuilder:
         finally:
             self._run_state.context = previous
 
+    def _bind_context(self, fn: Callable[[], T]) -> Callable[[], T]:
+        """Wrap a zero-argument task so it runs with this thread's build context."""
+        context = self._run_context()
+        if context is None:
+            return fn
+
+        def runner() -> T:
+            previous = self._run_context()
+            self._run_state.context = context
+            try:
+                return fn()
+            finally:
+                self._run_state.context = previous
+
+        return runner
+
     def _submit_with_context(
         self,
         pool: ThreadPoolExecutor,
         context: _BuildContext,
-        fn: Callable[..., int],
+        fn: Callable[..., T],
         *args: Any,
-    ) -> Future[int]:
+    ) -> Future[T]:
         """Submit a worker that inherits this run's progress/cancel context."""
-
-        def runner() -> int:
-            previous = self._run_context()
-            self._run_state.context = context
-            try:
-                return fn(*args)
-            finally:
-                self._run_state.context = previous
-
-        return pool.submit(runner)
+        return pool.submit(self._bind_context(lambda: fn(*args)))
 
     def _emit(self, stage: str, completed: int, total: int, message: str) -> None:
         """Report coarse build progress; reporting failures never break a build."""
@@ -681,13 +690,16 @@ class CourseBuilder:
             max_batch_chars=_MAX_BATCH_CHARS,
             max_content_chars=_MAX_CONTENT_CHARS,
             max_research_terms=_MAX_RESEARCH_TERMS,
+            max_parallel=_PARALLEL_EXTRACT,
         )
 
     def _generate_notes(self, course_id: str, touched: set[str]) -> int:
         """Notes for touched topics (and any topic missing/outdated notes).
 
         Notes run in bounded batches (four topics per call because deep notes
-        are output-heavy), ``_PARALLEL_NOTES`` batches at a time. One truncated
+        are output-heavy), up to ``_PARALLEL_NOTES`` calls in flight. Batches
+        may finish out of order, but their notes/progress are committed in
+        original topic-batch sequence on the stage thread. One truncated
         response only costs its chunk, which falls back to per-topic calls.
         Manually edited notes (``edited_at``) are skipped before any model call
         so the build spends no tokens on output that ``NotesRepository.upsert``
@@ -759,33 +771,39 @@ class CourseBuilder:
                 logger.warning("batched notes failed; falling back per topic", exc_info=True)
                 return {}
 
-        with ThreadPoolExecutor(max_workers=_PARALLEL_NOTES) as pool:
-            futures = {pool.submit(_write_batch, items): items for items in batches}
-            try:
-                for future in as_completed(futures):
-                    self._check_cancelled()
-                    built = future.result()
-                    for topic, _excerpts, _existing in futures[future]:
-                        self._check_cancelled()
-                        note = built.get(topic.id)
-                        if note is None:
-                            try:
-                                count += _one(topic)
-                            except (ConfigError, BuildCancelled):
-                                raise
-                            except Exception:
-                                self._record_items(failed=(f"notes:{topic.id}",))
-                                raise
-                        else:
-                            self._notes.upsert(note)
-                            count += 1
-                        self._topics.clear_pending_work(topic.id, "notes")
-                        done += 1
-                    self._emit("notes", done, todo_count, f"Writing notes ({done}/{todo_count})")
-            except BaseException:
-                # Drop batches that have not started; running ones finish.
-                pool.shutdown(wait=False, cancel_futures=True)
-                raise
+        def _batch_task(
+            items: list[tuple[CourseTopic, dict[str, str], Note | None]],
+        ) -> Callable[[], dict[str, Note]]:
+            """Bind one note batch to a context-aware worker task."""
+            return self._bind_context(lambda: _write_batch(items))
+
+        def _commit_batch(index: int, built: dict[str, Note]) -> None:
+            """Write one batch in sequence after every earlier batch is done."""
+            nonlocal count, done
+            self._check_cancelled()
+            for topic, _excerpts, _existing in batches[index]:
+                self._check_cancelled()
+                note = built.get(topic.id)
+                if note is None:
+                    try:
+                        count += _one(topic)
+                    except (ConfigError, BuildCancelled):
+                        raise
+                    except Exception:
+                        self._record_items(failed=(f"notes:{topic.id}",))
+                        raise
+                else:
+                    self._notes.upsert(note)
+                    count += 1
+                self._topics.clear_pending_work(topic.id, "notes")
+                done += 1
+            self._emit("notes", done, todo_count, f"Writing notes ({done}/{todo_count})")
+
+        run_ordered_parallel(
+            [_batch_task(items) for items in batches],
+            max_workers=_PARALLEL_NOTES,
+            on_result=_commit_batch,
+        )
         return count
 
     def _generate_quiz(self, course_id: str, touched: set[str]) -> int:
@@ -794,7 +812,10 @@ class CourseBuilder:
         touched topics have their untouched previous questions replaced after
         the new set validates, because they were generated against the pre-merge
         subtopics; edited, flagged, or answered ones stay. Existing questions
-        are handed to the model to revise.
+        are handed to the model to revise. Batched calls and per-topic fallback
+        calls overlap up to ``_PARALLEL_CALLS`` workers, while finishing
+        (dedupe/delete/insert/progress) commits strictly in batch and topic
+        sequence on the stage thread.
         Untouched topics that already have questions are left alone
         (idempotent rebuilds).
         """
@@ -867,24 +888,50 @@ class CourseBuilder:
         prepared_quiz = [
             (topic, self._topic_excerpts(topic), _existing_for(topic) or None) for topic in todo
         ]
-        for items in _batch_prepared(prepared_quiz, _BATCH_TOPICS, _MAX_BATCH_EXCERPT_CHARS):
+        batches = _batch_prepared(prepared_quiz, _BATCH_TOPICS, _MAX_BATCH_EXCERPT_CHARS)
+
+        def _batch_task(
+            items: list[tuple[CourseTopic, dict[str, str], Sequence[Question] | None]],
+        ) -> Callable[[], dict[str, list[Question]]]:
+            """Bind one quiz batch to a worker task; failures return empty."""
+
+            def run() -> dict[str, list[Question]]:
+                try:
+                    return generate_questions_batch(
+                        course_id, items, self._llm, self._questions_per_topic, origin=origin
+                    )
+                except Exception:  # whole chunk falls back per-topic calls
+                    logger.warning("batched quiz failed; falling back per topic", exc_info=True)
+                    return {}
+
+            return self._bind_context(run)
+
+        def _fallback_task(
+            item: tuple[CourseTopic, dict[str, str], Sequence[Question] | None],
+        ) -> Callable[[], list[Question]]:
+            """Bind one per-topic quiz fallback to a worker task."""
+            return self._bind_context(lambda: _generate_one(item))
+
+        def _commit_batch(index: int, built: dict[str, list[Question]]) -> None:
+            """Finish one quiz batch in sequence after every earlier batch."""
+            nonlocal total, done
+            self._check_cancelled()
+            items = batches[index]
             chunk = [item[0] for item in items]
-            self._check_cancelled()
-            try:
-                built = generate_questions_batch(
-                    course_id, items, self._llm, self._questions_per_topic, origin=origin
-                )
-            except Exception:  # whole chunk falls back per-topic calls
-                logger.warning("batched quiz failed; falling back per topic", exc_info=True)
-                built = {}
-            self._check_cancelled()
             missing = [item for item in items if not built.get(item[0].id)]
             if missing:
-                # Parallel fallback: generation overlaps across workers;
-                # finishes (delete/dedupe/insert) stay sequential below, in
-                # chunk order, so bank state never races.
-                with ThreadPoolExecutor(max_workers=_PARALLEL_CALLS) as pool:
-                    generated = list(pool.map(_generate_one, missing))
+                generated: list[list[Question]] = []
+
+                def _collect(_index: int, questions: list[Question]) -> None:
+                    generated.append(questions)
+
+                # Parallel fallback: generation overlaps across workers; finish
+                # (delete/dedupe/insert) stays sequential below in chunk order.
+                run_ordered_parallel(
+                    [_fallback_task(item) for item in missing],
+                    max_workers=_PARALLEL_CALLS,
+                    on_result=_collect,
+                )
                 for (topic, _excerpts, _existing), questions in zip(
                     missing, generated, strict=True
                 ):
@@ -896,6 +943,12 @@ class CourseBuilder:
                 self._topics.clear_pending_work(topic.id, "quiz")
                 done += 1
             self._emit("quiz", done, todo_count, f"Writing quiz questions ({done}/{todo_count})")
+
+        run_ordered_parallel(
+            [_batch_task(items) for items in batches],
+            max_workers=_PARALLEL_CALLS,
+            on_result=_commit_batch,
+        )
         return total
 
     def preview_topic_regenerate(

@@ -650,7 +650,8 @@ def test_export_import_preserves_results_snapshot_and_navigator_state(
     snapshot = exported.json()
     assert snapshot["format"] == "course-generator-dump/2"
     dumped = {row["id"]: row for row in snapshot["sessions"]}
-    assert dumped[submitted_id]["results"] == before_results["results"]
+    stored_snapshot = SessionRepository(client.app.state.db).get_results_snapshot(submitted_id)
+    assert dumped[submitted_id]["results"] == stored_snapshot
     assert dumped[draft_id]["current_index"] == 1
     assert dumped[draft_id]["flags"] == [q1]
 
@@ -674,6 +675,13 @@ def test_export_import_preserves_results_snapshot_and_navigator_state(
     # Editing the imported question's answer cannot change the imported snapshot.
     assert client.patch(f"/api/questions/{new_q0}", json={"answer": "b"}).status_code == 200
     imported_results = client.get(f"/api/sessions/{new_submitted['id']}/results").json()
+    assert [
+        (item["question"]["prompt"], item["chosen"], item["correct"], item["question"]["options"])
+        for item in imported_results["results"]
+    ] == [
+        (item["question"]["prompt"], item["chosen"], item["correct"], item["question"]["options"])
+        for item in before_results["results"]
+    ]
     imported_by_prompt = {item["question"]["prompt"]: item for item in imported_results["results"]}
     assert imported_by_prompt["Ownership question 0?"]["correct"] is True
     assert imported_by_prompt["Ownership question 0?"]["question"]["answer"] == "a"

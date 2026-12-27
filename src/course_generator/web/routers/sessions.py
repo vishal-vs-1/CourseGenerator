@@ -61,16 +61,43 @@ def _result_question_json(question: Any) -> dict[str, Any]:
     return _question_json(question)
 
 
-def _serialize_results(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Serialize graded result entries for API responses."""
-    return [
-        {
-            "question": _result_question_json(result["question"]),
-            "chosen": str(result["chosen"]),
-            "correct": bool(result["correct"]),
-        }
-        for result in results
-    ]
+def _serialize_results(results: list[dict[str, Any]], session: Any) -> list[dict[str, Any]]:
+    """Serialize results in the session's question and option order.
+
+    Results snapshots keep canonical question payloads for immutability, but
+    review must replay exactly what the learner saw during the quiz: the same
+    question sequence and per-question option permutations stored on the
+    session. Ordering is applied at this boundary without mutating persisted
+    snapshots.
+
+    Args:
+        results: Graded result entries with canonical question payloads.
+        session: Stored practice session holding ``question_ids`` and
+            ``option_orders``.
+
+    Returns:
+        Serialized result entries ordered like ``session.question_ids`` with
+        each question's options in ``session.option_orders`` order.
+    """
+    order_by_id = {str(qid): index for index, qid in enumerate(session.question_ids)}
+    fallback_index = len(order_by_id)
+    entries: list[tuple[str, dict[str, Any]]] = []
+    for result in results:
+        question = _result_question_json(result["question"])
+        qid = str(question.get("id") or "")
+        question["options"] = _ordered_options(question, session.option_orders.get(qid))
+        entries.append(
+            (
+                qid,
+                {
+                    "question": question,
+                    "chosen": str(result["chosen"]),
+                    "correct": bool(result["correct"]),
+                },
+            )
+        )
+    entries.sort(key=lambda entry: order_by_id.get(entry[0], fallback_index))
+    return [entry for _, entry in entries]
 
 
 def _safe_option_order(order: Any, option_count: int) -> list[int]:
@@ -430,9 +457,9 @@ def build_sessions_router(container: AppContainer) -> APIRouter:
         records stats; later submits return the stored grading unchanged (no
         double-counting).
         """
-        _session, results, newly_mastered = _grade_session(container, session_id, body.answers)
+        session, results, newly_mastered = _grade_session(container, session_id, body.answers)
         return {
-            "results": _serialize_results(results),
+            "results": _serialize_results(results, session),
             "newly_mastered_topic_ids": newly_mastered,
         }
 
@@ -441,9 +468,9 @@ def build_sessions_router(container: AppContainer) -> APIRouter:
         """Stored frozen results and persisted mastery notice (empty until submitted)."""
         if not container.sessions.is_submitted(session_id):
             return {"results": [], "submitted": False}
-        _session, graded = _grade_stored_session(container, session_id)
+        session, graded = _grade_stored_session(container, session_id)
         return {
-            "results": _serialize_results(graded),
+            "results": _serialize_results(graded, session),
             "submitted": True,
             "newly_mastered_topic_ids": (
                 container.sessions.get_newly_mastered_topic_ids(session_id)
