@@ -4,18 +4,18 @@ from course_generator.domain.enums import QuestionOrigin, QuestionType
 from course_generator.domain.models import Question
 from course_generator.llm.schemas import QuestionSchema
 from course_generator.notes.diagrams import validate_mermaid
-from course_generator.quiz.generator import to_question
+from course_generator.quiz.generator import balanced_option_order, to_question
 from course_generator.quiz.sampler import make_session, shuffled_options
 from course_generator.selection.parse import parse_selection
 from course_generator.storage.db import Database
 
 
 def _schema(**overrides: object) -> QuestionSchema:
-    """A minimally valid MCQ schema, overridable per test."""
+    """A minimally valid four-option MCQ schema, overridable per test."""
     data: dict[str, object] = {
         "type": "mcq",
         "prompt": "Why?",
-        "options": ["a", "b"],
+        "options": ["a", "b", "c", "d"],
         "answer": "a",
         "explanation": "because",
         "difficulty": 2,
@@ -30,7 +30,7 @@ def test_quiz_questions_never_keep_citations() -> None:
         {
             "type": "mcq",
             "prompt": "Why?",
-            "options": ["a", "b"],
+            "options": ["a", "b", "c", "d"],
             "answer": "a",
             "explanation": "because",
             "source_ref": {"source_id": "src_1", "kind": "youtube_video", "ts": "01:00"},
@@ -42,12 +42,21 @@ def test_quiz_questions_never_keep_citations() -> None:
 
 
 def test_truefalse_is_normalized_to_canonical_options() -> None:
-    item = _schema(type="true/false", options=[], answer="false")
+    item = _schema(
+        type="true/false",
+        options=[],
+        answer="false",
+        accepted_answers=["False", "No"],
+        rubric=["ignored"],
+    )
     question = to_question("c1", "t1", item)
     assert question is not None
     assert question.type is QuestionType.TRUE_FALSE
     assert question.options == ("True", "False")
     assert question.answer == "False"
+    assert question.accepted_answers == ()
+    assert question.rubric == ()
+    assert question.grading == "exact"
 
 
 def test_short_answer_drops_options_and_requires_an_answer() -> None:
@@ -57,11 +66,149 @@ def test_short_answer_drops_options_and_requires_an_answer() -> None:
     assert question.type is QuestionType.SHORT
     assert question.options == ()
     assert question.answer == "gzip"
+    assert question.accepted_answers == ("gzip",)
     assert to_question("c1", "t1", _schema(type="short", options=[], answer="")) is None
 
 
 def test_mcq_with_answer_not_in_options_is_dropped() -> None:
     assert to_question("c1", "t1", _schema(answer="z")) is None
+
+
+def test_mcq_requires_exactly_four_distinct_nonempty_options() -> None:
+    """New deterministic validation rejects 2-3 option, duplicate, or blank MCQs."""
+    assert to_question("c1", "t1", _schema(options=["a", "b"], answer="a")) is None
+    assert to_question("c1", "t1", _schema(options=["a", "b", "c"], answer="a")) is None
+    assert to_question("c1", "t1", _schema(options=["a", "b", "c", "d", "e"], answer="a")) is None
+    assert to_question("c1", "t1", _schema(options=["a", "b", "c", " "], answer="a")) is None
+    assert to_question("c1", "t1", _schema(options=["a", "a", "c", "d"], answer="a")) is None
+    assert to_question("c1", "t1", _schema(options=["a", "A", "c", "d"], answer="a")) is None
+
+
+def test_mcq_option_feedback_and_rotation_keep_answer_attached() -> None:
+    """Option feedback is keyed by option text and survives deterministic rotation."""
+    item = _schema(
+        prompt="Which codec is fastest for tiny payloads?",
+        options=[
+            {"text": "gzip", "feedback": "Correct: low CPU overhead."},
+            {"text": "brotli", "feedback": "Better for large documents."},
+            {"text": "zstd", "feedback": "Good general compromise."},
+            {"text": "bzip2", "feedback": "High compression, slow."},
+        ],
+        answer="gzip",
+        category=" Application ",
+        objective=" Choose the fastest codec. ",
+        section=" Compression tradeoffs ",
+        difficulty=9,
+        accepted_answers=["ignored"],
+        grading="rubric",
+        rubric=["ignored"],
+    )
+    question = to_question("c1", "t1", item)
+
+    assert question is not None
+    assert question.answer == "gzip"
+    assert question.answer in question.options
+    assert set(question.options) == {"gzip", "brotli", "zstd", "bzip2"}
+    assert list(question.options) == balanced_option_order(
+        ["gzip", "brotli", "zstd", "bzip2"], "Which codec is fastest for tiny payloads?"
+    )
+    assert question.option_feedback == {
+        "gzip": "Correct: low CPU overhead.",
+        "brotli": "Better for large documents.",
+        "zstd": "Good general compromise.",
+        "bzip2": "High compression, slow.",
+    }
+    assert question.category == "application"
+    assert question.objective == "Choose the fastest codec."
+    assert question.section == "Compression tradeoffs"
+    assert question.difficulty == 3
+    assert question.accepted_answers == ()
+    assert question.rubric == ()
+    assert question.grading == "exact"
+
+
+def test_mcq_option_rotation_is_deterministic_and_balanced() -> None:
+    """The same prompt rotates identically; different prompts spread the answer."""
+    options = ("alpha", "beta", "gamma", "delta")
+    first = balanced_option_order(options, "Prompt one")
+    again = balanced_option_order(options, "Prompt one")
+    assert first == again
+    assert sorted(first) == sorted(options)
+    positions = set()
+    for index in range(20):
+        rotated = balanced_option_order(options, f"Question {index}?")
+        positions.add(rotated.index("alpha"))
+    assert positions == {0, 1, 2, 3}
+    assert balanced_option_order(("only",), "anything") == ["only"]
+
+
+def test_short_accepted_answers_are_cleaned_deduped_and_fallback_to_answer() -> None:
+    """Short answers keep cleaned alternatives; no alternatives defaults to answer."""
+    item = _schema(
+        type="short",
+        options=[],
+        answer="gzip",
+        accepted_answers=[" GNU zip ", "GNU zip", "gz", ""],
+    )
+    question = to_question("c1", "t1", item)
+    assert question is not None
+    assert question.accepted_answers == ("GNU zip", "gz")
+    assert question.grading == "exact"
+
+    fallback = to_question(
+        "c1", "t1", _schema(type="short", options=[], answer="gzip", accepted_answers=[])
+    )
+    assert fallback is not None
+    assert fallback.accepted_answers == ("gzip",)
+
+
+def test_long_descriptive_short_answer_is_dropped_in_exact_mode() -> None:
+    """Exact short answers must stay objective and concise."""
+    long_answer = "Ownership moves the value and invalidates the original binding every time"
+    assert len(long_answer.split()) > 8
+    item = _schema(type="short", options=[], answer=long_answer)
+    assert to_question("c1", "t1", item) is None
+
+    boundary = "one two three four five six seven eight"
+    item = _schema(type="short", options=[], answer=boundary)
+    question = to_question("c1", "t1", item)
+    assert question is not None
+    assert question.answer == boundary
+
+
+def test_rubric_short_answer_keeps_rubric_and_never_uses_accepted_answers() -> None:
+    """Rubric short answers require criteria and ignore string-match alternatives."""
+    item = _schema(
+        type="short",
+        options=[],
+        answer="A move transfers ownership and makes the old binding unusable.",
+        grading="rubric",
+        rubric=[" Mentions transfer ", "mentions transfer", "Mentions invalidation", ""],
+        accepted_answers=["ignored"],
+    )
+    question = to_question("c1", "t1", item)
+    assert question is not None
+    assert question.grading == "rubric"
+    assert question.rubric == ("Mentions transfer", "Mentions invalidation")
+    assert question.accepted_answers == ()
+    assert question.options == ()
+
+    no_rubric = _schema(
+        type="short", options=[], answer="Model answer", grading="rubric", rubric=[]
+    )
+    assert to_question("c1", "t1", no_rubric) is None
+
+
+def test_category_falls_back_to_understanding_and_metadata_is_trimmed() -> None:
+    """Unknown categories normalize safely; explanation is required."""
+    item = _schema(category="made-up", objective="  obj  ", section="  sec  ")
+    question = to_question("c1", "t1", item)
+    assert question is not None
+    assert question.category == "understanding"
+    assert question.objective == "obj"
+    assert question.section == "sec"
+    assert to_question("c1", "t1", _schema(explanation="   ")) is None
+    assert to_question("c1", "t1", _schema(difficulty=-5)).difficulty == 1  # type: ignore[union-attr]
 
 
 def test_mermaid_validation_rejects_fence_breakout_and_garbage() -> None:

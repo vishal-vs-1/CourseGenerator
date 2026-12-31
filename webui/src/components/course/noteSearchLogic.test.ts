@@ -169,3 +169,107 @@ describe("searchNote", () => {
     expect(searchNote(sparse, "anything")).toEqual([]);
   });
 });
+
+describe("searchNote per-section inline content", () => {
+  it("finds inline examples and subtopic labels and targets their section", () => {
+    const note: Note = {
+      topic_id: "t1",
+      summary: "Summary.",
+      sections: [
+        {
+          subtopic: "Unique subtopic label",
+          heading: "First section",
+          body: "Body text.",
+          examples: [{ title: "Inline counter", body: "A closure increments its captured counter." }],
+        },
+      ],
+      examples: [],
+      key_points: [],
+      diagram: null,
+      prompt_version: "v2",
+    };
+
+    const exampleHit = searchNote(note, "inline counter")[0];
+    expect(exampleHit).toMatchObject({
+      type: "example",
+      sectionIndex: 0,
+      itemIndex: 0,
+      heading: "Inline counter",
+    });
+    expect(noteMatchTargetId(exampleHit)).toBe("note-section-0");
+
+    const subtopicHit = searchNote(note, "unique subtopic")[0];
+    expect(subtopicHit).toMatchObject({ type: "section", sectionIndex: 0 });
+    const captionNote = {
+      ...note,
+      sections: [{ ...note.sections[0], visual_caption: "Unique caption phrase" }],
+    };
+    const captionHit = searchNote(captionNote, "unique caption")[0];
+    expect(captionHit).toMatchObject({ type: "section", sectionIndex: 0 });
+    expect(subtopicHit.snippet).toContain("Unique subtopic label");
+  });
+});
+
+describe("searchNote ordered blocks", () => {
+  const blockNote: Note = {
+    topic_id: "t1",
+    summary: "Summary.",
+    sections: [
+      {
+        heading: "Blocks section",
+        body: "",
+        blocks: [
+          { type: "paragraph", text: "Alpha paragraph content." },
+          { type: "code", language: "python", code: "print('gamma')" },
+          { type: "callout", variant: "tip", title: "Beta title", text: "Beta callout body." },
+          { type: "table", headers: ["Delta header"], rows: [["Epsilon cell"]] },
+          { type: "example", title: "Example heading", text: "Example body needle." },
+          {
+            type: "visual",
+            visual_html: "<div>hidden-markup</div>",
+            visual_caption: "Caption needle.",
+          },
+          { type: "self_check", question: "Question needle?", answer: "Answer needle." },
+        ],
+      },
+    ],
+    examples: [],
+    key_points: [],
+    diagram: null,
+    prompt_version: "v3",
+  };
+
+  it("finds block text, captions, and self-checks as section matches", () => {
+    const cases: [string, string][] = [
+      ["alpha", "Alpha paragraph content."],
+      ["gamma", "print('gamma')"],
+      ["beta callout", "Beta callout body."],
+      ["delta header", "Delta header"],
+      ["epsilon cell", "Epsilon cell"],
+      ["caption needle", "Caption needle."],
+      ["question needle", "Question needle?"],
+      ["answer needle", "Answer needle."],
+    ];
+    for (const [query, expected] of cases) {
+      const matches = searchNote(blockNote, query);
+      expect(matches).toHaveLength(1);
+      expect(matches[0]).toMatchObject({ type: "section", sectionIndex: 0, itemIndex: -1 });
+      expect(matches[0].snippet).toContain(expected);
+      expect(noteMatchTargetId(matches[0])).toBe("note-section-0");
+    }
+  });
+
+  it("returns block examples as example matches and ignores visual HTML markup", () => {
+    const matches = searchNote(blockNote, "example body needle");
+    expect(matches).toHaveLength(1);
+    expect(matches[0]).toMatchObject({
+      type: "example",
+      sectionIndex: 0,
+      itemIndex: 0,
+      heading: "Example heading",
+    });
+    expect(matches[0].snippet).toContain("Example body needle");
+    expect(noteMatchTargetId(matches[0])).toBe("note-section-0");
+    expect(searchNote(blockNote, "hidden-markup")).toEqual([]);
+  });
+});

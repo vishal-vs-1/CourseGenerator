@@ -19,6 +19,12 @@ vi.mock("../../api", () => ({
     setTopicComplete: vi.fn(),
     setTopicRead: vi.fn(),
     listHighlights: vi.fn(),
+    listStickyNotes: vi.fn(),
+    createHighlight: vi.fn(),
+    removeHighlight: vi.fn(),
+    createStickyNote: vi.fn(),
+    updateStickyNote: vi.fn(),
+    deleteStickyNote: vi.fn(),
     getPersonalNote: vi.fn(),
     savePersonalNote: vi.fn(),
     getTopicReferences: vi.fn(),
@@ -135,6 +141,7 @@ beforeEach(() => {
     completed: true,
   });
   vi.mocked(api.listHighlights).mockResolvedValue({ highlights: [] });
+  vi.mocked(api.listStickyNotes).mockResolvedValue({ sticky_notes: [] });
   vi.mocked(api.getPersonalNote).mockResolvedValue({
     topic_id: "t1",
     content: "",
@@ -150,9 +157,119 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("TopicReader notes states", () => {
+  it("paints saved highlight ranges onto the rendered note text", async () => {
+    const registry = new Map<string, unknown>();
+    class FakeHighlight {
+      ranges: Range[];
+      constructor(...ranges: Range[]) {
+        this.ranges = ranges;
+      }
+    }
+    vi.stubGlobal("CSS", { highlights: registry });
+    vi.stubGlobal("Highlight", FakeHighlight);
+    vi.mocked(api.listHighlights).mockResolvedValue({
+      highlights: [
+        {
+          id: "h1",
+          course_id: "course-1",
+          topic_id: "t1",
+          section_index: 0,
+          quote: "Some markdown body text.",
+          color: "yellow",
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+    });
+
+    renderReader(makeProps({ note: makeNote(), notesLoaded: true }));
+
+    await waitFor(() => expect(registry.has("note-highlight-yellow")).toBe(true));
+    const highlight = registry.get("note-highlight-yellow") as FakeHighlight;
+    expect(
+      highlight.ranges.map((range) => range.toString().replace(/\s+/g, " ").trim()),
+    ).toContain("Some markdown body text.");
+  });
+
+  it("renders a sticky note marker at the quote and edits/deletes it inline", async () => {
+    const note = makeNote();
+    const sticky = {
+      id: "sn1",
+      course_id: "course-1",
+      topic_id: "t1",
+      section_index: 0,
+      quote: "Some markdown body text.",
+      note_text: "Initial note",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+    const onHighlightsChanged = vi.fn();
+    vi.mocked(api.listStickyNotes).mockResolvedValue({ sticky_notes: [sticky] });
+    vi.mocked(api.updateStickyNote).mockResolvedValue({
+      sticky_note: { ...sticky, note_text: "Updated note" },
+    });
+    vi.mocked(api.deleteStickyNote).mockResolvedValue({ ok: true });
+
+    renderReader(
+      makeProps({
+        note,
+        notesLoaded: true,
+        onHighlightsChanged,
+      }),
+    );
+
+    const marker = await screen.findByRole("button", { name: /Open sticky note/ });
+    // Bare note glyph in absolute document coords glued to the quote while
+    // scrolling (no surrounding square/background/outline box).
+    expect(marker.className).toContain("sticky-note-marker");
+    expect(marker.className).toContain("h-3");
+    expect(marker.className).toContain("w-3");
+    expect(marker.className).toContain("absolute");
+    expect(marker.className).not.toContain("fixed");
+    expect(marker.className).not.toContain("bg-");
+    expect(marker.className.split(/\s+/)).not.toContain("border");
+    expect(marker.querySelector("svg")?.getAttribute("class")).toContain("h-3");
+    expect(marker.style.left).toBe("-2px");
+    expect(marker.style.top).toBe("-3px");
+    fireEvent.click(marker);
+    const dialog = await screen.findByRole("dialog", { name: "Sticky note" });
+    // The quoted passage lives in a hover/focus tooltip, not a visible line.
+    const info = within(dialog).getByRole("button", { name: "Show quoted passage" });
+    const tooltip = within(dialog).getByRole("tooltip");
+    expect(info).toHaveAttribute("aria-describedby", tooltip.id);
+    expect(tooltip).toHaveTextContent(sticky.quote);
+    expect(tooltip.className).toContain("hidden");
+    expect(tooltip.className).toContain("group-hover:block");
+    // Compact footer: icon-only delete and compact Save button.
+    const deleteButton = within(dialog).getByRole("button", { name: "Delete" });
+    expect(deleteButton.className).toContain("h-7");
+    expect(deleteButton.className).toContain("w-7");
+    expect(deleteButton.textContent?.trim()).toBe("");
+    const saveButton = within(dialog).getByRole("button", { name: "Save note" });
+    expect(saveButton.className).toContain("h-7");
+    const field = within(dialog).getByLabelText("Sticky note");
+    expect(field).toHaveValue("Initial note");
+
+    fireEvent.change(field, { target: { value: "Updated note" } });
+    fireEvent.click(saveButton);
+    await waitFor(() =>
+      expect(api.updateStickyNote).toHaveBeenCalledWith("sn1", {
+        note_text: "Updated note",
+      }),
+    );
+    await waitFor(() => expect(onHighlightsChanged).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(deleteButton);
+    await waitFor(() => expect(api.deleteStickyNote).toHaveBeenCalledWith("sn1"));
+    await waitFor(() => expect(onHighlightsChanged).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Sticky note" })).not.toBeInTheDocument(),
+    );
+  });
+
   it("shows a clear error with working Retry when notes failed to load", () => {
     const onRetryNotes = vi.fn();
     renderReader(

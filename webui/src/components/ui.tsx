@@ -457,7 +457,7 @@ export function InfoHint({ label, children }: { label: string; children: ReactNo
         <span
           id={id}
           role="tooltip"
-          className="border-line bg-surface text-ink2 z-50 w-56 rounded-lg border p-2.5 text-xs leading-relaxed shadow-lg"
+          className="border-line bg-surface text-ink2 z-50 w-56 max-w-[calc(100vw-1rem)] rounded-lg border p-2.5 text-xs leading-relaxed shadow-lg"
           style={{ position: "absolute", top: "100%", left: "50%", transform: "translateX(-50%)", marginTop: 4 }}
         >
           {children}
@@ -481,14 +481,18 @@ export function SettingRow({
 }) {
   return (
     <div className="border-line flex flex-wrap items-center gap-3 border-b py-3 last:border-b-0">
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 basis-48">
         <div className="text-ink flex items-center gap-1.5 text-sm font-medium">
           <span>{label}</span>
           {info ? <InfoHint label={`About ${label}`}>{info}</InfoHint> : null}
         </div>
         {hint ? <p className="text-muted mt-0.5 text-xs leading-relaxed">{hint}</p> : null}
       </div>
-      {children ? <div className="flex shrink-0 items-center gap-2">{children}</div> : null}
+      {children ? (
+        <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap">
+          {children}
+        </div>
+      ) : null}
     </div>
   );
 }

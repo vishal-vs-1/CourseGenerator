@@ -46,6 +46,7 @@ import type {
   Topic,
 } from "../../types";
 import { DURATION_MICRO, DURATION_PANEL, EASE_OUT_EXPO } from "../motion";
+import { blockPlainText } from "../noteBlocks";
 import { ErrorBanner, Spinner } from "../ui";
 
 type ToastTone = "success" | "info" | "error";
@@ -660,7 +661,19 @@ function NoteTab({ courseId, topicId, note, onMutated }: NoteTabProps) {
         .map((line) => line.trim())
         .filter(Boolean),
       sections: sections
-        .map((section) => ({ heading: section.heading.trim(), body: section.body }))
+        .map((section) => ({
+          ...(section.id ? { id: section.id } : {}),
+          heading: section.heading.trim(),
+          body: section.body,
+          ...(section.subtopic ? { subtopic: section.subtopic } : {}),
+          // Ordered blocks are managed by generation; pass them through
+          // untouched when the legacy heading/body editor saves the section.
+          ...(section.blocks?.length ? { blocks: section.blocks } : {}),
+          ...(section.examples?.length ? { examples: section.examples } : {}),
+          ...(section.diagram ? { diagram: section.diagram } : {}),
+          ...(section.visual_html ? { visual_html: section.visual_html } : {}),
+          ...(section.visual_caption ? { visual_caption: section.visual_caption } : {}),
+        }))
         .filter((section) => section.heading.length > 0),
       examples: examples
         .map((example) => ({ title: example.title.trim(), body: example.body }))
@@ -935,7 +948,6 @@ function QuestionCard({ question, index, onSave, onDelete }: QuestionCardProps) 
   const [optionsText, setOptionsText] = useState(question.options.join("\n"));
   const [answer, setAnswer] = useState(question.answer);
   const [explanation, setExplanation] = useState(question.explanation);
-  const [difficulty, setDifficulty] = useState(question.difficulty);
   const [flagged, setFlagged] = useState(Boolean(question.flagged));
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -952,7 +964,6 @@ function QuestionCard({ question, index, onSave, onDelete }: QuestionCardProps) 
     question.options,
     question.answer,
     question.explanation,
-    question.difficulty,
     Boolean(question.flagged),
   ]);
 
@@ -961,7 +972,6 @@ function QuestionCard({ question, index, onSave, onDelete }: QuestionCardProps) 
     setOptionsText(question.options.join("\n"));
     setAnswer(question.answer);
     setExplanation(question.explanation);
-    setDifficulty(question.difficulty);
     setFlagged(Boolean(question.flagged));
     setDirty(false);
     setError(null);
@@ -1004,7 +1014,6 @@ function QuestionCard({ question, index, onSave, onDelete }: QuestionCardProps) 
         options,
         answer: trimmedAnswer,
         explanation,
-        difficulty,
         flagged,
       });
       setDirty(false);
@@ -1144,30 +1153,6 @@ function QuestionCard({ question, index, onSave, onDelete }: QuestionCardProps) 
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <div>
-          <label
-            htmlFor={`question-difficulty-${question.id}`}
-            className="text-muted block text-xs font-medium"
-          >
-            Difficulty
-          </label>
-          <Select
-            id={`question-difficulty-${question.id}`}
-            className="input mt-1 !w-auto !py-1.5 text-xs"
-            value={difficulty}
-            onChange={(event) => {
-              setDifficulty(Number(event.target.value));
-              setDirty(true);
-            }}
-            disabled={busy}
-          >
-            {[1, 2, 3, 4, 5].map((level) => (
-              <option key={level} value={level}>
-                {level}
-              </option>
-            ))}
-          </Select>
-        </div>
         <button
           type="button"
           className={`chip mt-4 cursor-pointer ${flagged ? "tint-rose" : "tint-neutral"}`}
@@ -1307,19 +1292,29 @@ function DiffColumn({
               <p className="eyebrow">Sections ({note.sections.length})</p>
               {note.sections.length > 0 ? (
                 <div className="mt-1.5 space-y-2">
-                  {note.sections.map((section, index) => (
-                    <div
-                      key={index}
-                      className="border-line bg-surface2 rounded-lg border px-2.5 py-2"
-                    >
-                      <p className="text-ink text-xs font-semibold break-words">
-                        {section.heading}
-                      </p>
-                      <p className="text-ink2 mt-1 max-h-40 overflow-y-auto text-xs leading-relaxed break-words whitespace-pre-wrap">
-                        {section.body}
-                      </p>
-                    </div>
-                  ))}
+                  {note.sections.map((section, index) => {
+                    // Block-only sections have an empty legacy body; flatten
+                    // their ordered blocks so previews and diffs stay readable.
+                    const previewText = section.body?.trim()
+                      ? section.body
+                      : (section.blocks ?? [])
+                          .map(blockPlainText)
+                          .filter(Boolean)
+                          .join("\n\n");
+                    return (
+                      <div
+                        key={index}
+                        className="border-line bg-surface2 rounded-lg border px-2.5 py-2"
+                      >
+                        <p className="text-ink text-xs font-semibold break-words">
+                          {section.heading}
+                        </p>
+                        <p className="text-ink2 mt-1 max-h-40 overflow-y-auto text-xs leading-relaxed break-words whitespace-pre-wrap">
+                          {previewText}
+                        </p>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="text-faint mt-1 text-xs">None</p>
@@ -1874,7 +1869,7 @@ export function CurationPanel({
             className="btn-quiet shrink-0 !px-2 !py-1.5"
             onClick={onClose}
             aria-label="Close curation panel"
-            title="Close (Esc)"
+            title="Close"
           >
             <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           </button>

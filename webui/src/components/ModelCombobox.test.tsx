@@ -97,6 +97,26 @@ describe("ModelCombobox floating menu", () => {
     await waitFor(() => expect(document.querySelector(".model-combobox-menu")).toBeNull());
   });
 
+  it("shows the selected model highlighted instead of the empty placeholder", () => {
+    const onChange = vi.fn();
+    render(
+      <ModelCombobox
+        value="deepseek-v4.1-flash"
+        options={OPTIONS}
+        onChange={onChange}
+        ariaLabel="Build model"
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: "Build model" });
+    expect(trigger).toHaveTextContent("deepseek-v4.1-flash");
+    fireEvent.click(trigger);
+    expect(screen.queryByText("No model selected")).not.toBeInTheDocument();
+    const selected = screen.getByRole("option", { selected: true });
+    expect(selected).toHaveTextContent("deepseek-v4.1-flash");
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(onChange).toHaveBeenCalledWith("");
+  });
+
   it("selects filtered options with ArrowDown/Enter from the search field", () => {
     const onChange = vi.fn();
     render(

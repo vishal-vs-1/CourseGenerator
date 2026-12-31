@@ -290,4 +290,62 @@ describe("ResultsPage", () => {
     const q1 = screen.getByText("Prompt q1").closest("details") as HTMLElement;
     expect(within(q1).queryByRole("button", { name: "Why was I wrong?" })).not.toBeInTheDocument();
   });
+
+  it("shows per-option feedback in results review when provided", async () => {
+    vi.mocked(api.getResults).mockResolvedValue({
+      results: [
+        makeResult("q1", "Option B", false, {
+          options: ["Option A", "Option B", "Option C"],
+          answer: "Option A",
+          option_feedback: {
+            "Option A": "Option A is correct because it bounds work.",
+            "Option B": "Option B leaks the buffer.",
+          },
+        }),
+      ],
+      submitted: true,
+    });
+    renderResults();
+    await screen.findByText("0 / 1 correct");
+    fireEvent.click(screen.getByText("Prompt q1"));
+    const q1 = screen.getByText("Prompt q1").closest("details") as HTMLElement;
+    expect(
+      within(q1).getByText("Option A is correct because it bounds work."),
+    ).toBeInTheDocument();
+    expect(within(q1).getByText("Option B leaks the buffer.")).toBeInTheDocument();
+  });
+
+  it("shows a model-answer and rubric block for rubric short answers instead of a word diff", async () => {
+    vi.mocked(api.getResults).mockResolvedValue({
+      results: [
+        makeResult("q1", "TCP sends FIN and waits for ACKs.", false, {
+          type: "short",
+          options: [],
+          answer:
+            "TCP sends FIN, receives ACKs for each direction, and waits through TIME_WAIT.",
+          grading: "rubric",
+          rubric: ["Mentions FIN handshake", "Mentions TIME_WAIT"],
+        }),
+      ],
+      submitted: true,
+    });
+    renderResults();
+    await screen.findByText("0 / 1 correct");
+    fireEvent.click(screen.getByText("Prompt q1"));
+    const q1 = screen.getByText("Prompt q1").closest("details") as HTMLElement;
+    expect(within(q1).queryByText("Answer diff")).not.toBeInTheDocument();
+    expect(within(q1).getByLabelText("Model answer and rubric")).toBeInTheDocument();
+    expect(within(q1).getByText("Model answer")).toBeInTheDocument();
+    expect(
+      within(q1).getByText(
+        "TCP sends FIN, receives ACKs for each direction, and waits through TIME_WAIT.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(q1).getByText("Rubric")).toBeInTheDocument();
+    expect(within(q1).getByText("Mentions FIN handshake")).toBeInTheDocument();
+    expect(within(q1).getByText("Mentions TIME_WAIT")).toBeInTheDocument();
+    expect(within(q1).getByText("Your answer:").parentElement).toHaveTextContent(
+      "Your answer: TCP sends FIN and waits for ACKs.",
+    );
+  });
 });

@@ -87,7 +87,60 @@ describe("shortAnswerMatches", () => {
   });
 });
 
+describe("shortAnswerMatches accepted alternatives and HTTP status codes", () => {
+  it("accepts explicit accepted_answers alternatives and their alias halves", () => {
+    expect(shortAnswerMatches("ready queue", "FIFO buffer", ["FIFO buffer"])).toBe(true);
+    expect(shortAnswerMatches("primary", "JVM", ["Java Virtual Machine (JVM)"])).toBe(true);
+    expect(shortAnswerMatches("ready queue", "heap", ["stack", "queue"])).toBe(false);
+  });
+
+  it("treats bare, HTTP-prefixed, and status-line forms as equivalent", () => {
+    expect(shortAnswerMatches("HTTP 429", "429")).toBe(true);
+    expect(shortAnswerMatches("HTTP 429", "429 Too Many Requests")).toBe(true);
+    expect(shortAnswerMatches("429 Too Many Requests", "HTTP 429")).toBe(true);
+    expect(shortAnswerMatches("429", "http 429")).toBe(true);
+    expect(shortAnswerMatches("HTTP 429", "HTTP 404")).toBe(false);
+    expect(shortAnswerMatches("429", "Too Many Requests")).toBe(false);
+    expect(shortAnswerMatches("200 OK", "418 I'm a teapot")).toBe(false);
+  });
+});
+
 describe("answersMatch", () => {
+  it("uses accepted_answers and HTTP status equivalence for exact short answers", () => {
+    expect(
+      answersMatch({ type: "short", answer: "ready queue", accepted_answers: ["FIFO"] }, "fifo"),
+    ).toBe(true);
+    expect(answersMatch({ type: "short", answer: "HTTP 429", grading: "exact" }, "429")).toBe(
+      true,
+    );
+    expect(
+      answersMatch({ type: "short", answer: "ready queue", accepted_answers: ["FIFO"] }, "stack"),
+    ).toBe(false);
+  });
+
+  it("does not auto-accept rubric-graded short answers through the short matcher", () => {
+    expect(
+      answersMatch(
+        {
+          type: "short",
+          answer: "Explain how TCP closes a connection.",
+          accepted_answers: ["Explain how TCP closes a connection."],
+          grading: "rubric",
+        },
+        "Explain how TCP closes a connection.",
+      ),
+    ).toBe(false);
+  });
+
+  it("keeps exact matching for multiple choice even when metadata is present", () => {
+    expect(
+      answersMatch(
+        { type: "mcq", answer: "Option A", accepted_answers: ["Option B"], grading: "exact" },
+        "Option B",
+      ),
+    ).toBe(false);
+  });
+
   it("normalizes case, whitespace, and edge punctuation for short answers", () => {
     const question = { type: "short", answer: "Binary Search" };
     expect(answersMatch(question, "  binary   search  ")).toBe(true);

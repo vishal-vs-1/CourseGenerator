@@ -1,16 +1,14 @@
-"""Unit tests for isolated CourseBuilder run contexts and sibling cancellation."""
+"""Unit tests for isolated CourseBuilder run contexts and stage ordering."""
 
 from __future__ import annotations
 
 import threading
-import time
 import types
 from typing import Any
 
 import pytest
 
 from course_generator.courses.build import CourseBuilder
-from course_generator.domain.errors import BuildCancelled
 
 
 class _FakeTopics:
@@ -20,33 +18,22 @@ class _FakeTopics:
         return []
 
 
-def test_parallel_notes_quiz_cancels_sibling_on_first_failure() -> None:
-    """When notes fail, quiz stops at its next checkpoint instead of all chunks."""
+def test_notes_failure_prevents_quiz_stage_from_running() -> None:
+    """Quiz generation never starts when the notes stage fails."""
     builder = CourseBuilder(
         _FakeTopics(),  # type: ignore[arg-type]
         object(),  # type: ignore[arg-type]
         object(),  # type: ignore[arg-type]
         llm=object(),  # type: ignore[arg-type]
     )
-    ticks: list[int] = []
-    sibling_cancelled = threading.Event()
-    quiz_started = threading.Event()
+    quiz_started = False
 
     def failing_notes(self: CourseBuilder, course_id: str, touched: set[str]) -> int:
-        # Let the sibling actually start so cancellation is exercised mid-loop.
-        quiz_started.wait(timeout=3)
         raise RuntimeError("notes exploded")
 
     def slow_quiz(self: CourseBuilder, course_id: str, touched: set[str]) -> int:
-        quiz_started.set()
-        for tick in range(40):
-            time.sleep(0.01)
-            try:
-                self._check_cancelled()
-            except BuildCancelled:
-                sibling_cancelled.set()
-                raise
-            ticks.append(tick)
+        nonlocal quiz_started
+        quiz_started = True
         return 0
 
     builder._generate_notes = types.MethodType(failing_notes, builder)  # type: ignore[method-assign]
@@ -55,8 +42,7 @@ def test_parallel_notes_quiz_cancels_sibling_on_first_failure() -> None:
     with pytest.raises(RuntimeError, match="notes exploded"):
         builder.regenerate("c_test")
 
-    assert sibling_cancelled.is_set()
-    assert len(ticks) < 40
+    assert quiz_started is False
 
 
 def test_concurrent_run_scopes_keep_progress_callbacks_isolated() -> None:

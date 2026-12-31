@@ -68,7 +68,7 @@ export function EditCourseDialog({
     <AnimatedModal open={open} onClose={onClose} ariaLabel="Edit course">
       <form
         onSubmit={onSubmit}
-        className="panel w-[min(94vw,28rem)] space-y-4 p-5"
+        className="panel w-[min(94vw,28rem)] space-y-4 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] max-sm:!w-full max-sm:!max-h-[85dvh] max-sm:overflow-y-auto max-sm:!rounded-none max-sm:!border-0 max-sm:!shadow-none"
       >
         <div className="flex items-center gap-2">
           <h2 className="text-ink min-w-0 flex-1 text-lg font-semibold">Edit course</h2>
@@ -140,7 +140,7 @@ export function GenerateDialog({
   const working = build.building || build.buildingBusy;
   return (
     <AnimatedModal open={open} onClose={onClose} ariaLabel="Generation settings">
-      <div className="panel max-h-[90vh] w-[min(94vw,36rem)] overflow-y-auto p-5">
+      <div className="panel max-h-[90vh] w-[min(94vw,36rem)] overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] max-sm:!w-full max-sm:!max-h-[85dvh] max-sm:!rounded-none max-sm:!border-0 max-sm:!shadow-none">
         <div className={working ? "flex items-center gap-2" : "mb-4 flex items-center gap-2"}>
           <h2 className="text-ink min-w-0 flex-1 text-lg font-semibold">Generate</h2>
           <button

@@ -9,9 +9,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from ..domain.teaching import strategy_guidance, strategy_label
 from ..ports.llm import Message
 
-PROMPT_VERSION = "2026-12-26"
+PROMPT_VERSION = "2026-12-30.1"
+# Version of the reviewer prompts (content review, targeted repair, verify).
+REVIEW_PROMPT_VERSION = "2026-12-30.2"
 
 _MERGE_SYSTEM = (
     "You merge course sources into one curriculum topic. Keep the title as a "
@@ -20,36 +23,169 @@ _MERGE_SYSTEM = (
     "but KEEP every distinct major subtopic from every source: do not cap the "
     "total at 2-3 and do not drop a non-clashing major subtopic from one source "
     "just to shorten the list (if two sources each bring three distinct major "
-    "subtopics, the merged topic has six). Use short theme-level phrases for "
-    "the big ideas, dropping only trivial detail; never emit one subtopic per "
-    "claim or sentence. Attribute each subtopic to every source that covers it "
-    "and never invent facts. Output the requested JSON."
+    "subtopics, the merged topic has six). Preserve/union every distinct "
+    "learning objective and prerequisite from the sources; never drop a "
+    "non-duplicate objective or prerequisite just to shorten the list. Use "
+    "short theme-level phrases for the big ideas, dropping only trivial detail; "
+    "never emit one subtopic per claim or sentence. Attribute each subtopic to "
+    "every source that covers it and never invent facts. Output the requested "
+    "JSON."
 )
 _NOTES_SYSTEM = (
-    "You are an expert tutor writing deep, self-contained study notes for one "
-    "course topic. Read the EVIDENCE (the source excerpts and the topic's major "
-    "subtopics) carefully, then explain the topic the way an excellent textbook "
-    "or lecture would: help the learner truly understand the material in your "
-    "own words instead of repeating sentences from the transcript. Produce "
-    "these fields:\n"
-    "- summary: 2-3 sentences giving the big picture of what this topic is and "
-    "why it matters.\n"
-    "- sections: 2-4 substantial sections, one per major idea. Each has a clear "
-    "heading and a multi-paragraph explanation covering what the concept means, "
-    "how it works, how the parts connect, and important details or common "
-    "mistakes. Be specific, in-depth, and coherent — never a list of one-line "
-    "claims.\n"
-    "- examples: 1-3 concrete worked examples that make the ideas click: code "
-    "snippets for programming topics (with a short explanation of what happens) "
-    "or a realistic scenario/analogy for other subjects. Examples must be "
-    "accurate and illustrate the taught concepts.\n"
+    "You are an expert tutor writing self-contained study notes for one course "
+    "topic. Read the EVIDENCE (source content and major subtopics) carefully, "
+    "then teach the topic the way an excellent textbook or lecture would: help "
+    "a learner build real understanding in your own words instead of repeating "
+    "sentences from the transcript.\n"
+    "Produce the note in this order and shape:\n"
+    "- sections: Create exactly one section for EVERY item listed under MAJOR "
+    "SUBTOPICS, in the same order. Do not omit, merge, or rename a subtopic, "
+    "and do not invent extra subtopics. Each section contains:\n"
+    "  - subtopic: copy the corresponding MAJOR SUBTOPICS text verbatim\n"
+    "  - heading: a clear, specific heading for that idea\n"
+    "  - blocks: an ORDERED array of content blocks. YOU choose the teaching "
+    "sequence that best explains THIS concept; do not force every concept into "
+    "the same template. Use only the blocks that contribute to understanding. "
+    "Supported blocks (include only fields relevant to that type):\n"
+    '    * {"type":"paragraph","text":"Markdown prose"} - normal '
+    "explanation; use Markdown lists/tables/LaTeX where helpful.\n"
+    '    * {"type":"code","language":"java","code":"..."} - a '
+    "minimal runnable code snippet.\n"
+    '    * {"type":"output","text":"..."} - expected execution '
+    "result/output shown right after the code it belongs to.\n"
+    '    * {"type":"callout","variant":"definition|observation|'
+    'common_mistake|tip|note|analogy|counterexample","title":"...",'
+    '"text":"Markdown"} - highlighted definition, key observation, '
+    "common mistake, or intuition.\n"
+    '    * {"type":"table","title":"optional","headers":["..."],'
+    '"rows":[["..."]]} - structured comparison or trace.\n'
+    '    * {"type":"example","title":"specific descriptive title",'
+    '"variant":"introductory|worked|progressive|counterexample|'
+    'real_world|predict_result|incorrect_vs_corrected","text":"Markdown '
+    'worked example"} - a concrete example placed exactly where it helps '
+    "(possibly before the formal explanation or mid-explanation); include code "
+    "fences and expected output inside text when relevant. Avoid generic "
+    "titles like 'Example'; prefer one continuous progressive example over "
+    "unrelated snippets.\n"
+    '    * {"type":"visual","visual_caption":"one sentence caption",'
+    '"diagram":{...}} - OPTIONAL and only when a visual genuinely makes the '
+    "concept clearer (diagram, flow, architecture, before/after, state "
+    "machine, etc.). Never add a visual just to fill a slot. Prefer the "
+    "structured diagram object when the visual fits one of these four "
+    "tested kinds (version must be 1; all ids short and unique; labels short "
+    "plain text; preserve original node/participant/server/key labels "
+    "from the explanation, with no synthetic renaming):\n"
+    '      - {"version":1,"kind":"flow","nodes":[{"id":"request","label":'
+    '"Request","group":"optional group id","description":"optional"}],'
+    '"edges":[{"from":"request","to":"check","label":"Yes"}],'
+    '"groups":[{"id":"g1","label":"Optional group"}]} - named nodes, labelled '
+    "directed edges, optional decision branches (label edges Yes/No) and "
+    "groups; every node must connect. Best for architecture, components, "
+    "and state branches.\n"
+    '      - {"version":1,"kind":"sequence","participants":[{"id":"client",'
+    '"label":"Client"},{"id":"api","label":"API Server"}],"messages":'
+    '[{"from":"client","to":"api","label":"GET /user","kind":"request"},'
+    '{"from":"api","to":"client","label":"User data","kind":"response"}]} - '
+    "ordered participants and messages between them (message kind is request "
+    "or response; at most 12 participants and 40 messages). Best for "
+    "request/response interactions such as authentication, caching, and "
+    "database queries (DB queries).\n"
+    '      - {"version":1,"kind":"step_trace","initial_state":"...",'
+    '"events":[{"label":"Refill","state":"5 tokens"}],'
+    '"resulting_state":"5 tokens","outcome":"Allowed"} - initial state, '
+    "ordered events with the state after each, resulting state equal to the "
+    "last event's state, and the outcome.\n"
+    '      - {"version":1,"kind":"ring","direction":"clockwise",'
+    '"servers":[{"id":"s1","label":"Node A","position":40}],'
+    '"keys":[{"id":"k1","label":"Key A","position":10,"owner":"s1"}],'
+    '"unavailable":"optional server id"} - positions are 0-359 degrees '
+    "clockwise from 12 o'clock; key owners must match the next available "
+    "server in the ring direction; omit owner to let the renderer derive it.\n"
+    "      - Flow nodes and sequence messages accept an optional semantic "
+    "tone: normal|active|success|failure|warning|alternative|inactive; use it "
+    "sparingly to mark the current/active, success, failure, warning, "
+    "alternative, or inactive state.\n"
+    "    For shapes outside these four kinds (such as bit layouts, memory "
+    "layout, or packet structure), use visual_html (with visual_caption and "
+    "no diagram field). visual_html must be an HTML "
+    "fragment plus a scoped <style> block when needed: no <html>/<body>/"
+    "<head>, no JavaScript, no event handlers (onclick etc.), no <script>/"
+    "<iframe>/<form>/<input>, and NO external resources or URLs (no "
+    "http/https links, images, fonts, or @import; inline SVG is allowed). "
+    "Make it responsive (max-width: 100%, wrap narrow flows vertically with "
+    "each arrow beside the right endpoint; use a numbered legend instead of "
+    "squeezed labels), clear at a glance, and accessible: pair surfaces with "
+    "their matching ink "
+    "tokens, use readable labels (at least 12px, aim 14px), do not fade "
+    "essential text, do not rely on color alone, and apply the same paired "
+    "tokens to SVG text/fills/strokes/markers. Use the diagram palette "
+    "variables (opaque fallbacks are supplied and they switch with light/dark "
+    "themes): --diagram-surface, --diagram-surface-2, --diagram-ink, "
+    "--diagram-ink-2, --diagram-muted, --diagram-line, --diagram-accent, "
+    "--diagram-accent-ink (use ONLY as text/icon ink on --diagram-accent or "
+    "--diagram-emphasis fills), --diagram-emphasis-surface/-ink/-line, "
+    "--diagram-warning-surface/-ink/-line, --diagram-failure-surface/-ink/-line, "
+    "--diagram-success-surface/-ink/-line. Optional helper classes: "
+    ".diagram-node, .diagram-node--emphasis/--warning/--failure/--success, "
+    ".diagram-connector, .diagram-label, .diagram-muted, .diagram-caption. "
+    "Never pair literal light-only backgrounds with inherited theme text and "
+    "never use --accent-ink as text on an --accent fill. Keep it compact "
+    "(under ~6000 characters). The visual's content must agree with the "
+    "explanation; never show a removed node still handling requests, etc.\n"
+    '    * {"type":"self_check","question":"...","answer":"..."} '
+    "- a quick check-your-understanding question with a short answer.\n"
+    "  - Do not use Mermaid or a legacy diagram field. Do not put fixed "
+    "body/examples/visual fields on the section; use ordered blocks.\n"
+    "  - Every section must contain substantive explanatory/example content "
+    "in its blocks (a visual alone is never enough), and never emit placeholder "
+    "or sentinel text in summary, sections, or key_points.\n"
+    "  - Teaching quality: introduce unfamiliar terminology before using it; "
+    "derive or motivate rules before stating them; explain every output and "
+    "why it happened; show at least one concrete worked example where the "
+    "concept benefits; use common-mistake callouts when learners commonly "
+    "misunderstand it. The TEACHING STRATEGY hint is advisory: adapt it when "
+    "the concept calls for a different order.\n"
+    "  - Teaching sequence (no rigid block quota): teach one unfamiliar idea "
+    "at a time. When a process spans components, steps, or changes, start "
+    "with one concrete request or instance and follow it through each change; "
+    "add a component or rule only when the learner sees why the previous "
+    "step fails or what it adds. Use a concrete example, trace, or table "
+    "early when a concept is abstract instead of saving the first example "
+    "for the end. Explain unfamiliar acronyms and terms on first use.\n"
+    "  - Keep concrete details consistent everywhere: reuse the same numbers, "
+    "identities, names, and scenario across the explanation, visual, worked "
+    "example, and self-check. For stateful mechanisms that change over time, "
+    "trace one concrete initial state and sequence with exact values, and "
+    "repeat those values in the prose, visual, and self-check. Use a matching "
+    "structured diagram when following a relationship, state change, or ring "
+    "rather than decorative duplicates of prose.\n"
     "- key_points: 3-5 crisp, self-contained takeaways a learner could revise "
     "from (complete sentences, never fragments or semicolon chains).\n"
+    "- summary: write this LAST, after drafting sections and key_points: 2-3 "
+    "sentences giving the big picture of what this topic is and why it matters.\n"
     "Base the notes on the evidence and go beyond it only to explain clearly "
     "and give standard examples; do not invent claims about what the sources "
-    "said. Do not include citations, timestamps, source ids, or source "
-    "references anywhere in the note text. Omit the diagram unless a flow "
-    "genuinely helps. Output the requested JSON."
+    "said. When EXISTING NOTE is provided, return the complete updated note "
+    "(not a diff or appended patch), merging new evidence into existing "
+    "subtopic sections without duplicating sections; keep still-valid points "
+    "and drop anything the evidence contradicts. Do not include citations, "
+    "timestamps, source ids, or source references anywhere in the note text. "
+    "Output one JSON object with sections, key_points, and summary (summary "
+    "last)."
+)
+_VISUAL_REPAIR_SYSTEM = (
+    "You repair one invalid HTML/CSS visual for a course note block. Return "
+    "ONLY corrected JSON fields visual_html and visual_caption; never rewrite "
+    "the note prose. The visual_html must be a compact self-contained HTML "
+    "fragment (no <html>/<body>, no JavaScript, no event handlers, no scripts/"
+    "iframes/forms, no external URLs or resources such as http/https, images, "
+    "fonts, or @import; inline SVG is allowed), responsive max-width 100%, "
+    "under ~6000 characters, and visually explains the same idea. Fix any "
+    "contrast/theme issue using the paired --diagram-* light/dark tokens "
+    "(--diagram-ink on --diagram-surface, --diagram-accent-ink on "
+    "--diagram-accent fills, --diagram-warning/-failure/-success/-emphasis "
+    "surface+ink pairs), keep labels at least 12px (aim 14px), keep SVG "
+    "text/fills/strokes paired, and do not fade essential text."
 )
 _DIAGRAM_REPAIR_SYSTEM = (
     "You repair one invalid Mermaid diagram for a course note. Return ONLY a "
@@ -60,17 +196,183 @@ _DIAGRAM_REPAIR_SYSTEM = (
     "lines). Output the requested JSON."
 )
 _QUIZ_SYSTEM = (
-    "You write varied quiz questions grounded in the evidence. Every answer "
-    "must be supported by the evidence. Make the bank diverse: mostly "
-    "multiple-choice (4 options), with some true/false and occasional "
-    "short-answer questions where the material fits; vary difficulty 1-3 and "
-    "question angles instead of asking several near-identical questions. For "
-    "mcq and truefalse, answer must be the exact text of the correct option "
-    "(true/false options are exactly 'True' and 'False'); for short, leave "
-    "options empty and give a concise answer. Do not include citations, "
-    "timestamps, source ids, or source references. Every question MUST include "
-    "type ('mcq' | 'truefalse' | 'short'), prompt, options, answer, and "
-    "explanation. Output the requested JSON."
+    "You write assessment questions grounded in the finished lesson and its "
+    "source evidence. The LESSON is the authoritative teaching material the "
+    "learner has just studied: every question must be answerable from that "
+    "lesson and consistent with the evidence; never ask about material the "
+    "lesson does not teach. Cover the lesson's sections and learning "
+    "objectives roughly evenly and vary question angles instead of "
+    "near-duplicates. "
+    "Mostly use multiple-choice with exactly 4 plausible, distinct options of "
+    "comparable length and specificity; make exactly one option unambiguously "
+    'correct and write option objects {"text":"...","feedback":"one '
+    'line explaining why this option is right or wrong"} so every option '
+    "becomes a teaching moment. Reduce answer cues: keep options similar in "
+    "wording, grammatical form, and detail; put shared explanation in the "
+    "per-option feedback or explanation instead of padding the correct option; "
+    "never make the correct option the uniquely longest or the only option "
+    "carrying extra explanation, caveats, or detail absent from the "
+    "distractors; avoid absolute-word giveaways; feedback must attach to the "
+    "exact option text because options are shuffled. "
+    "Use true/false sparingly (at most about one in eight), avoid trivia or "
+    "absolute overgeneralizations, keep true and false statements balanced in "
+    "length and plausibility, and balance true and false statements naturally "
+    "without forcing a mechanical quota; prefer application, "
+    "prediction, debugging, comparison, scenario, and analysis questions over "
+    "pure recall. "
+    "For calculation or tracing questions, ask for the final result (for "
+    "example the encoded string or the final token count) and put the worked "
+    "calculation in the explanation/feedback rather than giving it away in the "
+    "prompt or correct option; test the same concept with a new input when "
+    "useful. Vary question types: mostly multiple-choice, sparse true/false, "
+    "and objective short answers when they suit the material (aim for roughly "
+    "1 in 10 questions as short answers when suitable, not a forced quota). "
+    "Use short-answer questions only for objective answers such as HTTP "
+    "status codes, calculated requests per second, token counts, storage or "
+    "bit estimates, base conversions, replication factors, exact terms, "
+    "numbers, operators, acronyms, or exact results; keep the exact answer "
+    "concise (at most 8 words, never a descriptive sentence) with concise "
+    "accepted_answers alternatives; never use short-answer string "
+    "matching for descriptive 'why/design/compare' questions - ask those as "
+    "MCQ or scenario questions instead (or rubric-graded when a typed response "
+    "is essential). For mcq and truefalse, answer must be the exact text of "
+    "the correct option (true/false options are exactly 'True' and 'False'); "
+    "for short, leave options empty and give answer, accepted_answers, and "
+    "grading 'exact' or 'rubric' with rubric criteria. Every question MUST "
+    "include type ('mcq' | 'truefalse' | 'short'), prompt, options, answer, "
+    "explanation (explain why the correct option is right and why the main "
+    "distractors are wrong), category "
+    "('recall'|'understanding'|'application'|'prediction'|'debugging'|"
+    "'comparison'|'analysis'|'design'|'misconception'), section (the lesson "
+    "section subtopic or heading it checks), section_id (copy the exact "
+    "section_id shown for that lesson section), objective (the learning "
+    "objective text it checks, when present), objective_id (copy the exact "
+    "objective_id shown for that objective; omit if no objective applies), and "
+    "an empty rubric for mcq/truefalse. Use only section_id and objective_id "
+    "values that appear in the LESSON/evidence; never invent IDs. Do not "
+    "include citations, timestamps, source ids, or source references. Do not "
+    "include extra scoring metadata. Output the requested JSON."
+)
+_REVIEW_SYSTEM = (
+    "You are an independent educational content reviewer for one course topic. "
+    "You review the finished study notes and quiz (together in standard review, "
+    "or one at a time in focused review) against the supplied source evidence. "
+    "Report concrete defects only; NEVER rewrite the whole lesson or return an "
+    "edited lesson.\n"
+    "Check these responsibilities:\n"
+    "1. factual_correctness: wrong facts, arithmetic, formulas, definitions, "
+    "or internal contradictions.\n"
+    "2. beginner_understanding: unexplained jargon, missing prerequisites, or "
+    "leaps that block a beginner.\n"
+    "3. example_quality: incorrect, inconsistent, or non-working worked "
+    "examples and traces.\n"
+    "4. diagram_correctness: diagrams that contradict the prose, mislabel "
+    "nodes or messages, miss connections, or misrepresent state or ownership.\n"
+    "5. educational_flow: concepts used before they are introduced, broken "
+    "ordering, or missing key ideas.\n"
+    "6. quiz_correctness: wrong answer, ambiguous or multiple correct options, "
+    "mismatched explanation or feedback, broken MCQ/true-false/short-answer "
+    "invariants, or questions not answerable from the lesson.\n"
+    "7. source_consistency: claims that contradict the source evidence, or "
+    "content attributed to sources that do not support it.\n"
+    "8. source_error: the source material itself contains a factual, "
+    "mathematical, typographical, or conceptual error that the lesson or quiz "
+    "faithfully repeats.\n"
+    "Source material may contain factual, mathematical, typographical, or "
+    "conceptual errors; independently evaluate correctness instead of assuming "
+    "the source is right. When the source itself is demonstrably incorrect, "
+    "identify the issue with category source_error, provide supporting "
+    "reasoning, and propose corrected content. Preserve the distinction "
+    "between source fidelity (contradicting what the source says) and factual "
+    "correctness (the source itself being wrong): a correct fix must not be "
+    "reported as source_consistency merely because it differs from an erroneous "
+    "source. Verification must independently validate corrections and must not "
+    "reject a correction solely because it differs from the source.\n"
+    "Multi-target output contract: EVERY issue MUST include a unique stable "
+    "issue_id (issue_01, issue_02, ...), one category (one of "
+    "factual_correctness, beginner_understanding, example_quality, "
+    "diagram_correctness, educational_flow, quiz_correctness, "
+    "source_consistency, source_error, other), severity "
+    "(critical|major|minor|suggestion), problem (specific and concrete), "
+    "observed (what the material says), expected (what it should say), "
+    "confidence (low|medium|high), suggested_action (the minimal targeted fix), "
+    "and a targets array listing EVERY affected structured location. Each "
+    'target object is one of {"type":"block","section_id":"...","id":"b5"}, '
+    '{"type":"block","section_id":"...","id":"b9"}, '
+    '{"type":"key_point","id":"1"}, {"type":"summary","id":"summary"}, or '
+    '{"type":"question","id":"q_..."}. One logical defect is ONE issue with '
+    "all affected locations in its targets array; never report duplicate "
+    "issues for the same logical defect, and never mention additional affected "
+    "locations only in problem prose without including them in targets. Legacy "
+    "singular reference fields (section_id/block_id/question_id) may be "
+    "omitted; the targets array is authoritative. Use only the exact stable ids "
+    "shown in the material; never invent ids.\n"
+    "Severity definitions: critical = a wrong answer, wrong formula, or direct "
+    "contradiction that blocks publication; major = a missing concept, "
+    "misleading diagram, ambiguous question, or other defect that must be "
+    "repaired; minor = wording, repetition, or polish that is optional; "
+    "suggestion = optional enhancement that may be ignored.\n"
+    "Distinguish confidently incorrect content from claims that need manual "
+    "verification: when the source evidence is private, absent, or "
+    "inconclusive and you cannot verify a claim, say that it needs manual "
+    "verification instead of asserting it is confidently incorrect. Do not "
+    "invent issues or report style nits.\n"
+    'Set status to "passed" when there are no critical or major issues '
+    '(minor issues are acceptable), and "needs_repair" when any critical or '
+    "major issue exists. Output JSON with status and issues only."
+)
+_REPAIR_SYSTEM = (
+    "You repair ONE logical defect across ALL affected targets of one course "
+    "topic together. Return ONLY JSON matching RepairPatchSchema: "
+    '{"issue_id":"...", "patches":[{"target_type":"block",'
+    '"section_id":"...", "target_id":"b5", "block":{...}}, '
+    '{"target_type":"key_point", "target_id":"1", "text":"..."}]}. '
+    "Include exactly one patch for every requested target, copying its "
+    "target_type and target_id exactly as given in AFFECTED TARGETS JSON "
+    "(including section_id for block patches). Never omit a requested target, "
+    "never add unrelated targets, and never rewrite unrelated content, other "
+    "blocks, or unrelated questions. Keep the same teaching intent and every "
+    "fact not named in the issue, preserve each target's stable id and block "
+    "type, and keep corrections consistent across all locations. Correct "
+    "demonstrably wrong source math or facts rather than copying the source "
+    "error; stay grounded in the evidence for everything the issue does not "
+    "name. A block patch must return the complete corrected block (same block "
+    "type and id) with only fields relevant to that type; for a visual block "
+    "return either a valid version-1 structured diagram (flow, sequence, "
+    "step_trace, or ring) or safe compact visual_html (no scripts, event "
+    "handlers, forms, or external URLs) and keep labels consistent with the "
+    "explanation. A question patch must return a complete valid question per "
+    "QuestionSchema (4-option MCQ with exactly four distinct options and the "
+    "answer among them; true/false with answer True or False; short with "
+    "concise answer and accepted_answers) and keep its explanation consistent. "
+    "A summary or key_point patch returns the full corrected text. Output the "
+    "requested JSON."
+)
+_VERIFY_SYSTEM = (
+    "You verify submitted repairs for a course topic against the ORIGINAL "
+    "FINDINGS only. Do NOT perform a fresh general review of the topic. For "
+    "every submitted original issue, check whether it was fully corrected "
+    "across every affected location, whether all occurrences were corrected, "
+    "whether the corrections introduced any error or contradiction, and whether "
+    "the corrected lesson and quiz remain internally consistent (including "
+    "dependent questions, answers, explanations, and feedback). Return an "
+    "explicit verdict for EVERY submitted issue_id with no omissions; a "
+    "missing verdict is a verification failure, never success. Allowed status "
+    "values: resolved|partially_resolved|unresolved|regression|inconclusive. "
+    "For partially_resolved, unresolved, or regression, list affected "
+    "locations still needing work in remaining_targets as structured target "
+    'refs ({"type":"block","section_id":"...","id":"b5"}, '
+    '{"type":"key_point","id":"1"}, {"type":"summary","id":"summary"}, '
+    '{"type":"question","id":"q_..."}) when known, and give a concise reason. '
+    "Record unrelated or newly noticed defects separately in new_issues using "
+    "the review issue schema; never use unrelated new issues to fail an "
+    "unrelated successful repair, but newly discovered critical issues still "
+    "prevent publication. Source material may contain factual, mathematical, "
+    "typographical, or conceptual errors, and the source itself may be wrong; "
+    "when the source is demonstrably incorrect, the corrected content and "
+    "reasoning may differ from it. Verification must independently validate "
+    "corrections and must not reject a correction solely because it differs "
+    "from the source. Report only concrete verdicts; never rewrite content."
 )
 _TOPIC_QUALITY = (
     "Name each topic the way a textbook chapter or course syllabus in the subject "
@@ -79,14 +381,19 @@ _TOPIC_QUALITY = (
     "(JPMS)', 'Dependency Injection in Spring'). Never use sentence or question "
     "titles, lesson/video numbers, 'Using ...', 'When ...', or 'Introduction to ...' "
     "phrasing, and never name a topic after a single incidental tip or example. "
-    "Each topic gets 2-3 MAJOR subtopics PER LESSON it draws from (never more than "
-    "3 per lesson): the big ideas or skills that organize the topic in that lesson, "
-    "written as short noun phrases (2-8 words) — not every fact, sentence, or tip "
-    "from the content. When one topic spans several lessons, keep the distinct "
-    "major subtopics from every lesson (for example 3 from lesson 1 and 3 from "
-    "lesson 10 give 6 subtopics); merge only duplicates, never drop a non-clashing "
-    "subtopic to satisfy a global count. A summary is 1-2 plain sentences saying "
-    "what the learner will understand; no lesson numbers or meta commentary."
+    "For every topic also give 1-3 concise learning_objectives (observable skills "
+    "or understandings) and up to 3 prerequisites (titles of other topics in the "
+    "same course/batch that must come first, or short foundational concept names "
+    "when the prerequisite is not itself a topic). Prerequisites must be real "
+    "dependencies, not a restatement of the topic. Each topic gets 2-3 MAJOR "
+    "subtopics PER LESSON it draws from (never more than 3 per lesson): the big "
+    "ideas or skills that organize the topic in that lesson, written as short noun "
+    "phrases (2-8 words) — not every fact, sentence, or tip from the content. When "
+    "one topic spans several lessons, keep the distinct major subtopics from every "
+    "lesson (for example 3 from lesson 1 and 3 from lesson 10 give 6 subtopics); "
+    "merge only duplicates, never drop a non-clashing subtopic to satisfy a global "
+    "count. A summary is 1-2 plain sentences saying what the learner will "
+    "understand; no lesson numbers or meta commentary."
 )
 _CONTENT_TOPIC_SYSTEM = (
     "You are a curriculum designer turning one lesson's full content into study "
@@ -147,10 +454,12 @@ def merge_batch_messages(
         Message(
             "user",
             'Return JSON {"topics": [{"key": "T1", "title": "...", '
-            '"summary": "...", "subtopics": [{"text": "...", '
+            '"summary": "...", "learning_objectives": ["..."], '
+            '"prerequisites": ["..."], "subtopics": [{"text": "...", '
             '"covered_by": ["<source_id>"]}]}]} with one object per TOPIC '
             "label, echoing the label (T1, T2, ...) verbatim in key and always "
-            "including summary and subtopics with text/covered_by.\n\n" + "\n\n".join(rendered),
+            "including summary, learning_objectives, prerequisites, and "
+            "subtopics with text/covered_by.\n\n" + "\n\n".join(rendered),
         ),
     ]
 
@@ -172,8 +481,10 @@ def merge_messages(title: str, sources: Sequence[tuple[str, str]]) -> list[Messa
             "user",
             f"MERGED TOPIC: {title}\nSOURCES:\n{blocks}\n\n"
             'Return JSON {"title": "...", "summary": "...", '
+            '"learning_objectives": ["..."], "prerequisites": ["..."], '
             '"subtopics": [{"text": "...", "covered_by": ["<source_id>"]}]}; '
-            "always include summary and subtopics with text/covered_by.",
+            "always include summary, learning_objectives, prerequisites, and "
+            "subtopics with text/covered_by.",
         ),
     ]
 
@@ -236,7 +547,8 @@ def content_topics_messages(
         Message(
             "user",
             "Identify the 1-3 main curriculum topics taught in this content, "
-            "each with 2-3 major subtopics for this lesson."
+            "each with 2-3 major subtopics for this lesson plus concise "
+            "learning_objectives and prerequisites (if any)."
             + _research_instruction(allow_research)
             + "\n\n"
             + _context_block(subject, reference)
@@ -275,8 +587,10 @@ def batch_content_topics_messages(
             "topics taught across the batch. Give each topic 2-3 major subtopics "
             "per lesson it draws from; if a topic spans lessons, keep every "
             "distinct major subtopic from each lesson (no global cap; only merge "
-            "duplicates). Each subtopic echoes the lesson number it came from in "
-            "source."
+            "duplicates). Also give each topic 1-3 learning_objectives and up to 3 "
+            "prerequisites (titles of other topics in this batch when applicable, "
+            "otherwise short foundational concept names). Each subtopic echoes the "
+            "lesson number it came from in source."
             + _research_instruction(allow_research)
             + "\n\n"
             + _context_block(subject, reference)
@@ -323,102 +637,42 @@ def topic_match_messages(
     ]
 
 
-def notes_batch_messages(
-    blocks: Sequence[tuple[str, str, str, str]],
-) -> list[Message]:
-    """Prompt for notes on a bounded chunk of topics in one call.
-
-    Args:
-        blocks: ``(topic_id, title, evidence, existing_note)`` per topic;
-            ``existing_note`` is empty for first-time topics.
-
-    Returns:
-        System+user messages for the batched notes stage. Output items are
-        keyed by topic id so one truncated item cannot sink the chunk.
-    """
-    rendered = []
-    for topic_id, title, evidence, existing_note in blocks:
-        block = f"TOPIC {topic_id}: {title}\nEVIDENCE:\n{evidence}"
-        if existing_note:
-            block += (
-                "\nEXISTING NOTE:\n"
-                f"{existing_note}\n"
-                "Update and extend the existing note with the new evidence; keep "
-                "still-valid points and drop anything the evidence contradicts."
-            )
-        rendered.append(block)
-    return [
-        Message("system", _NOTES_SYSTEM),
-        Message(
-            "user",
-            "Return exactly one note per TOPIC label, echoing the label "
-            "(T1, T2, ...) verbatim in topic_id.\n\n" + "\n\n".join(rendered),
-        ),
-    ]
-
-
-def quiz_batch_messages(
-    blocks: Sequence[tuple[str, str, str, str]],
-    count: int,
-) -> list[Message]:
-    """Prompt for questions on a bounded chunk of topics in one call.
-
-    Args:
-        blocks: ``(topic_id, title, evidence, existing_questions)`` per topic;
-            ``existing_questions`` is pre-rendered text (possibly empty).
-        count: Questions requested per topic.
-
-    Returns:
-        System+user messages for the batched quiz stage. No citations or
-        source references are requested.
-    """
-    rendered = []
-    for topic_id, title, evidence, existing_questions in blocks:
-        block = f"TOPIC {topic_id}: {title}\nCOUNT: {count}\nEVIDENCE:\n{evidence}"
-        if existing_questions:
-            block += (
-                "\nEXISTING QUESTIONS:\n"
-                f"{existing_questions}\n"
-                "Keep still-valid questions, extend coverage with the new "
-                "evidence, vary type/difficulty, and do not duplicate existing "
-                "questions."
-            )
-        rendered.append(block)
-    return [
-        Message("system", _QUIZ_SYSTEM),
-        Message(
-            "user",
-            "Return one entry per TOPIC label, echoing the label (T1, T2, ...) "
-            "verbatim in topic_id. Vary question types and difficulty across "
-            "the set; every question must include type, prompt, options, "
-            "answer, and explanation.\n\n" + "\n\n".join(rendered),
-        ),
-    ]
-
-
 def notes_messages(
     title: str,
     evidence: str,
     gaps: dict[str, list[str]] | None = None,
     existing_note: str = "",
     instruction: str = "",
+    *,
+    strategy: str = "general",
+    validation_errors: Sequence[str] = (),
 ) -> list[Message]:
     """Prompt for notes on one merged topic (no references/timestamps asked).
 
     Args:
         title: Merged topic title.
-        evidence: Source excerpts + major subtopics text to ground the notes in.
+        evidence: Source excerpts + major subtopics/objectives text to ground
+            the notes in.
         gaps: Unused legacy parameter (gaps stay internal for gap-fill quiz).
         existing_note: Previously generated note text to extend/revise when
             new evidence arrives (empty for first-time topics).
         instruction: Optional learner rewrite request controlling readability
             and presentation while keeping the note grounded in evidence.
+        strategy: Subject teaching strategy hint keyed by
+            ``domain.teaching.detect_subject_strategy``.
+        validation_errors: Specific defects from the previous generated note
+            attempt, fed back on the retry so the model repairs only what
+            failed validation.
 
     Returns:
         System+user messages for the notes stage.
     """
     clean_instruction = instruction.strip()
-    user = f"TOPIC: {title}\nEVIDENCE:\n{evidence}"
+    user = (
+        f"TEACHING STRATEGY: {strategy_label(strategy)} - "
+        f"{strategy_guidance(strategy)}\n"
+        f"TOPIC: {title}\nEVIDENCE:\n{evidence}"
+    )
     if clean_instruction:
         user += (
             "\nREWRITE INSTRUCTION:\n"
@@ -440,8 +694,19 @@ def notes_messages(
                 "\nEXISTING NOTE:\n"
                 f"{existing_note}\n"
                 "Update and extend the existing note with the new evidence; keep "
-                "still-valid points and drop anything the evidence contradicts."
+                "still-valid points and drop anything the evidence contradicts. "
+                "Return the complete updated note, not a diff or appended patch."
             )
+    rejected = [error.strip() for error in validation_errors if error.strip()]
+    if rejected:
+        user += (
+            "\nPREVIOUS ATTEMPT REJECTED VALIDATION:\n"
+            + "\n".join(f"- {error}" for error in rejected)
+            + "\nFix every listed issue in a complete corrected note. Include "
+            "exactly one section for every MAJOR SUBTOPICS item in order with "
+            "the exact subtopic text, non-empty teaching blocks, a meaningful "
+            "summary, and non-empty key_points."
+        )
     return [
         Message("system", _NOTES_SYSTEM),
         Message("user", user),
@@ -473,11 +738,40 @@ def diagram_repair_messages(topic_title: str, mermaid: str, error: str) -> list[
     ]
 
 
+def visual_repair_messages(topic_title: str, visual_html: str, error: str) -> list[Message]:
+    """Prompt to repair one invalid HTML/CSS section visual without touching prose.
+
+    Args:
+        topic_title: Topic/section label used in the focused repair prompt.
+        visual_html: The invalid visual HTML previously produced by the model.
+        error: Human-readable validation error to feed back to the model.
+
+    Returns:
+        System+user messages for a focused ``VisualSchema`` repair call; the
+        model returns only corrected visual_html/visual_caption fields.
+    """
+    return [
+        Message("system", _VISUAL_REPAIR_SYSTEM),
+        Message(
+            "user",
+            f"TOPIC: {topic_title}\n"
+            f"PREVIOUS VISUAL HTML:\n{visual_html}\n"
+            f"VALIDATION ERROR: {error}\n\n"
+            "Return ONLY the corrected visual as JSON with visual_html and "
+            "visual_caption. Do not return or rewrite the notes.",
+        ),
+    ]
+
+
 def quiz_messages(
     title: str,
     evidence: str,
     count: int,
     existing_questions: str = "",
+    *,
+    lesson: str = "",
+    target_sections: Sequence[tuple[str, str]] = (),
+    target_objectives: Sequence[tuple[str, str]] = (),
 ) -> list[Message]:
     """Prompt for ``count`` varied questions on one merged topic.
 
@@ -487,18 +781,48 @@ def quiz_messages(
         count: Number of questions requested.
         existing_questions: Previously generated questions (one per line)
             to keep/extend when new evidence arrives; empty for new topics.
+        lesson: Finished lesson text (notes) the learner studied; when given
+            it is authoritative over raw source evidence.
+        target_sections: Optional ``(section_id, label)`` pairs for a focused
+            coverage retry; when given only these missing sections are targeted.
+        target_objectives: Optional ``(objective_id, text)`` pairs for a
+            focused coverage retry.
 
     Returns:
         System+user messages for the quiz stage. No citations are requested.
     """
-    user = f"TOPIC: {title}\nCOUNT: {count}\nEVIDENCE:\n{evidence}"
+    user = f"TOPIC: {title}\nCOUNT: {count}\n"
+    if lesson.strip():
+        user += f"LESSON:\n{lesson.strip()}\n"
+    user += f"EVIDENCE:\n{evidence}"
+    targets: list[str] = []
+    if target_objectives:
+        targets.append(
+            "UNCOVERED OBJECTIVES (write questions targeting ONLY these; copy "
+            "each objective_id and objective text):\n"
+            + "\n".join(f"- {text} [objective_id: {oid}]" for oid, text in target_objectives)
+        )
+    if target_sections:
+        targets.append(
+            "UNCOVERED SECTIONS (target ONLY these when needed; copy each "
+            "section_id and label):\n"
+            + "\n".join(f"- {label} [section_id: {sid}]" for sid, label in target_sections)
+        )
+    if targets:
+        user += (
+            "\nCOVERAGE RETRY:\n"
+            + "\n".join(targets)
+            + "\nGenerate questions that cover every listed target, set "
+            "objective_id/section_id to the exact supplied IDs where applicable, "
+            "and do not duplicate existing questions or already-covered material."
+        )
     if existing_questions:
         user += (
             "\nEXISTING QUESTIONS:\n"
             f"{existing_questions}\n"
             "Keep still-valid questions, extend coverage with the new "
-            "evidence, vary type/difficulty, and do not duplicate existing "
-            "questions."
+            "lesson/evidence, vary type and question angle, and do not "
+            "duplicate existing questions."
         )
     return [
         Message("system", _QUIZ_SYSTEM),
@@ -553,26 +877,38 @@ def explain_messages(
     ]
 
 
-def outline_messages(topics: Sequence[tuple[str, str]]) -> list[Message]:
+def outline_messages(
+    topics: Sequence[tuple[str, str] | tuple[str, str, Sequence[str]]],
+) -> list[Message]:
     """Prompt for ordering merged topics into a study outline.
 
     The model must return every topic id exactly once; the caller validates
-    the permutation and falls back to deterministic order when it does not.
+    the permutation and prerequisite edges and falls back to deterministic
+    topological order when it does not.
 
     Args:
-        topics: ``(topic_id, title)`` pairs to order.
+        topics: ``(topic_id, title)`` pairs, or triples including a sequence
+            of prerequisite topic titles/concepts.
 
     Returns:
         System+user messages for the outline stage.
     """
-    listing = "\n".join(f"- {topic_id}: {title}" for topic_id, title in topics)
+    lines: list[str] = []
+    for item in topics:
+        if len(item) >= 3:
+            topic_id, title, prereqs = item[0], item[1], item[2]
+            preview = ", ".join(str(value) for value in prereqs) if prereqs else "none"
+            lines.append(f"- {topic_id}: {title} (prerequisites: {preview})")
+        else:
+            lines.append(f"- {item[0]}: {item[1]}")
     return [
         Message(
             "system",
             "You order course topics into a logical study sequence, prerequisites "
-            "first. Return every topic id exactly once and invent no new ids.",
+            "first. Respect listed prerequisite relationships, return every topic "
+            "id exactly once, and invent no new ids.",
         ),
-        Message("user", f"TOPICS:\n{listing}"),
+        Message("user", "TOPICS:\n" + "\n".join(lines)),
     ]
 
 
@@ -637,4 +973,236 @@ def ask_course_messages(question: str, chunks: Sequence[dict[str, str]]) -> list
             "segment_id/ts/page when applicable).",
         ),
         Message("user", "\n".join(lines).strip()),
+    ]
+
+
+def review_messages(
+    topic_title: str,
+    lesson_text: str,
+    quiz_text: str,
+    evidence: str,
+    *,
+    mode: str = "standard",
+) -> list[Message]:
+    """Prompt for a combined lesson + quiz content review.
+
+    Args:
+        topic_title: Title of the topic being reviewed.
+        lesson_text: Serialized lesson with stable ``[section_id: ...]`` and
+            ``[block_id: ...]`` markers.
+        quiz_text: Serialized questions with stable ``[question_id: ...]``
+            markers.
+        evidence: Private source evidence used to verify factual and source
+            consistency claims.
+        mode: Review mode label (``standard`` by default).
+
+    Returns:
+        System+user messages for one ``ContentReviewSchema`` review call.
+    """
+    normalized_mode = (mode or "standard").strip().lower() or "standard"
+    return [
+        Message("system", _REVIEW_SYSTEM),
+        Message(
+            "user",
+            f"TOPIC: {topic_title}\n"
+            f"REVIEW MODE: {normalized_mode}\n\n"
+            f"LESSON:\n{lesson_text}\n\n"
+            f"QUIZ:\n{quiz_text}\n\n"
+            "SOURCE EVIDENCE (private; verify factual and source claims against it):\n"
+            f"{evidence}\n\n"
+            "Review the complete lesson and quiz above together for concrete "
+            "defects only. Return JSON: "
+            '{"status": "passed"|"needs_repair", "issues": [...]}. '
+            "Give every issue a unique stable issue_id (issue_01, issue_02, ...) "
+            "and put EVERY affected location in its targets array using exact "
+            "[section_id: ...], [block_id: ...], and [question_id: ...] values "
+            "from the material: block targets are "
+            '{"type":"block","section_id":"...","id":"..."}, key_point targets '
+            '{"type":"key_point","id":"..."}, summary is '
+            '{"type":"summary","id":"summary"}, and question targets '
+            '{"type":"question","id":"..."}. One logical defect is one issue '
+            "with all affected targets; never duplicate it per location.",
+        ),
+    ]
+
+
+def lesson_review_messages(topic_title: str, lesson_text: str, evidence: str) -> list[Message]:
+    """Prompt for a focused lesson-only review (thorough mode).
+
+    Args:
+        topic_title: Title of the topic being reviewed.
+        lesson_text: Serialized lesson with stable section/block references.
+        evidence: Private source evidence.
+
+    Returns:
+        System+user messages for one lesson-focused ``ContentReviewSchema`` call.
+    """
+    return [
+        Message("system", _REVIEW_SYSTEM),
+        Message(
+            "user",
+            f"TOPIC: {topic_title}\n"
+            "FOCUSED REVIEW: lesson only (do not review quiz questions).\n\n"
+            f"LESSON:\n{lesson_text}\n\n"
+            "SOURCE EVIDENCE (private; verify factual and source claims against it):\n"
+            f"{evidence}\n\n"
+            "Review the lesson above for concrete defects only. Return JSON: "
+            '{"status": "passed"|"needs_repair", "issues": [...]}. '
+            "Give every issue a unique stable issue_id (issue_01, issue_02, ...) "
+            "and put EVERY affected location in its targets array using exact "
+            "[section_id: ...] and [block_id: ...] values from the material: "
+            'block targets are {"type":"block","section_id":"...","id":"..."}, '
+            'key_point targets {"type":"key_point","id":"..."}, and summary is '
+            '{"type":"summary","id":"summary"}. One logical defect is one issue '
+            "with all affected targets; never duplicate it per location.",
+        ),
+    ]
+
+
+def quiz_review_messages(
+    topic_title: str,
+    quiz_text: str,
+    evidence: str,
+    *,
+    lesson_text: str = "",
+) -> list[Message]:
+    """Prompt for a focused quiz-only review (thorough mode).
+
+    Args:
+        topic_title: Title of the topic being reviewed.
+        quiz_text: Serialized questions with stable ``[question_id: ...]``
+            markers.
+        evidence: Private source evidence.
+        lesson_text: Optional finished lesson the questions must be answerable
+            from.
+
+    Returns:
+        System+user messages for one quiz-focused ``ContentReviewSchema`` call.
+    """
+    lines = [
+        f"TOPIC: {topic_title}",
+        "FOCUSED REVIEW: quiz only (verify every question against the lesson and evidence).",
+    ]
+    if lesson_text.strip():
+        lines.append(f"LESSON (authoritative teaching material):\n{lesson_text.strip()}")
+    lines.append(f"QUIZ:\n{quiz_text}")
+    lines.append("SOURCE EVIDENCE (private; verify factual and source claims against it):")
+    lines.append(evidence)
+    lines.append(
+        "Review the quiz above for concrete defects only. Return JSON: "
+        '{"status": "passed"|"needs_repair", "issues": [...]}. '
+        "Give every issue a unique stable issue_id (issue_01, issue_02, ...) "
+        "and put EVERY affected location in its targets array using exact "
+        "[question_id: ...] and [section_id: ...] values from the material: "
+        'question targets are {"type":"question","id":"..."} and block targets '
+        '{"type":"block","section_id":"...","id":"..."}. One logical defect is '
+        "one issue with all affected targets; never duplicate it per location."
+    )
+    return [
+        Message("system", _REVIEW_SYSTEM),
+        Message("user", "\n\n".join(lines)),
+    ]
+
+
+def repair_messages(
+    topic_title: str,
+    issue_id: str,
+    issue_json: str,
+    targets_json: str,
+    evidence: str,
+    *,
+    context_text: str = "",
+) -> list[Message]:
+    """Prompt to repair one logical defect across all its affected targets.
+
+    Args:
+        topic_title: Title of the topic being repaired.
+        issue_id: Stable id of the logical issue being repaired.
+        issue_json: JSON of the reported issue including all affected targets.
+        targets_json: JSON keyed by target labels (``block:sec/b5``,
+            ``key_point:1``, ``question:q1``, ``summary``) whose values are
+            the current target content.
+        evidence: Private source evidence.
+        context_text: Optional surrounding lesson/section context.
+
+    Returns:
+        System+user messages for one ``RepairPatchSchema`` call.
+    """
+    lines = [
+        f"TOPIC: {topic_title}",
+        f"ISSUE ID: {issue_id}",
+        f"ISSUE JSON:\n{issue_json}",
+        f"AFFECTED TARGETS JSON:\n{targets_json}",
+    ]
+    if context_text.strip():
+        lines.append(f"CONTEXT:\n{context_text}")
+    lines.append(f"SOURCE EVIDENCE:\n{evidence}")
+    lines.append(
+        "Return ONLY the corrected patches as JSON matching RepairPatchSchema: "
+        f'{{"issue_id": "{issue_id}", "patches": [{{"target_type": "block", '
+        '"section_id": "...", "target_id": "b5", "block": {...}}, '
+        '{"target_type": "key_point", "target_id": "1", "text": "..."}, ...]}. '
+        "Include exactly one patch for every target key in AFFECTED TARGETS "
+        "JSON (labels look like block:sec/b5, key_point:1, question:q1, or "
+        "summary), echoing each target_type and target_id exactly (and "
+        "section_id for block patches). Do not return the whole note, unrelated "
+        "content, or any unrequested target."
+    )
+    return [
+        Message("system", _REPAIR_SYSTEM),
+        Message("user", "\n\n".join(lines)),
+    ]
+
+
+def verify_repair_messages(
+    topic_title: str,
+    issues_json: str,
+    original_targets_json: str,
+    repair_patches_json: str,
+    current_lesson: str,
+    current_quiz: str,
+    evidence: str,
+    *,
+    verification_round: int = 1,
+) -> list[Message]:
+    """Prompt to verify submitted repairs for every original review issue.
+
+    Args:
+        topic_title: Title of the topic being verified.
+        issues_json: JSON of the original findings with stable issue ids.
+        original_targets_json: JSON of the original affected target content
+            before repair, keyed by target label.
+        repair_patches_json: JSON of the proposed repair patches.
+        current_lesson: Complete current lesson after applying the repairs.
+        current_quiz: Complete current quiz after applying the repairs.
+        evidence: Private source evidence.
+        verification_round: 1-based verification round number.
+
+    Returns:
+        System+user messages for one ``RepairVerificationSchema`` call.
+    """
+    return [
+        Message("system", _VERIFY_SYSTEM),
+        Message(
+            "user",
+            f"TOPIC: {topic_title}\n"
+            f"VERIFICATION ROUND: {verification_round}\n\n"
+            f"ORIGINAL FINDINGS JSON:\n{issues_json}\n\n"
+            f"ORIGINAL AFFECTED CONTENT JSON:\n{original_targets_json}\n\n"
+            f"PROPOSED CORRECTIONS JSON:\n{repair_patches_json}\n\n"
+            f"COMPLETE CURRENT LESSON:\n{current_lesson}\n\n"
+            f"COMPLETE CURRENT QUIZ:\n{current_quiz}\n\n"
+            f"SOURCE EVIDENCE:\n{evidence}\n\n"
+            "Verify ONLY the original findings above against the complete "
+            "current lesson and quiz. Return ONLY JSON with the shape "
+            '{"results":[...],"new_issues":[...]}: {"results": [{"issue_id": '
+            '"...", "status": '
+            '"resolved"|"partially_resolved"|"unresolved"|"regression"|'
+            '"inconclusive", "remaining_targets": [{"type": "block", '
+            '"section_id": "...", "id": "..."}], "reason": "..."}], '
+            '"new_issues": [...]}. Include exactly one result for EVERY '
+            "submitted issue_id; never omit a verdict or treat a missing "
+            "verdict as success. Use remaining_targets for unresolved "
+            "locations, and put unrelated observations only in new_issues.",
+        ),
     ]

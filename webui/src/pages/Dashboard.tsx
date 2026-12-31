@@ -5,7 +5,7 @@
  * - Render the compact "My Library" header and "+ New course" action, a
  *   prominent Continue learning banner, a toolbar (filter tabs, folder chips,
  *   search, sort, Grid/List toggle), and either grid cards or compact list rows.
- * - Own library mutations: favorite/pin/archive/rename/folder/cover_color via
+ * - Own library mutations: favorite/pin/rename/folder/cover_color via
  *   `api.updateCourse` with local list updates, plus create/import/delete.
  * - Persist the Grid/List view under localStorage key `cg-library-view` and
  *   keep the last-visited pointer through `courseTheme`.
@@ -41,7 +41,7 @@ import type {
   LibraryView,
   SortKey,
 } from "../components/dashboard/LibraryFilters";
-import { deriveCourseSignals } from "../components/dashboard/librarySignals";
+import { courseHasStarted, deriveCourseSignals } from "../components/dashboard/librarySignals";
 import type { CourseSignals } from "../components/dashboard/librarySignals";
 import { useEventStream } from "../hooks/useEventStream";
 import { DropdownPanel, StaggerGrid, StaggerItem } from "../components/motion";
@@ -63,22 +63,17 @@ function readStoredView(): LibraryView {
 
 /**
  * Decide whether one course belongs in the given filter tab.
- *
- * Archived courses are only visible in the Archived tab and are excluded from
- * every other tab (including Processing, Failed, and Continue).
  */
 function matchesTab(
   course: CourseSummary,
   tab: LibraryTab,
   signals: CourseSignals,
 ): boolean {
-  if (tab === "archived") return course.archived;
-  if (course.archived) return false;
   switch (tab) {
     case "all":
       return true;
     case "in_progress":
-      return course.status === "started";
+      return course.status !== "complete" && courseHasStarted(course);
     case "completed":
       return course.status === "complete";
     case "processing":
@@ -237,15 +232,14 @@ export default function Dashboard() {
   }, [buildStreamStatus]);
 
   // Stable signature of the fields that affect Continue resolution so toggling
-  // favorite/pin/folder does not refetch progress, while archive/title/progress
-  // changes (or switching to the Archived tab) re-resolve the section.
+  // favorite/pin/folder does not refetch progress, while title/progress changes
+  // re-resolve the section.
   const continueInputKey = useMemo(() => {
     if (!courses) return "loading";
     const rows = courses.map((course) =>
       [
         course.id,
         course.title,
-        course.archived ? "1" : "0",
         course.has_draft_session ? "1" : "0",
         course.last_studied_topic_id ?? "",
         course.last_studied_topic_title ?? "",
@@ -256,19 +250,16 @@ export default function Dashboard() {
         course.cover_color ?? "",
       ].join("~"),
     );
-    return `${tab}|${rows.join("|")}`;
-  }, [courses, tab]);
+    return rows.join("|");
+  }, [courses]);
 
   // Resolve "Continue learning" once the library is known. Only the
   // last-visited course and summaries already flagged `has_draft_session` are
-  // queried for progress, so large libraries are never N+1 fetched. Archived
-  // courses participate only while the Archived tab is selected.
+  // queried for progress, so large libraries are never N+1 fetched.
   useEffect(() => {
     if (!courses) return;
     let cancelled = false;
-    const list = courses.filter((course) =>
-      tab === "archived" ? course.archived : !course.archived,
-    );
+    const list = courses;
 
     async function resolveContinue() {
       const lastVisited = latestLastVisited();
@@ -433,7 +424,6 @@ export default function Dashboard() {
       completed: 0,
       processing: 0,
       failed: 0,
-      archived: 0,
     };
     for (const course of courses ?? []) {
       const signals = signalsByCourse.get(course.id) ?? deriveCourseSignals(course, []);
@@ -506,8 +496,8 @@ export default function Dashboard() {
   }
 
   /**
-   * Apply one course PATCH (favorite, pinned, archived, title, folder,
-   * cover_color) and merge the returned fields into the local list without a
+   * Apply one course PATCH (favorite, pinned, title, folder, cover_color)
+   * and merge the returned fields into the local list without a
    * full library reload. Errors surface in the dashboard error banner.
    */
   async function onUpdateCourse(courseId: string, patch: CourseUpdateInput): Promise<void> {
@@ -526,7 +516,6 @@ export default function Dashboard() {
             title: updated.title ?? course.title,
             favorite: updated.favorite ?? patch.favorite ?? course.favorite,
             pinned: updated.pinned ?? patch.pinned ?? course.pinned,
-            archived: updated.archived ?? patch.archived ?? course.archived,
             folder:
               updated.folder !== undefined
                 ? updated.folder
@@ -626,7 +615,6 @@ export default function Dashboard() {
         completed: "Complete every topic in a course to see it here.",
         processing: "No builds or sources are processing right now.",
         failed: "No failed jobs or builds right now.",
-        archived: "Courses you archive will appear here.",
       };
       const folderNote = activeFolder ? ` in “${activeFolder}”` : "";
       const hint = activeFolder
@@ -655,17 +643,9 @@ export default function Dashboard() {
         />
       );
     }
-    return (
-      <EmptyState
-        title="No active courses"
-        hint="Everything in your library is archived. Restore a course from Archived to see it here."
-        action={
-          <button type="button" className="btn-ghost" onClick={() => setTab("archived")}>
-            View Archived
-          </button>
-        }
-      />
-    );
+    // A non-empty library always has at least one visible course on All
+    // courses with no folder/search filters, so there is no final fallback.
+    return null;
   }
 
   return (

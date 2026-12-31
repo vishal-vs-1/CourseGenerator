@@ -1,8 +1,20 @@
-/* Unit tests for MermaidDiagram's pure SVG download helpers. */
+/* Unit tests for MermaidDiagram's pure SVG download helpers and zoom lightbox
+ * shortcut-hint presentation. */
 
+import { createElement } from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { downloadSvgFile, svgFilename } from "./MermaidDiagram";
+import { MermaidDiagram, downloadSvgFile, svgFilename } from "./MermaidDiagram";
+
+vi.mock("mermaid", () => ({
+  default: {
+    initialize: vi.fn(),
+    render: vi.fn().mockResolvedValue({
+      svg: "<svg xmlns='http://www.w3.org/2000/svg'><text>Flow</text></svg>",
+    }),
+  },
+}));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -72,5 +84,27 @@ describe("downloadSvgFile", () => {
         value: originalRevoke,
       });
     }
+  });
+});
+
+describe("MermaidDiagram zoom lightbox", () => {
+  it("omits inline shortcut hints while keeping keyboard zoom and close", async () => {
+    render(createElement(MermaidDiagram, { code: "graph TD; A-->B", caption: "Flow" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Expand diagram" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Diagram zoom: Flow" });
+    expect(within(dialog).getByTitle("Zoom out")).toHaveAttribute("aria-label", "Zoom out");
+    expect(within(dialog).getByTitle("Zoom in")).toHaveAttribute("aria-label", "Zoom in");
+    expect(within(dialog).getByTitle("Reset zoom")).toHaveAttribute("aria-label", "Reset zoom");
+    expect(within(dialog).getByTitle("Close zoom view")).toHaveAttribute(
+      "aria-label",
+      "Close zoom view",
+    );
+    expect(dialog.textContent).not.toMatch(/Ctrl\/Cmd|double-click|\+\/- keys|Esc to close/);
+
+    fireEvent.keyDown(document, { key: "+" });
+    expect(within(dialog).getByText("120%")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });

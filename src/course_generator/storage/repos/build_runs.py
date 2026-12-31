@@ -29,6 +29,10 @@ class BuildRunRepository:
 
     @staticmethod
     def _from_row(row: Any) -> dict[str, Any]:
+        # Guard the nullable review column for rows read from legacy fixtures
+        # that construct build_runs without running the latest migration.
+        keys = row.keys() if hasattr(row, "keys") else ()
+        review_raw = row["review_json"] if "review_json" in keys else None
         return {
             "id": str(row["id"]),
             "course_id": str(row["course_id"]),
@@ -40,6 +44,7 @@ class BuildRunRepository:
             "error": row["error"],
             "steps": _decode_json(row["steps_json"], []),
             "usage": _decode_json(row["usage_json"], {}),
+            "review": _decode_json(review_raw, None),
             "topics_count": row["topics_count"],
             "notes_count": row["notes_count"],
             "questions_count": row["questions_count"],
@@ -99,25 +104,28 @@ class BuildRunRepository:
         error: str | None = None,
         steps: list[dict[str, Any]] | None = None,
         usage: dict[str, Any] | None = None,
+        review: dict[str, Any] | None = None,
         topics_count: int | None = None,
         notes_count: int | None = None,
         questions_count: int | None = None,
         finished_at: str | None = None,
     ) -> None:
-        """Mark a run finished and persist counts, steps, and usage telemetry."""
+        """Mark a run finished and persist counts, steps, usage, and review report."""
         current = self.get(run_id)
         next_steps = current["steps"] if steps is None else steps
         next_usage = current["usage"] if usage is None else usage
+        next_review = current["review"] if review is None else review
         self._db.execute(
             "UPDATE build_runs SET status = ?, message = ?, error = ?, steps_json = ?,"
-            " usage_json = ?, topics_count = ?, notes_count = ?, questions_count = ?,"
-            " finished_at = ? WHERE id = ?",
+            " usage_json = ?, review_json = ?, topics_count = ?, notes_count = ?,"
+            " questions_count = ?, finished_at = ? WHERE id = ?",
             (
                 status,
                 message,
                 error,
                 json.dumps(next_steps),
                 json.dumps(next_usage),
+                json.dumps(next_review) if next_review is not None else None,
                 topics_count,
                 notes_count,
                 questions_count,

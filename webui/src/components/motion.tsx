@@ -282,12 +282,15 @@ export function AnimatedModal({
   onClose,
   children,
   ariaLabel,
+  ariaRole = "dialog",
   className = "",
 }: {
   open: boolean;
   onClose: () => void;
   children: ReactNode;
   ariaLabel?: string;
+  /** Dialog semantics; use "alertdialog" for destructive confirmations. */
+  ariaRole?: "dialog" | "alertdialog";
   className?: string;
 }) {
   const reduce = useReducedMotion();
@@ -361,7 +364,7 @@ export function AnimatedModal({
     <Portal>
       <AnimatePresence>
         {open ? (
-          <div className="fixed inset-0 z-[65] flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-[65] flex items-end justify-center sm:items-center sm:p-4">
             <motion.div
               className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
               initial={{ opacity: 0 }}
@@ -373,14 +376,17 @@ export function AnimatedModal({
             />
             <motion.div
               ref={dialogRef}
-              role="dialog"
+              role={ariaRole}
               aria-modal="true"
               aria-label={ariaLabel}
               tabIndex={-1}
               onKeyDown={handleDialogKeyDown}
               // Shrink-wrap to the caller's width so narrow forms do not sit
               // inside a full-viewport blank surface; callers own max widths.
-              className={`bg-surface relative z-10 w-fit shadow-[var(--shadow-pop)] ${className}`}
+              // Below `sm` the dialog becomes a full-width bottom sheet capped
+              // at 85dvh so it stays thumb-reachable and never exceeds the
+              // visible viewport.
+              className={`bg-surface relative z-10 w-fit shadow-[var(--shadow-pop)] max-sm:!max-h-[85dvh] max-sm:!w-[100%] max-sm:!max-w-[100vw] max-sm:!rounded-t-2xl max-sm:!rounded-b-none ${className}`}
               initial={reduce ? false : { opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}

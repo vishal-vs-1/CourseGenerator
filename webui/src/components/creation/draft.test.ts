@@ -23,10 +23,10 @@ import {
   emptyStagedMaterial,
   failureSummary,
   isCaptionFile,
+  isVideoMaterialType,
   loadCreatePrefs,
   materialDetails,
   materialLabel,
-  parsePageRange,
   parseYouTubeUrl,
   pastedTextLabel,
   resolveInitialPrefs,
@@ -60,6 +60,18 @@ function makeFile(name: string, type = "", size = 5, lastModified = 1000): File 
 function makeItem(overrides: Partial<StagedMaterial> = {}): StagedMaterial {
   return { ...emptyStagedMaterial(overrides.type ?? "pdf"), ...overrides };
 }
+
+/** Only video/YouTube materials use video OCR timing and quality settings. */
+describe("isVideoMaterialType", () => {
+  it("is true only for video and YouTube material types", () => {
+    expect(isVideoMaterialType("video")).toBe(true);
+    expect(isVideoMaterialType("youtube")).toBe(true);
+    expect(isVideoMaterialType("pdf")).toBe(false);
+    expect(isVideoMaterialType("website")).toBe(false);
+    expect(isVideoMaterialType("audio")).toBe(false);
+    expect(isVideoMaterialType("text")).toBe(false);
+  });
+});
 
 /** Build a minimal SourceItem-shaped payload for mocked API responses. */
 function sourcePayload(title: string) {
@@ -254,35 +266,13 @@ describe("validation", () => {
     ).toBeNull();
   });
 
-  it("validates PDF files and optional page ranges", () => {
+  it("validates PDF files with whole-book ingestion", () => {
     expect(validateMaterial(makeItem({ type: "pdf", file: null }))).toBe("Choose a PDF file.");
     expect(validateMaterial(makeItem({ type: "pdf", file: makeFile("a.txt", "text/plain") }))).toBe(
       "Choose a PDF file (.pdf).",
     );
     const pdf = makeItem({ type: "pdf", file: makeFile("book.pdf", "application/pdf") });
     expect(validateMaterial(pdf)).toBeNull();
-    expect(validateMaterial({ ...pdf, pageStart: "1.5" })).toBe(
-      "Start page must be a whole number.",
-    );
-    expect(validateMaterial({ ...pdf, pageStart: "0" })).toBe("Start page must be at least 1.");
-    expect(validateMaterial({ ...pdf, pageEnd: "abc" })).toBe("End page must be a whole number.");
-    expect(validateMaterial({ ...pdf, pageStart: "9", pageEnd: "3" })).toBe(
-      "Start page must be on or before end page.",
-    );
-    expect(validateMaterial({ ...pdf, pageStart: "3", pageEnd: "3" })).toBeNull();
-    expect(validateMaterial({ ...pdf, pageStart: "", pageEnd: "4" })).toBeNull();
-  });
-
-  it("parses page ranges and returns inline errors", () => {
-    expect(parsePageRange("", "")).toEqual({ ok: true, start: null, end: null });
-    expect(parsePageRange("2", "5")).toEqual({ ok: true, start: 2, end: 5 });
-    expect(parsePageRange("", "7")).toEqual({ ok: true, start: null, end: 7 });
-    expect(parsePageRange("4", "")).toEqual({ ok: true, start: 4, end: null });
-    expect(parsePageRange("5", "2")).toEqual({
-      ok: false,
-      error: "Start page must be on or before end page.",
-    });
-    expect(parsePageRange("-1", "")).toEqual({ ok: false, error: "Start page must be at least 1." });
   });
 
   it("validates video/captions, audio, text, and duplicates", () => {
@@ -446,13 +436,9 @@ describe("queue labels and summaries", () => {
     const pdf = makeItem({
       type: "pdf",
       file: makeFile("book.pdf", "application/pdf", 2048),
-      pageStart: "3",
-      pageEnd: "9",
     });
     expect(materialLabel(pdf)).toBe("book.pdf");
-    expect(materialDetails(pdf)).toBe("2.0 KB · pages 3–9");
-    expect(materialDetails({ ...pdf, pageStart: "3", pageEnd: "" })).toBe("2.0 KB · from page 3");
-    expect(materialDetails({ ...pdf, pageStart: "", pageEnd: "" })).toBe("2.0 KB · whole book");
+    expect(materialDetails(pdf)).toBe("2.0 KB");
 
     const video = makeItem({
       type: "video",
@@ -499,13 +485,9 @@ describe("addStagedMaterial", () => {
   it("dispatches each material type to its API method", async () => {
     const pdfFile = makeFile("book.pdf", "application/pdf");
     await expect(
-      addStagedMaterial("c1", {
-        ...makeItem({ type: "pdf", file: pdfFile }),
-        pageStart: "2",
-        pageEnd: "8",
-      }),
+      addStagedMaterial("c1", makeItem({ type: "pdf", file: pdfFile })),
     ).resolves.toEqual({ kind: "added", title: "PDF" });
-    expect(api.uploadPdf).toHaveBeenCalledWith("c1", pdfFile, 2, 8);
+    expect(api.uploadPdf).toHaveBeenCalledWith("c1", pdfFile);
 
     const videoFile = makeFile("lesson.mp4", "video/mp4");
     const captions = makeFile("lesson.srt");

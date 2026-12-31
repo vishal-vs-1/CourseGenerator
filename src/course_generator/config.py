@@ -109,7 +109,9 @@ class LLMSettings:
     base_url: str = "https://opencode.ai/inference/go"
     api_key_env: str = "OPENCODE_API_KEY"
     session_id: str = "ses_course_generator"
-    timeout_s: float = 120.0
+    # Long model answers can legitimately take minutes; keep a finite bound
+    # (and real timeout diagnostics) instead of disabling timeouts altogether.
+    timeout_s: float = 300.0
     max_retries: int = 3
     model: str = ""
     embed_model: str = "text-embedding-3-small"

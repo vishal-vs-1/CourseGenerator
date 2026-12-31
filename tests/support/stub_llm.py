@@ -21,7 +21,7 @@ from course_generator.llm.schemas import (
     ContentTopicSchema,
     ContentTopicsSchema,
     ExplanationSchema,
-    NoteExampleSchema,
+    NoteBlockSchema,
     NoteSectionSchema,
     NotesSchema,
     QuestionSchema,
@@ -117,26 +117,128 @@ class StubLLM:
 
     def _notes(self, text: str) -> NotesSchema:
         topic = _value(text, "TOPIC") or "Topic"
-        evidence = _section(text, "EVIDENCE")
+        evidence = self._notes_evidence(text)
         sentences = _sentences(evidence)
         summary = " ".join(sentences[:2])[:400] or evidence[:200]
-        body_sentences = sentences[:3] or [evidence[:200]]
-        section_body = " ".join(body_sentences)[:600] or evidence[:200]
-        example_sentence = sentences[1] if len(sentences) > 1 else (evidence[:200] or summary)
+        if len(summary) < 20 or len(summary.split()) < 3:
+            summary = f"{summary} Study notes for {topic}.".strip()
+        # Parse numbered subtopics from the new evidence block when present so
+        # the stub returns one labeled section with inline examples per item.
+        subtopics = [
+            match.strip()
+            for match in re.findall(r"^\d+\.\s+(.+)$", evidence, re.MULTILINE)
+            if match.strip()
+        ]
+        if not subtopics:
+            subtopics = [topic]
+        sections: list[NoteSectionSchema] = []
+        for index, subtopic in enumerate(subtopics):
+            body_sentences = sentences[index : index + 3] or [evidence[:200]]
+            section_body = " ".join(body_sentences)[:600] or evidence[:200] or "No details."
+            example_sentence = (
+                sentences[index + 1] if len(sentences) > index + 1 else (evidence[:200] or summary)
+            )
+            blocks: list[NoteBlockSchema] = [
+                NoteBlockSchema(type="paragraph", text=section_body),
+            ]
+            # Only the first section gets a visual: visuals are optional and
+            # should appear only where they genuinely help.
+            if index == 0:
+                blocks.append(
+                    NoteBlockSchema(
+                        type="visual",
+                        visual_html=(
+                            '<div class="stub-visual">'
+                            f"<strong>{subtopic}</strong>"
+                            f"<p>{example_sentence or 'Visual summary.'}</p>"
+                            "</div>"
+                        ),
+                        visual_caption=f"Visual summary for {subtopic}",
+                    )
+                )
+            blocks.append(
+                NoteBlockSchema(
+                    type="example",
+                    title=f"Worked example: {subtopic[:60]}",
+                    variant="worked",
+                    text=example_sentence or "Example.",
+                )
+            )
+            sections.append(
+                NoteSectionSchema(
+                    subtopic=subtopic,
+                    heading=subtopic if subtopics != [topic] else topic,
+                    blocks=blocks,
+                )
+            )
+        key_points = [sentence[:200] for sentence in sentences[2:5]]
+        if not key_points:
+            key_points = [sentence[:200] for sentence in sentences[:2]] or [
+                summary or f"Key ideas about {topic}."
+            ]
         return NotesSchema(
             topic=topic,
             summary=summary or "No summary.",
-            sections=[NoteSectionSchema(heading=topic, body=section_body or "No details.")],
-            examples=[NoteExampleSchema(title="Example", body=example_sentence or "Example.")],
-            key_points=[sentence[:200] for sentence in sentences[2:5]],
+            sections=sections,
+            key_points=key_points,
         )
+
+    @staticmethod
+    def _notes_evidence(text: str) -> str:
+        """Extract the notes evidence content below the EVIDENCE header."""
+        match = re.search(r"^EVIDENCE:\s*$", text, re.MULTILINE)
+        rest = text[match.end() :] if match else text
+        stop = re.search(r"^(?:EXISTING NOTE|REWRITE INSTRUCTION|TOPIC)\b.*$", rest, re.MULTILINE)
+        if stop is not None:
+            rest = rest[: stop.start()]
+        lines = [
+            line
+            for line in rest.splitlines()
+            if line.strip() != "SOURCE CONTENT:" and not line.startswith("MAJOR SUBTOPICS")
+        ]
+        return "\n".join(lines).strip() or rest.strip()
+
+    @staticmethod
+    def _lesson_sections(text: str) -> list[tuple[str, str]]:
+        """Extract ``(label, section_id)`` pairs from the LESSON text."""
+        lesson = _section(text, "LESSON")
+        lines = lesson.splitlines()
+        sections: list[tuple[str, str]] = []
+        for index, line in enumerate(lines):
+            if not line.startswith("## "):
+                continue
+            label = re.sub(r"^## ", "", line).strip()
+            label = re.sub(r" \(subtopic: .*\)$", "", label).strip()
+            sid = ""
+            if index + 1 < len(lines):
+                match = re.match(r"^\[section_id:\s*([^\]]+)\]", lines[index + 1].strip())
+                if match:
+                    sid = match.group(1).strip()
+            sections.append((label, sid))
+        return sections
 
     def _quiz(self, text: str) -> QuizSchema:
         count = int(_value(text, "COUNT") or "3")
         evidence = _section(text, "EVIDENCE")
+        section_match = re.search(r"^- (.+)$", evidence, re.MULTILINE)
+        fallback_section = section_match.group(1).strip() if section_match else ""
+        lesson_sections = self._lesson_sections(text)
+        target_sections = [
+            (label.strip(), sid.strip())
+            for label, sid in re.findall(r"^- (.+?) \[section_id: ([^\]]+)\]$", text, re.MULTILINE)
+        ]
+        objective_pairs = [
+            (objective.strip(), oid.strip())
+            for objective, oid in re.findall(
+                r"^- (.+?) \[objective_id: ([^\]]+)\]$", text, re.MULTILINE
+            )
+        ]
+        target_objectives = objective_pairs[:]
+        sections = target_sections or lesson_sections
+        objectives = target_objectives
         questions: list[QuestionSchema] = []
         for sentence in _sentences(evidence, minimum=40):
-            words = _TOKEN.findall(sentence)
+            words = list(dict.fromkeys(_TOKEN.findall(sentence)))
             if len(words) < 2:
                 continue
             answer = max(words, key=len)
@@ -144,16 +246,45 @@ class StubLLM:
             if "_____" not in prompt:
                 continue
             distractors = [word for word in words if word != answer][:3]
-            if not distractors:
-                continue
+            filler = 1
+            while len(distractors) < 3:
+                candidate = f"Distractor{filler}"
+                filler += 1
+                if candidate != answer and candidate not in distractors:
+                    distractors.append(candidate)
+            options = [
+                {
+                    "text": option,
+                    "feedback": (
+                        f"Correct: {option} fits the sentence."
+                        if option == answer
+                        else f"Incorrect: {option} does not fit the sentence."
+                    ),
+                }
+                for option in [answer, *distractors]
+            ]
+            index = len(questions)
+            if sections:
+                section_label, section_id = sections[index % len(sections)]
+            else:
+                section_label, section_id = fallback_section, ""
+            objective_text, objective_id = (
+                objectives[index % len(objectives)] if objectives else ("", "")
+            )
             questions.append(
                 QuestionSchema(
                     type="mcq",
                     prompt=prompt,
-                    options=[answer, *distractors],
+                    options=options,
                     answer=answer,
                     explanation=f"The passage says: {sentence}",
                     difficulty=2,
+                    category="understanding",
+                    objective=objective_text,
+                    objective_id=objective_id,
+                    section=section_label,
+                    section_id=section_id,
+                    grading="exact",
                 )
             )
             if len(questions) >= count:
@@ -198,6 +329,8 @@ class StubLLM:
             title=title[:120],
             summary=summary,
             subtopics=[ContentSubtopicSchema(text=claim[:200]) for claim in claims],
+            learning_objectives=[f"Explain {title[:80]} in your own words."],
+            prerequisites=[],
         )
 
     def _merge(self, text: str) -> TopicMergeSchema:
@@ -208,7 +341,13 @@ class StubLLM:
             for sentence in _sentences(summary)[:3]:
                 subtopics.append(SubtopicSchema(text=sentence, covered_by=[source_id]))
         merged = " ".join(subtopic.text for subtopic in subtopics[:2])[:400]
-        return TopicMergeSchema(title=title, summary=merged, subtopics=subtopics)
+        return TopicMergeSchema(
+            title=title,
+            summary=merged,
+            subtopics=subtopics,
+            learning_objectives=[f"Explain {title[:80]} in your own words."],
+            prerequisites=[],
+        )
 
     def _explain(self, text: str) -> ExplanationSchema:
         correct = _value(text, "CORRECT")

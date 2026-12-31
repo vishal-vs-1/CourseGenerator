@@ -732,7 +732,7 @@ export default function SessionPage() {
               animate="center"
               exit="exit"
               transition={slideTransition}
-              className="panel p-6 sm:p-8"
+              className="panel p-4 sm:p-8"
             >
               <div className="mb-3 flex justify-end">
                 <div ref={actionsRef} className="relative">
@@ -786,6 +786,7 @@ export default function SessionPage() {
                     const isChosen = chosen === option;
                     const isCorrectOption = isRevealed && option === question.answer;
                     const isWrongPick = isRevealed && isChosen && !isCorrectOption;
+                    const feedback = question.option_feedback?.[option];
                     const optionState = isRevealed
                       ? isCorrectOption
                         ? "border-greenline bg-greenbg text-ink font-medium"
@@ -842,7 +843,16 @@ export default function SessionPage() {
                         >
                           {String.fromCharCode(65 + optionIndex)}
                         </span>
-                        <span className="min-w-0 flex-1">{option}</span>
+                        <span className="min-w-0 flex-1 break-words">
+                          <span className="block">{option}</span>
+                          {isRevealed &&
+                          typeof feedback === "string" &&
+                          feedback.trim() ? (
+                            <span className="text-muted mt-0.5 block text-xs leading-relaxed font-normal">
+                              {feedback}
+                            </span>
+                          ) : null}
+                        </span>
                         {isRevealed && isCorrectOption ? (
                           <motion.span
                             className="shrink-0"
@@ -956,7 +966,11 @@ export default function SessionPage() {
                     {question.topic_id ? (
                       <div className="mt-2.5">
                         <Link
-                          to={`/courses/${question.course_id}?topic=${question.topic_id}`}
+                          to={`/courses/${question.course_id}?topic=${question.topic_id}${
+                            question.section_id?.trim()
+                              ? `#note-section-${encodeURIComponent(question.section_id.trim())}`
+                              : ""
+                          }`}
                           className="btn-quiet text-accentink !px-1.5 text-xs"
                         >
                           Open notes
@@ -969,21 +983,21 @@ export default function SessionPage() {
             </motion.article>
           </AnimatePresence>
 
-          <nav className="border-line bg-canvas/95 sticky bottom-0 z-20 -mx-4 border-t px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-xl sm:border">
-            <div className="flex items-center gap-2">
+          <nav className="border-line bg-canvas/95 sticky bottom-0 z-20 -mx-4 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur sm:mx-0 sm:rounded-xl sm:border sm:pb-3">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                className="btn-ghost text-sm"
+                className="btn-ghost flex-1 justify-center text-sm sm:flex-none"
                 disabled={index === 0}
                 onClick={() => go(index - 1)}
               >
                 ← Previous
               </button>
-              <div className="flex-1" />
+              <div className="hidden flex-1 sm:block" />
               {isLast ? (
                 <button
                   type="button"
-                  className="btn-primary text-sm"
+                  className="btn-primary flex-1 justify-center text-sm sm:flex-none"
                   disabled={submitting}
                   onClick={openSummary}
                 >
@@ -993,33 +1007,13 @@ export default function SessionPage() {
               ) : (
                 <button
                   type="button"
-                  className="btn-primary text-sm"
+                  className="btn-primary flex-1 justify-center text-sm sm:flex-none"
                   onClick={() => go(index + 1)}
                 >
                   Next →
                 </button>
               )}
             </div>
-            <p
-              className="text-faint mt-2 flex flex-wrap items-center justify-center gap-1.5 text-xs"
-              aria-hidden="true"
-            >
-              <span className="kbd">←</span>
-              <span className="kbd">→</span>
-              <span>move</span>
-              {current.options.length > 0 ? (
-                <>
-                  <span className="mx-1">·</span>
-                  <span className="kbd">1</span>
-                  <span>–</span>
-                  <span className="kbd">{Math.min(9, current.options.length)}</span>
-                  <span>pick</span>
-                </>
-              ) : null}
-              <span className="mx-1">·</span>
-              <span className="kbd">Enter</span>
-              <span>{isLast ? "submit" : "next"}</span>
-            </p>
           </nav>
         </div>
 
@@ -1042,7 +1036,7 @@ export default function SessionPage() {
           if (!submitting) setSummaryOpen(false);
         }}
         ariaLabel="Review and submit session"
-        className="border-line max-w-md rounded-xl border p-6"
+        className="border-line max-w-md rounded-xl border p-6 max-sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]"
       >
         <h2 className="text-ink text-lg font-semibold">Review &amp; submit</h2>
         <p className="text-muted mt-1 text-sm leading-relaxed">

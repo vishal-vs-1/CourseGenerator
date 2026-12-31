@@ -60,7 +60,6 @@ def _course_meta_json(course: Any) -> dict[str, Any]:
     return {
         "favorite": bool(course.favorite),
         "pinned": bool(course.pinned),
-        "archived": course.archived_at is not None,
         "folder": course.folder,
         "cover_color": course.cover_color,
     }
@@ -133,7 +132,6 @@ class _CoursePatch(BaseModel):
     title: str | None = None
     favorite: bool | None = None
     pinned: bool | None = None
-    archived: bool | None = None
     folder: str | None = None
     cover_color: str | None = None
 
@@ -239,7 +237,7 @@ def build_courses_router(container: AppContainer) -> APIRouter:
 
     @router.patch("/api/courses/{course_id}")
     def api_patch_course(course_id: str, body: _CoursePatch) -> dict[str, Any]:
-        """Update course title and library metadata (favorite/pin/archive/folder/cover)."""
+        """Update course title and library metadata (favorite/pin/folder/cover)."""
         updates: dict[str, Any] = {}
         if body.title is not None:
             updates["title"] = body.title
@@ -247,8 +245,6 @@ def build_courses_router(container: AppContainer) -> APIRouter:
             updates["favorite"] = body.favorite
         if body.pinned is not None:
             updates["pinned"] = body.pinned
-        if body.archived is not None:
-            updates["archived"] = body.archived
         # Folder/cover color accept explicit null to clear; omitted fields stay.
         if "folder" in body.model_fields_set:
             updates["folder"] = body.folder

@@ -11,7 +11,7 @@ import type { CourseSummary } from "../../types";
 import { ProgressBar } from "../ui";
 import { CourseMenu } from "./CourseMenu";
 import { coverSolidFor, coverPresetKey } from "./coverPresets";
-import { deriveCourseSignals, formatLastStudied } from "./librarySignals";
+import { courseHasStarted, deriveCourseSignals, formatLastStudied } from "./librarySignals";
 import type { CourseSignals } from "./librarySignals";
 
 /** Props for {@link CompactCourseRow}. */
@@ -57,8 +57,9 @@ export function CompactCourseRow({
   const iconColor = coverSolidFor(course.title, course.cover_color);
   const lastTopic = course.last_studied_topic_title?.trim() || null;
   const lastStudied = course.last_studied_at ? formatLastStudied(course.last_studied_at) : null;
-  const readyToStart = course.topic_count > 0 && course.read_topics <= 0;
-  const started = course.topic_count > 0 && course.read_topics > 0;
+  const started = courseHasStarted(course);
+  const readyToStart = course.topic_count > 0 && !started;
+  const showProgress = started && course.topic_count > 0;
   const readingLabel =
     course.topic_count === 0
       ? "No topics yet"
@@ -141,7 +142,7 @@ export function CompactCourseRow({
       </div>
 
       <div className="hidden w-28 shrink-0 sm:block">
-        {started ? <ProgressBar pct={readPct} /> : null}
+        {showProgress ? <ProgressBar pct={readPct} /> : null}
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
@@ -150,7 +151,7 @@ export function CompactCourseRow({
           className="btn-primary !h-8 !px-3 !py-0 text-xs"
           onClick={recordVisit}
         >
-          {course.read_topics > 0 ? "Continue" : "Start"}
+          {started ? "Continue" : "Start"}
         </Link>
         {course.topic_count > 0 ? (
           <Link
@@ -166,7 +167,6 @@ export function CompactCourseRow({
           courseTitle={course.title}
           favorite={course.favorite}
           pinned={course.pinned}
-          archived={course.archived}
           folder={folder}
           coverColor={course.cover_color}
           knownFolders={knownFolders}

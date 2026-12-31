@@ -768,7 +768,10 @@ def test_build_generates_notes_and_quiz(client: TestClient) -> None:
     assert notes_payload["topics"][0]["title"] == "Compression"
     assert notes_payload["notes"], "expected generated notes"
     note = notes_payload["notes"][notes_payload["topics"][0]["id"]]
-    assert note["sections"] and note["examples"]
+    assert note["sections"]
+    assert note["sections"][0]["subtopic"]
+    assert note["sections"][0]["examples"]
+    assert note["examples"] == []
     assert "gaps" not in note and "timestamps" not in note
     assert notes_payload["topics"][0]["subtopics"] == [
         {"text": sub["text"]} for sub in notes_payload["topics"][0]["subtopics"]

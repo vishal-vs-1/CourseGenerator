@@ -11,7 +11,7 @@ Boundaries:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .enums import (
     JobState,
@@ -36,11 +36,10 @@ class Course:
     # Video download height cap for the visual pass (the file is fetched
     # up front when ASR needs it and reused by a later OCR pass).
     visual_height: int = 480
-    # Library metadata (migration 023). ``archived_at`` is the archive stamp;
-    # None means active. Folder and cover color are optional learner labels.
+    # Library metadata (migration 023). Folder and cover color are optional
+    # learner labels.
     favorite: bool = False
     pinned: bool = False
-    archived_at: str | None = None
     folder: str | None = None
     cover_color: str | None = None
 
@@ -158,6 +157,12 @@ class CourseTopic:
     summary: str
     position: int
     subtopics: tuple[Subtopic, ...]
+    # Structured curriculum metadata; defaults keep older rows/tests valid.
+    learning_objectives: tuple[str, ...] = ()
+    prerequisites: tuple[str, ...] = ()
+    # Stable objective identifiers aligned with learning_objectives; legacy
+    # rows derive deterministic fallbacks via domain.refs.
+    learning_objective_ids: tuple[str, ...] = ()
 
     @property
     def source_ids(self) -> tuple[str, ...]:
@@ -210,6 +215,21 @@ class Question:
     # Manual-curation markers (defaults keep older constructors/tests valid).
     flagged: bool = False
     edited_at: str | None = None
+    # Assessment metadata; all optional so legacy rows and callers stay valid.
+    category: str = ""
+    objective: str = ""
+    section: str = ""
+    accepted_answers: tuple[str, ...] = ()
+    # Short-answer grading mode: "exact" (objective matcher) or "rubric"
+    # (model answer + self-assessment rubric, never string-matched).
+    grading: str = "exact"
+    rubric: tuple[str, ...] = ()
+    # Keyed by exact option text so shuffling keeps feedback attached.
+    option_feedback: dict[str, str] = field(default_factory=dict)
+    # Stable lesson references validated against the finished lesson; legacy
+    # rows leave them empty and fall back to textual section/objective labels.
+    section_id: str = ""
+    objective_id: str = ""
 
     def __post_init__(self) -> None:
         """Reject MCQs whose answer cannot be found among their options."""
@@ -239,11 +259,63 @@ class Job:
 
 
 @dataclass(frozen=True)
+class NoteBlock:
+    """One ordered instructional block inside a note section.
+
+    ``type`` selects how the block renders: ``paragraph``, ``code``,
+    ``output``, ``callout``, ``table``, ``example``, ``visual``, or
+    ``self_check``. Unused fields stay empty/default so a single frozen shape
+    can cross persistence, API, export, and renderer boundaries without a
+    tagged-union deserializer.
+
+    ``id`` is a stable per-section block identifier (for example ``b1``,
+    ``b2``) generated in block order and preserved across serialization,
+    persistence, and manual edits so reviewers can target specific blocks.
+    Legacy blocks constructed without an id leave it empty.
+    """
+
+    type: str
+    text: str = ""
+    title: str = ""
+    variant: str = ""
+    language: str = ""
+    code: str = ""
+    headers: tuple[str, ...] = ()
+    rows: tuple[tuple[str, ...], ...] = ()
+    visual_html: str = ""
+    visual_caption: str = ""
+    # Optional versioned structured diagram data (kind flow/sequence/
+    # step_trace/ring); when present renderers show it instead of raw
+    # visual_html.
+    diagram: dict[str, object] | None = None
+    question: str = ""
+    answer: str = ""
+    # Stable per-section block identifier (b1, b2, ...); empty on legacy rows.
+    id: str = ""
+
+
+@dataclass(frozen=True)
 class NoteSection:
-    """One in-depth explanation section of a generated note."""
+    """One in-depth explanation section of a generated note.
+
+    New notes map one section to one ``subtopic`` and carry an ordered
+    ``blocks`` list (paragraphs, code, callouts, examples, optional visual,
+    self-checks) so the model controls the teaching sequence. Legacy fields
+    (``body``/``examples``/``visual_html``/``diagram``) stay supported as a
+    fallback for older rows, imports, and tests.
+    """
 
     heading: str
     body: str
+    subtopic: str = ""
+    examples: tuple[NoteExample, ...] = ()
+    diagram: dict[str, str] | None = None
+    visual_html: str = ""
+    visual_caption: str = ""
+    blocks: tuple[NoteBlock, ...] = ()
+    # Stable section identifier preserved across heading edits/reordering;
+    # legacy rows may leave it empty and fall back to textual links.
+    id: str = ""
 
 
 @dataclass(frozen=True)

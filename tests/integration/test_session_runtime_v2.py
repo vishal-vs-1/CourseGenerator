@@ -606,6 +606,108 @@ def test_export_import_roundtrips_exact_session_dates_and_snapshots(
     assert new_draft_session.json()["flags"] == [new_q0]
 
 
+def test_session_grades_short_accepted_answers_and_skips_rubric_stats(
+    client: TestClient,
+) -> None:
+    """Exact short answers accept stored alternatives; rubric items stay ungraded."""
+    course_id = make_course(client)
+    topic_id = add_topic(client, course_id)
+    questions = [
+        Question(
+            id="q_short_gzip",
+            course_id=course_id,
+            topic_id=topic_id,
+            origin=QuestionOrigin.VIDEO,
+            type=QuestionType.SHORT,
+            prompt="Which compressor is fastest for tiny payloads?",
+            options=(),
+            answer="gzip",
+            explanation="CPU cost dominates for tiny payloads.",
+            difficulty=1,
+            source_ref=None,
+            category="recall",
+            objective="Name the fastest codec for tiny payloads.",
+            section="Compression basics",
+            accepted_answers=("GNU zip", "gzip"),
+        ),
+        Question(
+            id="q_rubric_ownership",
+            course_id=course_id,
+            topic_id=topic_id,
+            origin=QuestionOrigin.VIDEO,
+            type=QuestionType.SHORT,
+            prompt="Explain how a move affects the original binding.",
+            options=(),
+            answer="A move transfers ownership and invalidates the original binding.",
+            explanation="Moves avoid double frees by leaving the source unusable.",
+            difficulty=3,
+            source_ref=None,
+            category="analysis",
+            objective="Explain ownership transfer.",
+            section="Moves",
+            grading="rubric",
+            rubric=("Mentions ownership transfer.", "Mentions source invalidation."),
+        ),
+    ]
+    QuestionRepository(client.app.state.db).add_many(questions, PROMPT_VERSION)
+    session_id = create_session(
+        client,
+        course_id,
+        {
+            "question_ids": ["q_short_gzip", "q_rubric_ownership"],
+            "shuffle_questions": False,
+            "shuffle_answers": False,
+        },
+    )
+    items = client.get(f"/api/sessions/{session_id}").json()["items"]
+    short_payload = items[0]["question"]
+    rubric_payload = items[1]["question"]
+    assert short_payload["accepted_answers"] == ["GNU zip", "gzip"]
+    assert short_payload["grading"] == "exact"
+    assert short_payload["rubric"] == []
+    assert short_payload["option_feedback"] == {}
+    assert short_payload["category"] == "recall"
+    assert rubric_payload["grading"] == "rubric"
+    assert rubric_payload["rubric"] == [
+        "Mentions ownership transfer.",
+        "Mentions source invalidation.",
+    ]
+    assert rubric_payload["accepted_answers"] == []
+
+    graded = client.post(
+        f"/api/sessions/{session_id}/results",
+        json={
+            "answers": {
+                "q_short_gzip": "  GNU ZIP! ",
+                "q_rubric_ownership": "anything typed",
+            }
+        },
+    )
+    assert graded.status_code == 200, graded.text
+    by_id = {item["question"]["id"]: item for item in graded.json()["results"]}
+    assert by_id["q_short_gzip"]["correct"] is True
+    assert "pending_self_assessment" not in by_id["q_short_gzip"]
+    assert by_id["q_rubric_ownership"]["correct"] is False
+    assert by_id["q_rubric_ownership"]["pending_self_assessment"] is True
+
+    stats = client.app.state.db.query(
+        "SELECT question_id, times_seen, correct, wrong FROM question_stats"
+    )
+    assert [dict(row) for row in stats] == [
+        {"question_id": "q_short_gzip", "times_seen": 1, "correct": 1, "wrong": 0}
+    ]
+
+    stored = client.get(f"/api/sessions/{session_id}/results").json()["results"]
+    stored_by_id = {item["question"]["id"]: item for item in stored}
+    assert stored_by_id["q_rubric_ownership"]["pending_self_assessment"] is True
+    retry = client.post(
+        f"/api/sessions/{session_id}/results",
+        json={"answers": {"q_short_gzip": "wrong", "q_rubric_ownership": "changed"}},
+    )
+    assert retry.status_code == 200
+    assert {item["question"]["id"]: item for item in retry.json()["results"]} == stored_by_id
+
+
 def test_legacy_session_without_snapshot_falls_back_to_live_bank_safely(
     client: TestClient,
 ) -> None:

@@ -234,6 +234,13 @@ describe("TopicSidebar chapter groups", () => {
     expect(within(activeRow).getByLabelText("3 practice questions")).toBeInTheDocument();
   });
 
+  it("omits the keyboard-shortcut hint footer from the desktop rail", () => {
+    render(<TopicSidebar {...makeProps([makeTopic(1), makeTopic(2)])} />);
+    const aside = screen.getByRole("complementary", { name: "Curriculum" });
+    expect(aside.querySelectorAll(".kbd")).toHaveLength(0);
+    expect(aside.textContent).not.toMatch(/focus mode/);
+  });
+
   it("removes mobile disclosure counters while keeping the curriculum summary", () => {
     const topics = [makeTopic(1), makeTopic(2), makeTopic(3)];
     render(

@@ -87,7 +87,7 @@ def repeated_words(count: int) -> str:
 
 
 def test_course_library_metadata_patch_and_list_fields(client: TestClient) -> None:
-    """Patch updates title/favorite/pin/archive/folder/cover; list/detail expose them."""
+    """Patch updates title/favorite/pin/folder/cover; list/detail expose them."""
     course_id = make_course(client, "rust async")
     patched = client.patch(f"/api/courses/{course_id}", json={"title": "  core rust  "})
     assert patched.status_code == 200
@@ -97,7 +97,6 @@ def test_course_library_metadata_patch_and_list_fields(client: TestClient) -> No
             "title": "Core Rust",
             "favorite": False,
             "pinned": False,
-            "archived": False,
             "folder": None,
             "cover_color": None,
         }
@@ -108,7 +107,6 @@ def test_course_library_metadata_patch_and_list_fields(client: TestClient) -> No
         json={
             "favorite": True,
             "pinned": True,
-            "archived": True,
             "folder": "  Systems  ",
             "cover_color": "blue_1",
         },
@@ -117,13 +115,13 @@ def test_course_library_metadata_patch_and_list_fields(client: TestClient) -> No
     course = updated.json()["course"]
     assert course["favorite"] is True
     assert course["pinned"] is True
-    assert course["archived"] is True
     assert course["folder"] == "Systems"
     assert course["cover_color"] == "blue_1"
-    archived_row = client.app.state.db.query_one(
-        "SELECT archived_at FROM courses WHERE id = ?", (course_id,)
-    )
-    assert archived_row["archived_at"] is not None
+    assert "archived" not in course
+    course_columns = {
+        row["name"] for row in client.app.state.db.query("PRAGMA table_info(courses)")
+    }
+    assert "archived_at" not in course_columns
 
     second_id = make_course(client, "Go")
     listing = client.get("/api/courses").json()["courses"]
@@ -131,32 +129,28 @@ def test_course_library_metadata_patch_and_list_fields(client: TestClient) -> No
     summary = next(item for item in listing if item["id"] == course_id)
     assert summary["favorite"] is True
     assert summary["pinned"] is True
-    assert summary["archived"] is True
+    assert "archived" not in summary
     assert summary["folder"] == "Systems"
     assert summary["cover_color"] == "blue_1"
 
     detail = client.get(f"/api/courses/{course_id}").json()
     assert detail["favorite"] is True
     assert detail["pinned"] is True
-    assert detail["archived"] is True
+    assert "archived" not in detail
     assert detail["folder"] == "Systems"
     assert detail["cover_color"] == "blue_1"
 
     cleared = client.patch(
         f"/api/courses/{course_id}",
-        json={"archived": False, "folder": "   ", "cover_color": None},
+        json={"folder": "   ", "cover_color": None},
     )
     assert cleared.status_code == 200
     cleared_course = cleared.json()["course"]
-    assert cleared_course["archived"] is False
+    assert "archived" not in cleared_course
     assert cleared_course["folder"] is None
     assert cleared_course["cover_color"] is None
     assert cleared_course["favorite"] is True
     assert cleared_course["pinned"] is True
-    cleared_row = client.app.state.db.query_one(
-        "SELECT archived_at FROM courses WHERE id = ?", (course_id,)
-    )
-    assert cleared_row["archived_at"] is None
 
     for bad_color in ("Bad Color", "", "UPPER", "a" * 25, "bad!"):
         invalid = client.patch(f"/api/courses/{course_id}", json={"cover_color": bad_color})

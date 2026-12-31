@@ -22,7 +22,6 @@ import {
   Check,
   Eye,
   EyeOff,
-  Keyboard,
   Layers,
   RefreshCw,
   RotateCcw,
@@ -61,14 +60,11 @@ const CARD_VARIANTS = {
   exit: (reduce: boolean) => ({ opacity: 0, x: reduce ? 0 : -CARD_SLIDE_PX }),
 };
 
-const RATING_META: Record<
-  Rating,
-  { label: string; key: string; hint: string; tint: string }
-> = {
-  0: { label: "Again", key: "1", hint: "Missed it", tint: "tint-rose" },
-  1: { label: "Hard", key: "2", hint: "Struggled", tint: "tint-amber" },
-  2: { label: "Good", key: "3", hint: "Got it", tint: "tint-green" },
-  3: { label: "Easy", key: "4", hint: "Instant", tint: "tint-green" },
+const RATING_META: Record<Rating, { label: string; hint: string; tint: string }> = {
+  0: { label: "Again", hint: "Missed it", tint: "tint-rose" },
+  1: { label: "Hard", hint: "Struggled", tint: "tint-amber" },
+  2: { label: "Good", hint: "Got it", tint: "tint-green" },
+  3: { label: "Easy", hint: "Instant", tint: "tint-green" },
 };
 
 /** Fresh per-pass tally of ratings. */
@@ -135,26 +131,6 @@ function BackToCourse({ courseId }: { courseId: string }) {
       <ArrowLeft className="h-4 w-4" strokeWidth={1.8} aria-hidden="true" />
       Back to course
     </Link>
-  );
-}
-
-/** Footer strip listing the keyboard shortcuts available while studying. */
-function KeyboardHints() {
-  return (
-    <footer className="text-muted border-line flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-t pt-4 text-xs">
-      <span className="text-ink2 inline-flex items-center gap-1.5 font-medium">
-        <Keyboard className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
-        Shortcuts
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <span className="kbd">Space</span> flip
-      </span>
-      {RATING_ORDER.map((rating) => (
-        <span key={rating} className="inline-flex items-center gap-1.5">
-          <span className="kbd">{RATING_META[rating].key}</span> {RATING_META[rating].label}
-        </span>
-      ))}
-    </footer>
   );
 }
 
@@ -461,7 +437,7 @@ export default function FlashcardsPage({
         {embedded ? null : <BackToCourse courseId={courseId} />}
         <EmptyState
           title="No flashcards yet"
-          hint="Flashcards are generated from the course's note key points, sections, and quiz questions. Build the course first, then come back to study."
+          hint="Flashcards come from this course's note key points, sections, and quiz questions. They will appear here once the course includes study notes."
           action={
             embedded ? undefined : (
               <Link to={`/courses/${courseId}`} className="btn-primary">
@@ -753,10 +729,6 @@ export default function FlashcardsPage({
                     >
                       <div className="text-muted flex items-center justify-between gap-2 text-xs font-semibold">
                         <span>Question</span>
-                        <span className="text-faint flex items-center gap-1.5 normal-case tracking-normal">
-                          <Eye className="h-3.5 w-3.5" strokeWidth={1.7} aria-hidden="true" />
-                          Space to reveal
-                        </span>
                       </div>
                       <div className="flex min-h-0 flex-1 overflow-y-auto py-4">
                         <p className="text-ink my-auto w-full text-center text-xl leading-relaxed font-semibold tracking-tight sm:text-2xl">
@@ -764,7 +736,7 @@ export default function FlashcardsPage({
                         </p>
                       </div>
                       <p className="text-faint text-center text-xs">
-                        Click the card or press Space to see the answer
+                        Click the card to see the answer
                       </p>
                     </div>
 
@@ -779,10 +751,6 @@ export default function FlashcardsPage({
                     >
                       <div className="flex items-center justify-between gap-2 text-xs font-semibold">
                         <span className="text-accentink">Answer</span>
-                        <span className="text-faint flex items-center gap-1.5 normal-case tracking-normal">
-                          <EyeOff className="h-3.5 w-3.5" strokeWidth={1.7} aria-hidden="true" />
-                          Space to flip back
-                        </span>
                       </div>
                       <div className="flex min-h-0 flex-1 overflow-y-auto py-4">
                         <p className="text-ink2 my-auto w-full text-center text-base leading-relaxed whitespace-pre-line sm:text-lg">
@@ -790,7 +758,7 @@ export default function FlashcardsPage({
                         </p>
                       </div>
                       <p className="text-faint text-center text-xs">
-                        Rate your recall with the buttons below or keys 1–4
+                        Rate your recall with the buttons below
                       </p>
                     </div>
                   </motion.div>
@@ -809,7 +777,6 @@ export default function FlashcardsPage({
                       <Eye className="h-4 w-4" strokeWidth={1.8} aria-hidden="true" />
                     )}
                     {flipped ? "Show question" : "Show answer"}
-                    <span className="kbd">Space</span>
                   </button>
                 </div>
 
@@ -826,10 +793,7 @@ export default function FlashcardsPage({
                             onClick={() => void rateCard(rating)}
                             className={`${meta.tint} flex flex-col items-center gap-0.5 rounded-xl border px-3 py-2 text-xs font-semibold transition hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-55 sm:text-sm`}
                           >
-                            <span className="flex items-center gap-1.5">
-                              <span className="kbd">{meta.key}</span>
-                              {meta.label}
-                            </span>
+                            <span>{meta.label}</span>
                             <span className="text-xs font-normal opacity-80">{meta.hint}</span>
                           </button>
                         );
@@ -844,8 +808,7 @@ export default function FlashcardsPage({
                   </div>
                 ) : (
                   <p className="text-muted text-center text-xs">
-                    Reveal the answer to rate your recall with <span className="kbd">1</span>–
-                    <span className="kbd">4</span>.
+                    Reveal the answer to rate your recall.
                   </p>
                 )}
 
@@ -855,8 +818,6 @@ export default function FlashcardsPage({
           </AnimatePresence>
         </section>
       )}
-
-      <KeyboardHints />
     </div>
   );
 }

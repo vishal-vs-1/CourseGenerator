@@ -53,6 +53,7 @@ from ..storage.repositories import (
     JobRepository,
     NotesRepository,
     QuestionRepository,
+    ReviewDraftRepository,
     SegmentRepository,
     SessionRepository,
     SourceRepository,
@@ -100,6 +101,7 @@ class AppContainer:
     builds: BuildManager
     events: EventBroker
     build_runs: BuildRunRepository
+    review_drafts: ReviewDraftRepository
     worker: Worker
     subtitle_worker: Worker
     download_worker: Worker
@@ -251,6 +253,7 @@ def build_container(
     playlist_batches = PlaylistBatchRepository(db)
     gateway_models = GatewayModelRepository(db)
     build_runs = BuildRunRepository(db)
+    review_drafts = ReviewDraftRepository(db)
     events = EventBroker()
 
     def resolve_llm(
@@ -293,6 +296,7 @@ def build_container(
             sources=sources,
             courses=courses,
             researcher=active_researcher,
+            review_drafts=review_drafts,
         )
 
     builder = new_builder(active_llm)
@@ -483,6 +487,7 @@ def build_container(
         builds=builds,
         events=events,
         build_runs=build_runs,
+        review_drafts=review_drafts,
         worker=worker,
         subtitle_worker=subtitle_worker,
         download_worker=download_worker,

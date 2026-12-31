@@ -35,6 +35,7 @@ import type { ThemeMode } from "../themeMode";
 import {
   ConfirmButton,
   ErrorBanner,
+  InfoHint,
   ProgressBar,
   SettingRow,
   Spinner,
@@ -44,9 +45,7 @@ import type { AsrModelStatus, SettingsStatus, StorageInfo } from "../types";
 /* Local appearance preference keys shared with App.tsx and main.tsx. */
 type ReaderWidth = "normal" | "wide";
 const READER_WIDTH_KEY = "cg-reader-width";
-const REDUCE_MOTION_KEY = "cg-reduce-motion";
 const READER_WIDTH_CHANGE_EVENT = "cg-reader-width-change";
-const REDUCE_MOTION_CHANGE_EVENT = "cg-reduce-motion-change";
 
 /** Read a localStorage value without throwing when storage is blocked. */
 function safeGetItem(key: string): string | null {
@@ -73,24 +72,6 @@ function applyReaderWidth(width: ReaderWidth, persist: boolean): void {
     }
   }
   window.dispatchEvent(new Event(READER_WIDTH_CHANGE_EVENT));
-}
-
-/** Read the persisted reduce-motion preference (unset defaults to motion). */
-function readReduceMotion(): boolean {
-  return safeGetItem(REDUCE_MOTION_KEY) === "true";
-}
-
-/** Apply the reduce-motion preference and optionally persist the choice. */
-function applyReduceMotion(value: boolean, persist: boolean): void {
-  document.documentElement.dataset.reduceMotion = value ? "true" : "false";
-  if (persist) {
-    try {
-      localStorage.setItem(REDUCE_MOTION_KEY, value ? "true" : "false");
-    } catch {
-      /* Private mode: preference still applies for this session. */
-    }
-  }
-  window.dispatchEvent(new Event(REDUCE_MOTION_CHANGE_EVENT));
 }
 
 /** Format a byte count compactly (for example "2.3 GB"). */
@@ -124,6 +105,15 @@ export default function SettingsPage() {
   const [initialModel, setInitialModel] = useState("");
   const [thinking, setThinking] = useState("off");
   const [initialThinking, setInitialThinking] = useState("off");
+  const [reviewMode, setReviewMode] = useState<"off" | "standard" | "thorough">("standard");
+  const [initialReviewMode, setInitialReviewMode] =
+    useState<"off" | "standard" | "thorough">("standard");
+  const [lastEnabledReviewMode, setLastEnabledReviewMode] =
+    useState<"standard" | "thorough">("standard");
+  const [reviewerModel, setReviewerModel] = useState("");
+  const [initialReviewerModel, setInitialReviewerModel] = useState("");
+  const [reviewerThinking, setReviewerThinking] = useState("off");
+  const [initialReviewerThinking, setInitialReviewerThinking] = useState("off");
   const [asrStatus, setAsrStatus] = useState<AsrModelStatus | null>(null);
   const [asrOpen, setAsrOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -133,7 +123,6 @@ export default function SettingsPage() {
   const [readerPrefs, setReaderPrefs] = useState(loadReaderPrefs);
   const [themeMode, setThemeMode] = useState<ThemeMode>(readThemeMode);
   const [readerWidth, setReaderWidth] = useState<ReaderWidth>(readReaderWidth);
-  const [reduceMotion, setReduceMotion] = useState(readReduceMotion);
   const [storage, setStorage] = useState<StorageInfo | null>(null);
   const [storageLoading, setStorageLoading] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -156,6 +145,16 @@ export default function SettingsPage() {
         setInitialModel(nextModel);
         setThinking(nextThinking);
         setInitialThinking(nextThinking);
+        const nextReviewMode = payload.review_mode ?? "standard";
+        const nextReviewerModel = payload.reviewer_model ?? "";
+        const nextReviewerThinking = payload.reviewer_thinking ?? "off";
+        setReviewMode(nextReviewMode);
+        setInitialReviewMode(nextReviewMode);
+        if (nextReviewMode !== "off") setLastEnabledReviewMode(nextReviewMode);
+        setReviewerModel(nextReviewerModel);
+        setInitialReviewerModel(nextReviewerModel);
+        setReviewerThinking(nextReviewerThinking);
+        setInitialReviewerThinking(nextReviewerThinking);
       })
       .catch((err: unknown) => {
         if (alive) setError(err instanceof Error ? err.message : String(err));
@@ -179,7 +178,6 @@ export default function SettingsPage() {
   useEffect(() => {
     applyThemeMode(readThemeMode(), false);
     applyReaderWidth(readReaderWidth(), false);
-    applyReduceMotion(readReduceMotion(), false);
     const media =
       typeof window.matchMedia === "function"
         ? window.matchMedia("(prefers-color-scheme: dark)")
@@ -273,7 +271,11 @@ export default function SettingsPage() {
     setBusy(true);
     setError(null);
     try {
-      const payload = await api.saveSettings(apiKey, model, thinking);
+      const payload = await api.saveSettings(apiKey, model, thinking, {
+        review_mode: reviewMode,
+        reviewer_model: reviewerModel,
+        reviewer_thinking: reviewerThinking,
+      });
       setStatus(payload);
       const saved = payload.stored_model ?? payload.env_model ?? "";
       const nextModel =
@@ -283,6 +285,16 @@ export default function SettingsPage() {
       setInitialModel(nextModel);
       setThinking(nextThinking);
       setInitialThinking(nextThinking);
+      const nextReviewMode = payload.review_mode ?? reviewMode;
+      const nextReviewerModel = payload.reviewer_model ?? reviewerModel;
+      const nextReviewerThinking = payload.reviewer_thinking ?? reviewerThinking;
+      setReviewMode(nextReviewMode);
+      setInitialReviewMode(nextReviewMode);
+      if (nextReviewMode !== "off") setLastEnabledReviewMode(nextReviewMode);
+      setReviewerModel(nextReviewerModel);
+      setInitialReviewerModel(nextReviewerModel);
+      setReviewerThinking(nextReviewerThinking);
+      setInitialReviewerThinking(nextReviewerThinking);
       setApiKey("");
       setKeyEditing(false);
       pushToast({ message: "Settings saved. New output uses the updated key/model.", tone: "success" });
@@ -346,9 +358,10 @@ export default function SettingsPage() {
     applyReaderWidth(next, true);
   }
 
-  function changeReduceMotion(next: boolean) {
-    setReduceMotion(next);
-    applyReduceMotion(next, true);
+  /** Update review mode while remembering the last enabled choice. */
+  function changeReviewMode(next: "off" | "standard" | "thorough") {
+    setReviewMode(next);
+    if (next !== "off") setLastEnabledReviewMode(next);
   }
 
   const modelOptions = useMemo<ModelOption[]>(() => {
@@ -376,12 +389,18 @@ export default function SettingsPage() {
   }
   if (!status) return <ErrorBanner message={error} />;
 
-  const dirty = Boolean(apiKey) || model !== initialModel || thinking !== initialThinking;
+  const dirty =
+    Boolean(apiKey) ||
+    model !== initialModel ||
+    thinking !== initialThinking ||
+    reviewMode !== initialReviewMode ||
+    reviewerModel !== initialReviewerModel ||
+    reviewerThinking !== initialReviewerThinking;
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <header>
-        <h1 className="text-ink text-3xl font-semibold tracking-tight">Settings</h1>
+        <h1 className="text-ink text-2xl font-semibold tracking-tight sm:text-3xl">Settings</h1>
       </header>
 
       {!status.configured ? (
@@ -393,11 +412,14 @@ export default function SettingsPage() {
       <ErrorBanner message={error} />
 
       <section className="panel px-4 py-2 sm:px-6" aria-label="Appearance">
-        <h2 className="text-ink pt-3 text-base font-semibold">Appearance</h2>
-        <SettingRow
-          label="Theme"
-          hint="System follows this device's light or dark setting. Dark Glass adds transparent glass surfaces."
-        >
+        <div className="flex items-center gap-1.5 pt-3">
+          <h2 className="text-ink text-base font-semibold">Appearance</h2>
+          <InfoHint label="About Appearance">
+            Reading size and typeface apply to lesson notes; Wide gives lesson notes more
+            horizontal room.
+          </InfoHint>
+        </div>
+        <SettingRow label="Theme">
           <Select
             className="input !w-auto !py-1.5 text-sm"
             aria-label="Theme"
@@ -410,7 +432,7 @@ export default function SettingsPage() {
             <option value="dark-glass">Dark Glass</option>
           </Select>
         </SettingRow>
-        <SettingRow label="Reading size" hint="Text size inside lesson notes.">
+        <SettingRow label="Reading size">
           <Select
             className="input !w-auto !py-1.5 text-sm"
             aria-label="Reading size"
@@ -438,7 +460,7 @@ export default function SettingsPage() {
             Reset
           </button>
         </SettingRow>
-        <SettingRow label="Typeface" hint="Typeface used in lesson notes.">
+        <SettingRow label="Typeface">
           <Select
             className="input !w-auto !py-1.5 text-sm"
             aria-label="Reading typeface"
@@ -453,7 +475,7 @@ export default function SettingsPage() {
             <option value="serif">Newsreader</option>
           </Select>
         </SettingRow>
-        <SettingRow label="Reading width" hint="Wide gives lesson notes more horizontal room.">
+        <SettingRow label="Reading width">
           <Select
             className="input !w-auto !py-1.5 text-sm"
             aria-label="Reading width"
@@ -464,31 +486,24 @@ export default function SettingsPage() {
             <option value="wide">Wide</option>
           </Select>
         </SettingRow>
-        <SettingRow label="Reduce motion" hint="Minimizes animations and transitions.">
-          <label className="flex cursor-pointer items-center gap-2">
-            <input
-              type="checkbox"
-              className="accent-accent h-4 w-4 rounded"
-              aria-label="Reduce motion"
-              checked={reduceMotion}
-              onChange={(event) => changeReduceMotion(event.target.checked)}
-            />
-            <span className="text-muted text-xs">{reduceMotion ? "On" : "Off"}</span>
-          </label>
-        </SettingRow>
       </section>
 
       <form onSubmit={onSave} className="panel px-4 py-2 sm:px-6" aria-label="AI configuration">
-        <h2 className="text-ink pt-3 text-base font-semibold">AI configuration</h2>
-        <SettingRow
-          label="API key"
-          hint={
-            status.env_key
-              ? "An environment key is also present; a saved key takes precedence."
-              : undefined
-          }
-        >
-          <span className={`text-sm font-medium ${status.key_configured ? "text-greenink" : "text-roseink"}`}>
+        <div className="flex items-center gap-1.5 pt-3">
+          <h2 className="text-ink text-base font-semibold">AI configuration</h2>
+          <InfoHint label="About AI configuration">
+            {status.env_key
+              ? "An environment key is also present; a saved key takes precedence. "
+              : ""}
+            Thinking sets the reasoning effort sent when the model advertises efforts.
+          </InfoHint>
+        </div>
+        <SettingRow label="API key">
+          <span
+            className={`text-sm font-medium whitespace-nowrap ${
+              status.key_configured ? "text-greenink" : "text-roseink"
+            }`}
+          >
             {status.key_configured ? "Configured" : "Not set"}
           </span>
           <button
@@ -516,72 +531,160 @@ export default function SettingsPage() {
           </div>
         ) : null}
 
-        <div className="border-line border-b py-3">
-          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-ink text-sm font-medium">Model</span>
-            <button
-              type="button"
-              className="btn-quiet text-xs"
-              disabled={refreshingModels}
-              onClick={() => void refreshModels()}
-              title="Re-query the gateway model catalog"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${refreshingModels ? "animate-spin" : ""}`}
-                strokeWidth={1.75}
-                aria-hidden="true"
+        <div className="border-line grid gap-3 border-b py-3 sm:grid-cols-[minmax(0,1fr)_11rem]">
+          <div className="min-w-0">
+            <div className="mb-1.5 flex h-7 items-center justify-between gap-2">
+              <span className="text-ink text-sm font-medium">Model</span>
+              <button
+                type="button"
+                className="btn-quiet text-xs"
+                disabled={refreshingModels}
+                onClick={() => void refreshModels()}
+                title="Re-query the gateway model catalog"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${refreshingModels ? "animate-spin" : ""}`}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                Refresh
+              </button>
+            </div>
+            {modelOptions.length > 0 ? (
+              <ModelCombobox
+                value={model}
+                options={modelOptions}
+                onChange={setModel}
+                placeholder="No model selected"
+                ariaLabel="Default model"
               />
-              Refresh
-            </button>
+            ) : (
+              <input
+                id="model"
+                className="input"
+                placeholder={status.env_model || "Model id"}
+                value={model}
+                onChange={(event) => setModel(event.target.value)}
+                aria-label="Default model"
+              />
+            )}
+            {status.model_error ? (
+              <p className="text-roseink mt-1.5 text-xs">
+                Could not load models: {status.model_error}
+              </p>
+            ) : null}
           </div>
-          {modelOptions.length > 0 ? (
-            <ModelCombobox
-              value={model}
-              options={modelOptions}
-              onChange={setModel}
-              placeholder="No model selected"
-              ariaLabel="Default model"
-            />
-          ) : (
-            <input
-              id="model"
-              className="input"
-              placeholder={status.env_model || "Model id"}
-              value={model}
-              onChange={(event) => setModel(event.target.value)}
-              aria-label="Default model"
-            />
-          )}
-          {status.model_error ? (
-            <p className="text-roseink mt-1.5 text-xs">Could not load models: {status.model_error}</p>
-          ) : null}
+          <div className="min-w-0">
+            <label
+              htmlFor="thinking"
+              className="text-ink mb-1.5 flex h-7 items-center text-sm font-medium"
+            >
+              Thinking
+            </label>
+            <Select
+              id="thinking"
+              className="input w-full !py-2 text-sm"
+              value={thinking}
+              onChange={(event) => setThinking(event.target.value)}
+              aria-label="Thinking level"
+            >
+              <option value="off">Off</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+              <option value="xhigh">Max</option>
+            </Select>
+          </div>
         </div>
 
-        <SettingRow label="Thinking" hint="Reasoning effort sent when the model advertises efforts.">
-          <Select
-            id="thinking"
-            className="input !w-auto !py-1.5 text-sm"
-            value={thinking}
-            onChange={(event) => setThinking(event.target.value)}
-            aria-label="Thinking level"
+        <div className="border-line space-y-3 border-b py-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-ink text-sm font-medium">Content review</span>
+            <InfoHint label="About content review">
+              Reviews lessons and quiz questions, repairs specific issues, and reports unresolved
+              problems.
+            </InfoHint>
+          </div>
+          <label
+            htmlFor="review-enabled"
+            className="flex cursor-pointer items-center gap-2.5 text-sm"
           >
-            <option value="off">Off</option>
-            <option value="low">Low</option>
-            <option value="medium">Medium</option>
-            <option value="high">High</option>
-            <option value="xhigh">Max</option>
-          </Select>
-        </SettingRow>
+            <input
+              id="review-enabled"
+              type="checkbox"
+              className="accent-accent h-4 w-4 shrink-0 rounded"
+              checked={reviewMode !== "off"}
+              onChange={(event) =>
+                changeReviewMode(event.target.checked ? lastEnabledReviewMode : "off")
+              }
+            />
+            <span className="text-ink font-medium">Review generated content</span>
+          </label>
+          <div className="grid gap-3 sm:grid-cols-[8rem_minmax(0,1fr)_9rem]">
+            <div className="min-w-0">
+              <label
+                htmlFor="review-mode"
+                className="text-ink mb-1.5 flex h-7 items-center text-sm font-medium"
+              >
+                Mode
+              </label>
+              <Select
+                id="review-mode"
+                className="input w-full !py-2 text-sm"
+                value={reviewMode}
+                onChange={(event) =>
+                  changeReviewMode(event.target.value as "off" | "standard" | "thorough")
+                }
+                aria-label="Review mode"
+              >
+                <option value="off">Off</option>
+                <option value="standard">Standard</option>
+                <option value="thorough">Thorough</option>
+              </Select>
+            </div>
+            <div className="min-w-0">
+              <span className="text-ink mb-1.5 flex h-7 items-center text-sm font-medium">
+                Reviewer model
+              </span>
+              <ModelCombobox
+                value={reviewerModel}
+                options={modelOptions}
+                onChange={setReviewerModel}
+                placeholder="Same as build model"
+                ariaLabel="Reviewer model"
+                disabled={reviewMode === "off"}
+              />
+            </div>
+            <div className="min-w-0">
+              <label
+                htmlFor="reviewer-thinking"
+                className="text-ink mb-1.5 flex h-7 items-center text-sm font-medium"
+              >
+                Reviewer thinking
+              </label>
+              <Select
+                id="reviewer-thinking"
+                className="input w-full !py-2 text-sm"
+                value={reviewerThinking}
+                onChange={(event) => setReviewerThinking(event.target.value)}
+                aria-label="Reviewer thinking"
+                disabled={reviewMode === "off"}
+              >
+                <option value="off">Off</option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="xhigh">Max</option>
+              </Select>
+            </div>
+          </div>
+        </div>
 
-        <div className="flex flex-wrap items-center gap-3 py-4">
+        <div className="py-4">
           <button type="submit" className="btn-primary !py-2" disabled={busy || !dirty}>
             {busy ? <Spinner className="h-4 w-4" /> : null}
             Save
           </button>
-          <p className="text-muted max-w-md text-xs leading-relaxed">
-            Clearing the model removes the saved default. Cached explanations reset only when the
-            key or model changes.
-          </p>
         </div>
       </form>
 

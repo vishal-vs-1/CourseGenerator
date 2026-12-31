@@ -6,6 +6,11 @@ import json
 from collections.abc import Iterable, Sequence
 
 from ...domain.models import CourseTopic, Subtopic
+from ...domain.refs import (
+    assign_objective_ids,
+    dedupe_objective_texts,
+    resolved_objective_ids,
+)
 from ..db import Database
 from .common import _citation_from_json, _citation_to_json, new_id, utcnow
 
@@ -42,30 +47,77 @@ class TopicRepository:
                     refs=tuple(_citation_from_json(item) for item in json.loads(sub["refs_json"])),
                 )
             )
-        return [
-            CourseTopic(
-                id=row["id"],
-                course_id=row["course_id"],
-                title=row["title"],
-                summary=row["summary"] or "",
-                position=int(row["position"]),
-                subtopics=tuple(by_topic.get(row["id"], [])),
-            )
-            for row in rows
-        ]
 
-    def create_topic(self, course_id: str, title: str, summary: str) -> str:
+        def _strings(raw: object) -> tuple[str, ...]:
+            if not raw:
+                return ()
+            try:
+                parsed = json.loads(str(raw))
+            except ValueError:
+                return ()
+            if not isinstance(parsed, list):
+                return ()
+            return tuple(str(item).strip() for item in parsed if str(item).strip())
+
+        topics: list[CourseTopic] = []
+        for row in rows:
+            objectives = _strings(row["learning_objectives_json"])
+            stored_ids = _strings(row["learning_objective_ids_json"])
+            topics.append(
+                CourseTopic(
+                    id=row["id"],
+                    course_id=row["course_id"],
+                    title=row["title"],
+                    summary=row["summary"] or "",
+                    position=int(row["position"]),
+                    subtopics=tuple(by_topic.get(row["id"], [])),
+                    learning_objectives=objectives,
+                    prerequisites=_strings(row["prerequisites_json"]),
+                    learning_objective_ids=resolved_objective_ids(objectives, stored_ids),
+                )
+            )
+        return topics
+
+    def create_topic(
+        self,
+        course_id: str,
+        title: str,
+        summary: str,
+        *,
+        learning_objectives: Sequence[str] = (),
+        prerequisites: Sequence[str] = (),
+        learning_objective_ids: Sequence[str] | None = None,
+    ) -> str:
         """Create a merged topic at the end of the course outline.
 
         Position is computed in the INSERT itself (``MAX(position)+1`` as a
         subquery) so two concurrent creates cannot read the same next slot.
+        Objective IDs are freshly assigned unless an import supplies stable
+        ones (legacy rows derive deterministic fallbacks).
         """
         topic_id = new_id("topic")
+        deduped_objectives = dedupe_objective_texts(learning_objectives)
+        objective_ids = (
+            assign_objective_ids(deduped_objectives)
+            if learning_objective_ids is None
+            else resolved_objective_ids(deduped_objectives, learning_objective_ids)
+        )
         self._db.execute(
-            "INSERT INTO topics (id, course_id, title, summary, position)"
+            "INSERT INTO topics (id, course_id, title, summary, position,"
+            " learning_objectives_json, learning_objective_ids_json, prerequisites_json)"
             " VALUES (?, ?, ?, ?,"
-            "  (SELECT COALESCE(MAX(position), -1) + 1 FROM topics WHERE course_id = ?))",
-            (topic_id, course_id, title, summary, course_id),
+            "  (SELECT COALESCE(MAX(position), -1) + 1 FROM topics WHERE course_id = ?),"
+            "  ?, ?, ?)",
+            (
+                topic_id,
+                course_id,
+                title,
+                summary,
+                course_id,
+                json.dumps(deduped_objectives),
+                json.dumps(list(objective_ids)),
+                json.dumps(list(dict.fromkeys(prerequisites))),
+            ),
         )
         return topic_id
 
@@ -254,11 +306,57 @@ class TopicRepository:
         )
         return [str(row["id"]) for row in rows]
 
-    def update_topic(self, topic_id: str, title: str, summary: str) -> None:
-        """Refresh the merged title/summary after new links arrive."""
+    def update_topic(
+        self,
+        topic_id: str,
+        title: str,
+        summary: str,
+        *,
+        learning_objectives: Sequence[str] | None = None,
+        prerequisites: Sequence[str] | None = None,
+    ) -> None:
+        """Refresh the merged title/summary after new links arrive.
+
+        ``learning_objectives`` and ``prerequisites`` replace the stored lists
+        when provided; ``None`` leaves existing curriculum metadata untouched.
+        """
+        assignments = ["title = ?", "summary = ?"]
+        params: list[object] = [title, summary]
+        if learning_objectives is not None:
+            row = self._db.query_one(
+                "SELECT learning_objectives_json, learning_objective_ids_json"
+                " FROM topics WHERE id = ?",
+                (topic_id,),
+            )
+            previous_objectives: tuple[str, ...] = ()
+            previous_ids: tuple[str, ...] = ()
+            if row is not None:
+                try:
+                    parsed_objectives = json.loads(row["learning_objectives_json"] or "[]")
+                    parsed_ids = json.loads(row["learning_objective_ids_json"] or "[]")
+                except ValueError:
+                    parsed_objectives, parsed_ids = [], []
+                if isinstance(parsed_objectives, list):
+                    previous_objectives = tuple(
+                        str(item).strip() for item in parsed_objectives if str(item).strip()
+                    )
+                if isinstance(parsed_ids, list):
+                    previous_ids = tuple(str(item).strip() for item in parsed_ids)
+            deduped_objectives = dedupe_objective_texts(learning_objectives)
+            objective_ids = assign_objective_ids(
+                deduped_objectives, previous_objectives, previous_ids
+            )
+            assignments.append("learning_objectives_json = ?")
+            params.append(json.dumps(deduped_objectives))
+            assignments.append("learning_objective_ids_json = ?")
+            params.append(json.dumps(list(objective_ids)))
+        if prerequisites is not None:
+            assignments.append("prerequisites_json = ?")
+            params.append(json.dumps(list(dict.fromkeys(prerequisites))))
+        params.append(topic_id)
         self._db.execute(
-            "UPDATE topics SET title = ?, summary = ? WHERE id = ?",
-            (title, summary, topic_id),
+            f"UPDATE topics SET {', '.join(assignments)} WHERE id = ?",
+            tuple(params),
         )
 
     def replace_subtopics(self, topic_id: str, subtopics: Sequence[Subtopic]) -> None:
@@ -309,6 +407,19 @@ class TopicRepository:
             (course_id, stage),
         )
         return {str(row["topic_id"]) for row in rows}
+
+    def mark_pending_stage(self, topic_id: str, stage: str) -> None:
+        """Record that one generation stage of a topic still needs work.
+
+        Args:
+            topic_id: Topic to keep pending.
+            stage: ``notes`` or ``quiz``.
+        """
+        with self._db.transaction() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO topic_pending_work (topic_id, stage) VALUES (?, ?)",
+                (topic_id, stage),
+            )
 
     def clear_pending_work(self, topic_id: str, stage: str) -> None:
         """Mark one generation stage of a topic as saved.

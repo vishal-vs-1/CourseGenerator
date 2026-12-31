@@ -266,7 +266,7 @@ export function ShortcutHelp({ open, onClose }: ShortcutHelpProps) {
       <div
         ref={panelRef}
         onKeyDown={handleKeyDown}
-        className="max-h-[min(38rem,calc(100dvh-4rem))] overflow-y-auto p-5 sm:p-6"
+        className="max-h-[85dvh] overflow-y-auto overscroll-contain p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:max-h-[min(38rem,calc(100dvh-4rem))] sm:p-6"
       >
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
@@ -288,7 +288,7 @@ export function ShortcutHelp({ open, onClose }: ShortcutHelpProps) {
             type="button"
             onClick={onClose}
             aria-label="Close keyboard shortcuts"
-            title="Close (Esc)"
+            title="Close"
             className="text-muted hover:bg-hover hover:text-ink touch-target -mt-1 -mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors"
           >
             <X className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />

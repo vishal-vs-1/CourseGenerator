@@ -7,7 +7,8 @@
  * - Own the staged-materials queue (multiple source types, duplicate checks
  *   across the queue, per-item remove/clear, validation errors).
  * - Own the visible Extract slide text checkbox and the collapsed Advanced
- *   options (OCR timing/height under OCR details), prefilled from
+ *   options (OCR timing/height under OCR details, shown only when the draft
+ *   includes a video/YouTube material), prefilled from
  *   `cg-create-prefs`/`defaultVisualEnabled` and remembered for the next
  *   creation.
  * - On submit: create the course, persist prefs, apply OCR settings, add each
@@ -52,6 +53,7 @@ import {
   addStagedMaterial,
   errorMessageOf,
   failureSummary,
+  isVideoMaterialType,
   loadCreatePrefs,
   materialDetails,
   materialLabel,
@@ -392,6 +394,10 @@ function CreateCourseDialog({
     activeIndex !== null && staged.length > 0
       ? staged[Math.min(activeIndex, staged.length - 1)]
       : null;
+  // OCR timing/quality only apply to video/YouTube frame extraction; PDF
+  // scanned-page OCR runs during ingestion with fixed settings.
+  const hasVideoMaterial =
+    staged.some((item) => isVideoMaterialType(item.type)) || isVideoMaterialType(activeType);
   const advancedSummary = visualEnabled
     ? `OCR: ${visualTiming === "during" ? "during ingestion" : "after notes"} · ${visualHeight}p`
     : "OCR timing and quality";
@@ -614,76 +620,78 @@ function CreateCourseDialog({
           </span>
         </label>
 
-        <section aria-label="Advanced options">
-          <button
-            type="button"
-            aria-expanded={advancedOpen}
-            aria-controls={advancedId}
-            disabled={submitting}
-            onClick={() => setAdvancedOpen((prev) => !prev)}
-            className="border-line bg-surface2/40 hover:border-linestrong flex w-full items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <SlidersHorizontal
-              className="text-muted h-4 w-4 shrink-0"
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-            <span className="min-w-0 flex-1">
-              <span className="text-ink block text-sm font-medium">Advanced options</span>
-              <span className="text-muted block text-xs">{advancedSummary}</span>
-            </span>
-            <ChevronDown
-              className="text-muted h-4 w-4 shrink-0"
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-          </button>
-
-          <Collapse open={advancedOpen}>
-            <div
-              id={advancedId}
-              className="border-line bg-surface2/40 mt-2 space-y-3 rounded-lg border p-3.5"
+        {hasVideoMaterial ? (
+          <section aria-label="Advanced options">
+            <button
+              type="button"
+              aria-expanded={advancedOpen}
+              aria-controls={advancedId}
+              disabled={submitting}
+              onClick={() => setAdvancedOpen((prev) => !prev)}
+              className="border-line bg-surface2/40 hover:border-linestrong flex w-full items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <AnimatedDetails
-                className="text-muted text-xs"
-                summaryClassName="inline-flex cursor-pointer items-center gap-1.5"
-                summary="OCR details"
+              <SlidersHorizontal
+                className="text-muted h-4 w-4 shrink-0"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="text-ink block text-sm font-medium">Advanced options</span>
+                <span className="text-muted block text-xs">{advancedSummary}</span>
+              </span>
+              <ChevronDown
+                className="text-muted h-4 w-4 shrink-0"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            </button>
+
+            <Collapse open={advancedOpen}>
+              <div
+                id={advancedId}
+                className="border-line bg-surface2/40 mt-2 space-y-3 rounded-lg border p-3.5"
               >
-                <div className="mt-2 flex flex-wrap gap-3">
-                  <label className="text-muted text-xs">
-                    Timing
-                    <Select
-                      aria-label="OCR timing"
-                      className="input mt-1 block !w-auto !py-1.5 text-xs"
-                      value={visualTiming}
-                      disabled={submitting || !visualEnabled}
-                      onChange={(event) => setVisualTiming(event.target.value as VisualTiming)}
-                    >
-                      <option value="during">During ingestion</option>
-                      <option value="after">After notes (on request)</option>
-                    </Select>
-                  </label>
-                  <label className="text-muted text-xs">
-                    Video quality
-                    <Select
-                      aria-label="OCR video height"
-                      className="input mt-1 block !w-auto !py-1.5 text-xs"
-                      value={visualHeight}
-                      disabled={submitting || !visualEnabled}
-                      onChange={(event) => setVisualHeight(Number(event.target.value))}
-                    >
-                      {VISUAL_HEIGHTS.map((height) => (
-                        <option key={height} value={height}>
-                          {height}p
-                        </option>
-                      ))}
-                    </Select>
-                  </label>
-                </div>
-              </AnimatedDetails>
-            </div>
-          </Collapse>
-        </section>
+                <AnimatedDetails
+                  className="text-muted text-xs"
+                  summaryClassName="inline-flex cursor-pointer items-center gap-1.5"
+                  summary="OCR details"
+                >
+                  <div className="mt-2 flex flex-wrap gap-3">
+                    <label className="text-muted text-xs">
+                      Timing
+                      <Select
+                        aria-label="OCR timing"
+                        className="input mt-1 block !w-auto !py-1.5 text-xs"
+                        value={visualTiming}
+                        disabled={submitting || !visualEnabled}
+                        onChange={(event) => setVisualTiming(event.target.value as VisualTiming)}
+                      >
+                        <option value="during">During ingestion</option>
+                        <option value="after">After notes (on request)</option>
+                      </Select>
+                    </label>
+                    <label className="text-muted text-xs">
+                      Video quality
+                      <Select
+                        aria-label="OCR video height"
+                        className="input mt-1 block !w-auto !py-1.5 text-xs"
+                        value={visualHeight}
+                        disabled={submitting || !visualEnabled}
+                        onChange={(event) => setVisualHeight(Number(event.target.value))}
+                      >
+                        {VISUAL_HEIGHTS.map((height) => (
+                          <option key={height} value={height}>
+                            {height}p
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                  </div>
+                </AnimatedDetails>
+              </div>
+            </Collapse>
+          </section>
+        ) : null}
       </div>
 
       <footer className="border-line bg-surface flex flex-wrap items-center gap-2 border-t px-5 py-3.5 sm:px-6">
@@ -754,7 +762,7 @@ export function CreateCourseModal({
       open={open}
       onClose={handleRequestClose}
       ariaLabel="New course"
-      className="panel flex max-h-[min(92vh,52rem)] max-w-2xl flex-col overflow-hidden"
+      className="panel flex max-h-[min(92vh,52rem)] !w-[min(94vw,42rem)] flex-col overflow-hidden"
     >
       <CreateCourseDialog
         onRequestClose={handleRequestClose}

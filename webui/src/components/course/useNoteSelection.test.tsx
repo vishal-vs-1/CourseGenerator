@@ -14,16 +14,16 @@ import {
 import type { SelectionLike } from "./useNoteSelection";
 
 /** Build a DOMRect-like object for the mocked range measurement. */
-function makeRect(): DOMRect {
+function makeRect(left = 10, right = 110, top = 20, bottom = 40): DOMRect {
   return {
-    left: 10,
-    right: 110,
-    top: 20,
-    bottom: 40,
-    width: 100,
-    height: 20,
-    x: 10,
-    y: 20,
+    left,
+    right,
+    top,
+    bottom,
+    width: right - left,
+    height: bottom - top,
+    x: left,
+    y: top,
     toJSON: () => ({}),
   } as DOMRect;
 }
@@ -35,16 +35,21 @@ function makeSelection(
   text: string,
   overrides: Partial<SelectionLike> = {},
 ): SelectionLike {
-  // jsdom's Range lacks getBoundingClientRect entirely, so define it directly.
+  // jsdom's Range lacks getBoundingClientRect/getClientRects, so define them.
   Object.defineProperty(range, "getBoundingClientRect", {
     configurable: true,
     value: () => makeRect(),
+  });
+  Object.defineProperty(range, "getClientRects", {
+    configurable: true,
+    value: () => [makeRect()],
   });
   return {
     isCollapsed: false,
     rangeCount: 1,
     anchorNode: anchor,
     focusNode: anchor,
+    focusOffset: range.endOffset,
     toString: () => text,
     getRangeAt: () => range,
     ...overrides,
@@ -108,11 +113,12 @@ describe("captureSelection helper", () => {
       container,
       selectionOn("#p1", "  Delta\n  epsilon   zeta "),
     );
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       quote: "Delta epsilon zeta",
       sectionIndex: 1,
       position: { x: 110, y: 40 },
     });
+    expect(result?.range.toString()).toBe("Delta epsilon zeta");
   });
 
   it("falls back to section 0 for intro or unnumbered text", () => {
@@ -167,6 +173,43 @@ describe("captureSelection helper", () => {
     const longText = "x".repeat(700);
     const result = captureSelection(container, selectionOn("#p0", longText));
     expect(result?.quote).toHaveLength(500);
+  });
+
+  it("anchors multiline forward selections at the last selected line endpoint", () => {
+    const node = container.querySelector("#p1") as HTMLElement;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const selection = makeSelection(node, range, "Delta epsilon zeta");
+    Object.defineProperty(range, "getBoundingClientRect", {
+      configurable: true,
+      value: () => makeRect(10, 300, 20, 70),
+    });
+    Object.defineProperty(range, "getClientRects", {
+      configurable: true,
+      value: () => [makeRect(10, 200, 20, 40), makeRect(10, 140, 50, 70)],
+    });
+    const result = captureSelection(container, selection);
+    // Not the union box right edge (300); uses the real last-line end (140,70).
+    expect(result?.position).toEqual({ x: 140, y: 70 });
+  });
+
+  it("anchors backward selections at the first selected line near the focus", () => {
+    const node = container.querySelector("#p1") as HTMLElement;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const selection = makeSelection(node, range, "Delta epsilon zeta", {
+      focusOffset: range.startOffset,
+    });
+    Object.defineProperty(range, "getBoundingClientRect", {
+      configurable: true,
+      value: () => makeRect(10, 300, 20, 70),
+    });
+    Object.defineProperty(range, "getClientRects", {
+      configurable: true,
+      value: () => [makeRect(40, 200, 20, 40), makeRect(10, 140, 50, 70)],
+    });
+    const result = captureSelection(container, selection);
+    expect(result?.position).toEqual({ x: 40, y: 40 });
   });
 });
 

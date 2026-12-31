@@ -839,10 +839,10 @@ export function CoursePracticeTab({ courseId }: CoursePracticeTabProps) {
                 </div>
               ) : null}
 
-              <div className="border-line flex flex-col-reverse gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-end">
+              <div className="border-line bg-surface/95 sticky bottom-0 z-10 -mx-4 -mb-4 rounded-b-[inherit] border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur sm:static sm:mx-0 sm:mb-0 sm:flex sm:flex-row sm:items-center sm:justify-end sm:gap-3 sm:rounded-none sm:border-t sm:bg-transparent sm:px-0 sm:pt-4 sm:pb-0 sm:backdrop-blur-none">
                 <button
                   type="submit"
-                  className="btn-primary w-full whitespace-nowrap !px-5 !py-2 sm:w-auto"
+                  className="btn-primary w-full whitespace-nowrap !px-5 !py-2.5 sm:w-auto sm:!py-2"
                   disabled={starting || selectedTopics.size === 0 || effectiveCount === 0}
                 >
                   {starting ? <Spinner className="h-4 w-4" /> : null}

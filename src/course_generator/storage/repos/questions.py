@@ -26,9 +26,21 @@ class QuestionRepository:
     def __init__(self, db: Database) -> None:
         self._db = db
 
-    def add_many(self, questions: Sequence[Question], prompt_version: str) -> int:
-        """Insert questions, skipping exact duplicates; returns the row count."""
+    def add_many(
+        self,
+        questions: Sequence[Question],
+        prompt_version: str,
+        *,
+        lesson_hashes: dict[str, str] | None = None,
+    ) -> int:
+        """Insert questions, skipping exact duplicates; returns the row count.
+
+        ``lesson_hashes`` maps topic id -> hash of the finished lesson the
+        question was generated from, so a later build can tell when a note
+        revision (including a manual edit) requires refreshing its quiz.
+        """
         now = utcnow()
+        hashes = lesson_hashes or {}
         rows = [
             (
                 question.id,
@@ -44,6 +56,16 @@ class QuestionRepository:
                 json.dumps(_citation_to_json(question.source_ref)) if question.source_ref else None,
                 _content_hash(question),
                 prompt_version,
+                question.category,
+                question.objective,
+                question.section,
+                question.section_id,
+                question.objective_id,
+                json.dumps(list(question.accepted_answers)) if question.accepted_answers else None,
+                question.grading,
+                json.dumps(list(question.rubric)) if question.rubric else None,
+                json.dumps(question.option_feedback) if question.option_feedback else None,
+                hashes.get(question.topic_id or "", ""),
                 now,
             )
             for question in questions
@@ -53,8 +75,10 @@ class QuestionRepository:
                 "INSERT OR IGNORE INTO questions"
                 " (id, course_id, topic_id, origin, type, prompt, options_json, answer,"
                 "  explanation, difficulty, source_ref_json, content_hash,"
-                "  prompt_version, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "  prompt_version, category, objective, section, section_id, objective_id,"
+                "  accepted_answers_json, grading, rubric_json, option_feedback_json,"
+                "  lesson_hash, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 rows,
             )
             # rowcount counts only rows actually inserted (IGNOREd dupes excluded),
@@ -203,6 +227,47 @@ class QuestionRepository:
         )
         return int(row["n"]) if row else 0
 
+    def stale_topic_ids(
+        self,
+        course_id: str,
+        prompt_version: str,
+        lesson_hashes: dict[str, str],
+    ) -> set[str]:
+        """Topics whose stored questions are missing, stale, or note-mismatched.
+
+        Args:
+            course_id: Course to inspect.
+            prompt_version: Current generation prompt version.
+            lesson_hashes: Current topic id -> finished-note hash map.
+
+        Returns:
+            Topic ids that need fresh questions because they have no questions,
+            any question generated under another prompt version, or any
+            question whose stored lesson hash differs from the current note.
+        """
+        rows = self._db.query(
+            "SELECT topic_id, prompt_version, lesson_hash FROM questions"
+            " WHERE course_id = ? AND topic_id IS NOT NULL",
+            (course_id,),
+        )
+        by_topic: dict[str, list[tuple[str, str]]] = {}
+        for row in rows:
+            by_topic.setdefault(str(row["topic_id"]), []).append(
+                (str(row["prompt_version"]), str(row["lesson_hash"] or ""))
+            )
+        stale: set[str] = set()
+        for topic_id, note_hash in lesson_hashes.items():
+            entries = by_topic.get(topic_id, [])
+            if not entries:
+                stale.add(topic_id)
+                continue
+            if any(version != prompt_version for version, _hash in entries):
+                stale.add(topic_id)
+                continue
+            if note_hash and any(stored != note_hash for _version, stored in entries):
+                stale.add(topic_id)
+        return stale
+
     def stats_for_course(self, course_id: str) -> dict[str, tuple[int, int, int]]:
         """Per-question (times_seen, correct, wrong) used by weighted sampling."""
         rows = self._db.query(
@@ -239,6 +304,24 @@ class QuestionRepository:
             else None,
             flagged=bool(row["flagged"]),
             edited_at=row["edited_at"],
+            category=str(row["category"] or ""),
+            objective=str(row["objective"] or ""),
+            section=str(row["section"] or ""),
+            section_id=str(row["section_id"] or ""),
+            objective_id=str(row["objective_id"] or ""),
+            accepted_answers=tuple(json.loads(row["accepted_answers_json"]))
+            if row["accepted_answers_json"]
+            else (),
+            grading=str(row["grading"] or "exact"),
+            rubric=tuple(json.loads(row["rubric_json"])) if row["rubric_json"] else (),
+            option_feedback=(
+                {
+                    str(key): str(value)
+                    for key, value in json.loads(row["option_feedback_json"]).items()
+                }
+                if row["option_feedback_json"]
+                else {}
+            ),
         )
 
 

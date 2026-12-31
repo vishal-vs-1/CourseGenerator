@@ -70,10 +70,25 @@ MAX_SUBTOPICS_PER_SOURCE = 3
 
 @dataclass(frozen=True)
 class ExtractedSubtopic:
-    """One major subtopic of an extracted topic and the lesson that taught it."""
+    """One major subtopic of an extracted topic and the lesson that taught it.
+
+    Document chunks carry the page range they were extracted from so grounding
+    stays inside that chapter. ``page_start``/``page_end`` stay None for media
+    and for callers that build extracted claims without chunk context.
+    """
 
     text: str
     source_id: str
+    page_start: int | None = None
+    page_end: int | None = None
+
+
+# Optional chunk-aware resolver: callers may accept ``page_start``/``page_end``
+# keywords; two-argument resolvers keep working for claims without bounds.
+GroundResolver = Callable[..., SourceCitation | None]
+# (source_id, claim text, page_start, page_end) used to look up the chunk page
+# range of a model-rewritten subtopic during merge regeneration.
+_ClaimHint = tuple[str, str, int | None, int | None]
 
 
 @dataclass(frozen=True)
@@ -93,6 +108,37 @@ class ExtractedTopic:
     source_id: str
     subtopics: tuple[ExtractedSubtopic, ...] = ()
     excerpt: str = ""
+    learning_objectives: tuple[str, ...] = ()
+    prerequisites: tuple[str, ...] = ()
+
+
+def _union_metadata(*groups: Sequence[str]) -> tuple[str, ...]:
+    """Union curriculum metadata groups preserving first-seen order.
+
+    Values are trimmed and empty entries dropped; duplicates are matched
+    case/whitespace-insensitively so model reformulations never repeat, while
+    the first spelling is kept.
+
+    Args:
+        *groups: Objective or prerequisite string sequences, highest priority
+            first.
+
+    Returns:
+        Deduplicated non-empty strings in first-seen order.
+    """
+    unioned: list[str] = []
+    seen: set[str] = set()
+    for group in groups:
+        for value in group:
+            text = str(value).strip()
+            if not text:
+                continue
+            marker = " ".join(text.casefold().split())
+            if marker in seen:
+                continue
+            seen.add(marker)
+            unioned.append(text)
+    return tuple(unioned)
 
 
 _TITLE_WORD = re.compile(r"[a-z0-9]+")
@@ -198,9 +244,106 @@ def _to_citation(ref: SourceRefSchema, allowed_ids: set[str]) -> SourceCitation 
         return None
 
 
+def _invoke_ground(
+    ground_refs: GroundResolver,
+    source_id: str,
+    claim: str,
+    page_start: int | None = None,
+    page_end: int | None = None,
+) -> SourceCitation | None:
+    """Call a resolver with optional chunk page bounds when they are known.
+
+    Two-argument resolvers (tests and simple stubs) are called unchanged when
+    the claim has no page bounds; bounds are only forwarded when a document
+    chunk provided them.
+    """
+    if page_start is None and page_end is None:
+        return ground_refs(source_id, claim)
+    return ground_refs(
+        source_id,
+        claim,
+        page_start=page_start,
+        page_end=page_end if page_end is not None else page_start,
+    )
+
+
+def _claim_words(text: str) -> set[str]:
+    """Lowercase alphanumeric words used for claim-to-hint overlap."""
+    return set(_TITLE_WORD.findall(text.casefold()))
+
+
+def _extracted_claim_hints(extracted: Sequence[ExtractedTopic]) -> list[_ClaimHint]:
+    """Chunk page bounds of every claim in extracted topics."""
+    hints: list[_ClaimHint] = []
+    for topic in extracted:
+        if topic.subtopics:
+            for claim in topic.subtopics:
+                hints.append((claim.source_id, claim.text, claim.page_start, claim.page_end))
+        elif topic.summary.strip():
+            hints.append((topic.source_id, topic.summary, None, None))
+    return hints
+
+
+def _existing_claim_hints(existing: CourseTopic | None) -> list[_ClaimHint]:
+    """Page bounds implied by an existing topic's already-grounded refs."""
+    if existing is None:
+        return []
+    hints: list[_ClaimHint] = []
+    for subtopic in existing.subtopics:
+        pages = [ref.page for ref in subtopic.refs if ref.page is not None]
+        lo = min(pages) if pages else None
+        hi = max(pages) if pages else None
+        if subtopic.covered_by:
+            for source_id in subtopic.covered_by:
+                hints.append((source_id, subtopic.text, lo, hi))
+        else:
+            for ref in subtopic.refs:
+                hints.append((ref.source_id, subtopic.text, ref.page, ref.page))
+    return hints
+
+
+def _page_bounds_for_claim(
+    claim: str, source_id: str, hints: Sequence[_ClaimHint]
+) -> tuple[int | None, int | None]:
+    """Chunk page range for a rewritten claim, matched by word overlap.
+
+    When no hint shares a word with the rewritten text (a complete paraphrase),
+    the widest range covered by that source's hints is used instead of leaving
+    the claim unbounded across the whole document.
+    """
+    if not hints:
+        return None, None
+    words = _claim_words(claim)
+    best_overlap = 0
+    best_bounds: tuple[int | None, int | None] = (None, None)
+    source_bounds: list[tuple[int, int]] = []
+    for hint_source, hint_text, page_start, page_end in hints:
+        if hint_source != source_id:
+            continue
+        if page_start is None and page_end is None:
+            continue
+        lo = page_start if page_start is not None else int(page_end or 1)
+        hi = page_end if page_end is not None else int(page_start or 1)
+        source_bounds.append((min(lo, hi), max(lo, hi)))
+        if not words:
+            continue
+        overlap = len(words & _claim_words(hint_text))
+        if overlap > best_overlap:
+            best_overlap = overlap
+            best_bounds = (lo, hi)
+    if best_overlap > 0:
+        return best_bounds
+    if source_bounds:
+        return (
+            min(lo for lo, _hi in source_bounds),
+            max(hi for _lo, hi in source_bounds),
+        )
+    return None, None
+
+
 def _direct_subtopics(
     extracted: ExtractedTopic,
-    ground_refs: Callable[[str, str], SourceCitation | None] | None,
+    ground_refs: GroundResolver | None,
 ) -> list[Subtopic]:
     """Subtopics for a directly stored topic: the extracted claims, verbatim.
 
@@ -224,7 +367,13 @@ def _direct_subtopics(
         ref: SourceCitation | None = None
         if ground_refs is not None:
             try:
-                ref = ground_refs(claim.source_id, claim.text)
+                ref = _invoke_ground(
+                    ground_refs,
+                    claim.source_id,
+                    claim.text,
+                    claim.page_start,
+                    claim.page_end,
+                )
             except Exception:  # grounding is best-effort, never fatal
                 logger.debug("grounding failed for %s; keeping claim", claim.source_id)
         subtopics.append(
@@ -283,8 +432,8 @@ def _duplicate_group_lines(group: Sequence[ExtractedTopic]) -> list[tuple[str, s
 def _merge_duplicate_extracted_groups(
     llm: LLMPort,
     duplicate_groups: dict[int, list[ExtractedTopic]],
-    ground_refs: Callable[[str, str], SourceCitation | None] | None,
-) -> dict[int, tuple[str, str, list[Subtopic]]]:
+    ground_refs: GroundResolver | None,
+) -> dict[int, tuple[str, str, tuple[str, ...], tuple[str, ...], list[Subtopic]]]:
     """Regenerate same-title extracted topics together from old + new claims.
 
     Args:
@@ -293,9 +442,11 @@ def _merge_duplicate_extracted_groups(
         ground_refs: Optional resolver re-grounding merged subtopics.
 
     Returns:
-        Mapping group index -> ``(title, summary, grounded_subtopics)``.
+        Mapping group index -> ``(title, summary, learning_objectives,
+        prerequisites, grounded_subtopics)`` with extracted and model
+        curriculum metadata unioned.
     """
-    results: dict[int, tuple[str, str, list[Subtopic]]] = {}
+    results: dict[int, tuple[str, str, tuple[str, ...], tuple[str, ...], list[Subtopic]]] = {}
     items = list(duplicate_groups.items())
     for chunk in batched(items, 10):
         prepared: list[tuple[str, int, str, list[tuple[str, str]], list[ExtractedTopic]]] = []
@@ -327,7 +478,11 @@ def _merge_duplicate_extracted_groups(
             item = by_alias.get(alias)
             if item is not None:
                 merged = TopicMergeSchema(
-                    title=item.title, summary=item.summary, subtopics=item.subtopics
+                    title=item.title,
+                    summary=item.summary,
+                    subtopics=item.subtopics,
+                    learning_objectives=item.learning_objectives,
+                    prerequisites=item.prerequisites,
                 )
             else:
                 merged = llm.complete(
@@ -337,12 +492,23 @@ def _merge_duplicate_extracted_groups(
                     schema=TopicMergeSchema,
                 )
             merged_summary = merged.summary.strip() or group[0].summary
+            learning_objectives = _union_metadata(
+                *(topic.learning_objectives for topic in group),
+                merged.learning_objectives,
+            )
+            prerequisites = _union_metadata(
+                *(topic.prerequisites for topic in group),
+                merged.prerequisites,
+            )
             results[group_index] = (
                 merged.title.strip() or title,
                 merged_summary,
+                learning_objectives,
+                prerequisites,
                 _grounded_subtopics(
                     _validated_subtopics(merged, _allowed_source_ids(None, group)),
                     ground_refs,
+                    hints=_extracted_claim_hints(group),
                 ),
             )
     return results
@@ -350,7 +516,7 @@ def _merge_duplicate_extracted_groups(
 
 def _direct_group_subtopics(
     group: Sequence[ExtractedTopic],
-    ground_refs: Callable[[str, str], SourceCitation | None] | None,
+    ground_refs: GroundResolver | None,
 ) -> list[Subtopic]:
     """Deterministic fallback: union subtopic claims across a duplicate group.
 
@@ -381,7 +547,7 @@ def _create_direct(
     llm: LLMPort,
     course_id: str,
     extracted: Sequence[ExtractedTopic],
-    ground_refs: Callable[[str, str], SourceCitation | None] | None,
+    ground_refs: GroundResolver | None,
 ) -> set[str]:
     """Persist extracted topics, merging duplicates that share a title.
 
@@ -403,14 +569,22 @@ def _create_direct(
     with topics._db.transaction():  # create + subtopics land atomically
         for index, group in enumerate(groups):
             if index in merged_groups:
-                title, summary, subtopics = merged_groups[index]
+                title, summary, learning_objectives, prerequisites, subtopics = merged_groups[index]
                 if not subtopics:
                     subtopics = _direct_group_subtopics(group, ground_refs)
             else:
                 topic = group[0]
                 title, summary = topic.title, topic.summary
+                learning_objectives = _union_metadata(topic.learning_objectives)
+                prerequisites = _union_metadata(topic.prerequisites)
                 subtopics = _direct_subtopics(topic, ground_refs)
-            topic_id = topics.create_topic(course_id, title, summary)
+            topic_id = topics.create_topic(
+                course_id,
+                title,
+                summary,
+                learning_objectives=learning_objectives,
+                prerequisites=prerequisites,
+            )
             topics.replace_subtopics(topic_id, subtopics)
             real_ids.add(topic_id)
     return real_ids
@@ -418,7 +592,9 @@ def _create_direct(
 
 def _grounded_subtopics(
     subtopics: Sequence[Subtopic],
-    ground_refs: Callable[[str, str], SourceCitation | None] | None,
+    ground_refs: GroundResolver | None,
+    *,
+    hints: Sequence[_ClaimHint] = (),
 ) -> list[Subtopic]:
     """Re-ground merged subtopics through text search when a resolver exists.
 
@@ -427,7 +603,9 @@ def _grounded_subtopics(
     wording in the source transcript/page text and returns the real
     timestamp/page; grounded refs replace model refs wherever grounding
     succeeds, and model refs are kept only where it finds nothing (offline
-    tests pass ``None`` and keep prior behavior byte-for-byte).
+    tests pass ``None`` and keep prior behavior byte-for-byte). ``hints``
+    carry the page bounds of the extracted claims the merge was built from so
+    a rewritten subtopic stays grounded in its own chapter.
     """
     if ground_refs is None:
         return list(subtopics)
@@ -436,7 +614,12 @@ def _grounded_subtopics(
         refs: list[SourceCitation] = []
         for source_id in subtopic.covered_by:
             try:
-                citation = ground_refs(source_id, subtopic.text)
+                page_start, page_end = _page_bounds_for_claim(subtopic.text, source_id, hints)
+                citation = _invoke_ground(
+                    ground_refs, source_id, subtopic.text, page_start, page_end
+                )
+                if citation is None and (page_start is not None or page_end is not None):
+                    citation = _invoke_ground(ground_refs, source_id, subtopic.text)
             except Exception:  # grounding is best-effort, never fatal
                 logger.debug("grounding failed for %s; keeping model ref", source_id)
                 citation = None
@@ -547,7 +730,7 @@ def merge_extracted_topics(
     judge_link: float = JUDGE_LINK,
     max_links: int = MAX_LINKS,
     topic_excerpts: dict[str, str] | None = None,
-    ground_refs: Callable[[str, str], SourceCitation | None] | None = None,
+    ground_refs: GroundResolver | None = None,
 ) -> set[str]:
     """Fit this build's extracted topics into the course; return touched ids.
 
@@ -712,7 +895,7 @@ def merge_extracted_topics(
     # subtopics, so asking again can only drop claims.
     # Batched: one call per chunk of matched topics (short aliases echoed by
     # the model); any missing key falls back to its own call.
-    regenerated: dict[str, tuple[str, str, list[Subtopic]]] = {}
+    regenerated: dict[str, tuple[str, str, tuple[str, ...], tuple[str, ...], list[Subtopic]]] = {}
     existing_keys = [key for key in touched_keys if not key.startswith("new:")]
     for chunk in batched(existing_keys, 10):
         prepared = []
@@ -749,7 +932,11 @@ def merge_extracted_topics(
             item = by_alias.get(alias)
             if item is not None:
                 merged = TopicMergeSchema(
-                    title=item.title, summary=item.summary, subtopics=item.subtopics
+                    title=item.title,
+                    summary=item.summary,
+                    subtopics=item.subtopics,
+                    learning_objectives=item.learning_objectives,
+                    prerequisites=item.prerequisites,
                 )
             else:
                 merged = llm.complete(
@@ -761,12 +948,34 @@ def merge_extracted_topics(
             merged_summary = merged.summary.strip()
             if not merged_summary and existing_topic is not None:
                 merged_summary = existing_topic.summary
+            existing_objectives = (
+                existing_topic.learning_objectives if existing_topic is not None else ()
+            )
+            existing_prerequisites = (
+                existing_topic.prerequisites if existing_topic is not None else ()
+            )
+            learning_objectives = _union_metadata(
+                existing_objectives,
+                *(topic.learning_objectives for topic in new_topics),
+                merged.learning_objectives,
+            )
+            prerequisites = _union_metadata(
+                existing_prerequisites,
+                *(topic.prerequisites for topic in new_topics),
+                merged.prerequisites,
+            )
             regenerated[key] = (
                 merged.title or title,
                 merged_summary,
+                learning_objectives,
+                prerequisites,
                 _grounded_subtopics(
                     _validated_subtopics(merged, _allowed_source_ids(existing_topic, new_topics)),
                     ground_refs,
+                    hints=(
+                        *_extracted_claim_hints(new_topics),
+                        *_existing_claim_hints(existing_topic),
+                    ),
                 ),
             )
 
@@ -792,13 +1001,36 @@ def merge_extracted_topics(
     with topics._db.transaction():  # plan/apply must land in one transaction
         for key in touched_keys:
             if key.startswith("new:"):
-                first = additions[key][0][0]
-                real_ids[key] = topics.create_topic(course_id, first.title, first.summary)
+                members = [topic for topic, _score in additions[key]]
+                first = members[0]
+                learning_objectives = _union_metadata(
+                    *(topic.learning_objectives for topic in members)
+                )
+                prerequisites = _union_metadata(*(topic.prerequisites for topic in members))
+                real_ids[key] = topics.create_topic(
+                    course_id,
+                    first.title,
+                    first.summary,
+                    learning_objectives=learning_objectives,
+                    prerequisites=prerequisites,
+                )
             else:
                 real_ids[key] = key
-        for key, (title, summary, subtopics) in regenerated.items():
+        for key, (
+            title,
+            summary,
+            learning_objectives,
+            prerequisites,
+            subtopics,
+        ) in regenerated.items():
             topic_id = real_ids[key]
-            topics.update_topic(topic_id, title, summary)
+            topics.update_topic(
+                topic_id,
+                title,
+                summary,
+                learning_objectives=learning_objectives,
+                prerequisites=prerequisites,
+            )
             topics.replace_subtopics(topic_id, subtopics)
         for key, subtopics in direct.items():
             topics.replace_subtopics(real_ids[key], subtopics)

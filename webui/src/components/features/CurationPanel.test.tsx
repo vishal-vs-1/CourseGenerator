@@ -17,6 +17,8 @@ vi.mock("../../api", () => ({
     getQuiz: vi.fn(),
     getCourse: vi.fn(),
     deleteQuestion: vi.fn(),
+    updateQuestion: vi.fn(),
+    updateNote: vi.fn(),
     getPreviousTopicVersion: vi.fn(),
     regenerateTopic: vi.fn(),
     acceptTopicRegeneration: vi.fn(),
@@ -101,6 +103,10 @@ describe("CurationPanel question deletion", () => {
     mockDeleteResponse({ ok: true, affected_sessions: 2 });
     await renderQuestions(onToast);
 
+    expect(screen.getByRole("button", { name: "Close curation panel" })).toHaveAttribute(
+      "title",
+      "Close",
+    );
     expect(
       screen.getByText(/Deleting a question keeps submitted history/i),
     ).toBeInTheDocument();
@@ -162,6 +168,35 @@ describe("CurationPanel question deletion", () => {
   });
 });
 
+
+describe("CurationPanel question editing", () => {
+  it("removes difficulty editing while saving other fields and keeping legacy payloads", async () => {
+    vi.mocked(api.updateQuestion).mockResolvedValueOnce({
+      question: { ...QUIZ.questions[0], explanation: "Updated explanation.", edited: true },
+    } as never);
+    await renderQuestions();
+
+    expect(screen.queryByLabelText(/difficulty/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Difficulty$/)).not.toBeInTheDocument();
+
+    const explanation = screen.getByLabelText("Explanation");
+    fireEvent.change(explanation, { target: { value: "Updated explanation." } });
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+
+    await waitFor(() =>
+      expect(api.updateQuestion).toHaveBeenCalledWith(
+        "q1",
+        expect.objectContaining({
+          explanation: "Updated explanation.",
+          flagged: false,
+          prompt: "What is 2 + 2?",
+        }),
+      ),
+    );
+    const savedBody = vi.mocked(api.updateQuestion).mock.calls[0][1];
+    expect(savedBody).not.toHaveProperty("difficulty");
+  });
+});
 
 describe("CurationPanel topic regeneration", () => {
   it("requires a non-blank rewrite instruction before previewing", async () => {
@@ -265,5 +300,184 @@ describe("CurationPanel topic regeneration", () => {
     await waitFor(() => expect(api.redoPreviousTopicVersion).toHaveBeenCalledWith("c1", "t1"));
     expect(await screen.findByText("Previous version restored.")).toBeInTheDocument();
     expect(onChanged).toHaveBeenCalled();
+  });
+});
+
+describe("CurationPanel note editing", () => {
+  it("preserves per-section subtopic, examples, and diagram when saving edits", async () => {
+    const section = {
+      subtopic: "Lexical Scope",
+      heading: "Captured bindings",
+      body: "Original body.",
+      examples: [{ title: "Counter", body: "makeCounter()" }],
+      visual_html: '<div class="flow">Scope to Closure</div>',
+      visual_caption: "Capture flow visual",
+      diagram: {
+        kind: "flowchart",
+        mermaid: "flowchart LR\n  A --> B",
+        caption: "Capture flow",
+      },
+    };
+    vi.mocked(api.getNotes).mockResolvedValue({
+      ...NOTES,
+      notes: {
+        t1: {
+          topic_id: "t1",
+          summary: "Summary.",
+          sections: [section],
+          examples: [],
+          key_points: ["Point."],
+          diagram: null,
+          prompt_version: "2026-12-27",
+          edited: false,
+        },
+      },
+    });
+    vi.mocked(api.updateNote).mockResolvedValue({
+      note: {
+        topic_id: "t1",
+        summary: "Summary.",
+        sections: [section],
+        examples: [],
+        key_points: ["Point."],
+        diagram: null,
+        prompt_version: "2026-12-27",
+        edited: true,
+      },
+    } as never);
+    render(
+      <MemoryRouter>
+        <CurationPanel courseId="c1" open onClose={vi.fn()} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("tab", { name: "Note" }));
+    const headingInput = await screen.findByPlaceholderText("Section heading");
+    fireEvent.change(headingInput, { target: { value: "Edited heading" } });
+    fireEvent.click(screen.getByRole("button", { name: /Save note/i }));
+    await waitFor(() =>
+      expect(api.updateNote).toHaveBeenCalledWith(
+        "c1",
+        "t1",
+        expect.objectContaining({
+          sections: [
+            expect.objectContaining({
+              heading: "Edited heading",
+              body: "Original body.",
+              subtopic: "Lexical Scope",
+              examples: [{ title: "Counter", body: "makeCounter()" }],
+              visual_html: '<div class="flow">Scope to Closure</div>',
+              visual_caption: "Capture flow visual",
+              diagram: {
+                kind: "flowchart",
+                mermaid: "flowchart LR\n  A --> B",
+                caption: "Capture flow",
+              },
+            }),
+          ],
+        }),
+      ),
+    );
+  });
+
+  it("preserves ordered blocks untouched when saving heading/body edits", async () => {
+    const blocks = [
+      { type: "paragraph" as const, text: "Explain the closure." },
+      { type: "code" as const, language: "js", code: "const f = () => x;" },
+      { type: "self_check" as const, question: "What is captured?", answer: "x." },
+    ];
+    const section = { heading: "Captured", body: "", blocks };
+    vi.mocked(api.getNotes).mockResolvedValue({
+      ...NOTES,
+      notes: {
+        t1: {
+          topic_id: "t1",
+          summary: "Summary.",
+          sections: [section],
+          examples: [],
+          key_points: ["Point."],
+          diagram: null,
+          prompt_version: "2026-12-27",
+          edited: false,
+        },
+      },
+    });
+    vi.mocked(api.updateNote).mockResolvedValue({
+      note: {
+        topic_id: "t1",
+        summary: "Summary.",
+        sections: [section],
+        examples: [],
+        key_points: ["Point."],
+        diagram: null,
+        prompt_version: "2026-12-27",
+        edited: true,
+      },
+    } as never);
+    render(
+      <MemoryRouter>
+        <CurationPanel courseId="c1" open onClose={vi.fn()} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("tab", { name: "Note" }));
+    const headingInput = await screen.findByPlaceholderText("Section heading");
+    fireEvent.change(headingInput, { target: { value: "Edited blocks heading" } });
+    fireEvent.click(screen.getByRole("button", { name: /Save note/i }));
+    await waitFor(() =>
+      expect(api.updateNote).toHaveBeenCalledWith(
+        "c1",
+        "t1",
+        expect.objectContaining({
+          sections: [
+            expect.objectContaining({
+              heading: "Edited blocks heading",
+              body: "",
+              blocks,
+            }),
+          ],
+        }),
+      ),
+    );
+  });
+
+  it("displays block text as fallback in the regeneration preview diff", async () => {
+    const proposed = {
+      topic_id: "t1",
+      summary: "Proposed block summary.",
+      sections: [
+        {
+          heading: "Block preview",
+          body: "",
+          blocks: [
+            { type: "paragraph", text: "Fallback paragraph text." },
+            { type: "example", title: "Sample title", text: "Example body text." },
+          ],
+        },
+      ],
+      examples: [],
+      key_points: [],
+      diagram: null,
+      prompt_version: "2026-12-27",
+      edited: false,
+    };
+    vi.mocked(api.regenerateTopic).mockResolvedValueOnce({
+      preview: true,
+      topic: { id: "t1", title: "Algebra" },
+      current_note: null,
+      proposed_note: proposed,
+      current_questions: QUIZ.questions,
+      proposed_questions: QUIZ.questions,
+    } as never);
+    render(
+      <MemoryRouter>
+        <CurationPanel courseId="c1" open onClose={vi.fn()} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("tab", { name: "Regenerate" }));
+    fireEvent.change(screen.getByLabelText(/How should the note read/), {
+      target: { value: "Use blocks." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Preview regeneration/ }));
+    expect(await screen.findByText(/Fallback paragraph text\./)).toBeInTheDocument();
+    expect(screen.getByText(/Example body text\./)).toBeInTheDocument();
   });
 });

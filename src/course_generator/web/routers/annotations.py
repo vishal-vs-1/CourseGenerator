@@ -1,9 +1,10 @@
-"""Highlights/annotations CRUD and grounded "Ask this course" chat routes.
+"""Highlights, sticky notes, and grounded "Ask this course" chat routes.
 
-Highlights persist learner-selected quotes plus personal notes per topic.
-The ask route retrieves real course segments (FTS5 + fallback), asks the active
-LLM with a versioned grounded prompt, verifies every citation against supplied
-segments, and stores the conversation thread.
+Highlights persist learner-selected quotes per topic, separate sticky notes
+anchor private note text to quoted passages, and the ask route retrieves real
+course segments (FTS5 + fallback), asks the active LLM with a versioned
+grounded prompt, verifies every citation against supplied segments, and stores
+the conversation thread.
 
 Boundaries:
 - Retrieval/answer verification lives in ``research.retrieval``/``research.ask``.
@@ -19,7 +20,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from ...research.ask import answer_course_question
-from ...storage.repos.annotations import ChatRepository, HighlightRepository
+from ...storage.repos.annotations import ChatRepository, HighlightRepository, StickyNoteRepository
 from ..deps import AppContainer
 
 
@@ -29,16 +30,38 @@ class _HighlightCreate(BaseModel):
     topic_id: str
     quote: str
     section_index: int = Field(default=0, ge=0)
-    note_text: str = ""
     color: str = "yellow"
+
+
+class _HighlightRemove(BaseModel):
+    """POST /api/courses/{id}/highlights/remove body."""
+
+    topic_id: str
+    quote: str
+    section_index: int = Field(default=0, ge=0)
+    highlight_ids: list[str] | None = None
 
 
 class _HighlightUpdate(BaseModel):
     """PATCH /api/highlights/{id} body (all fields optional)."""
 
     quote: str | None = None
-    note_text: str | None = None
     color: str | None = None
+
+
+class _StickyNoteCreate(BaseModel):
+    """POST /api/courses/{id}/sticky-notes body."""
+
+    topic_id: str
+    quote: str
+    note_text: str
+    section_index: int = Field(default=0, ge=0)
+
+
+class _StickyNoteUpdate(BaseModel):
+    """PATCH /api/sticky-notes/{id} body."""
+
+    note_text: str
 
 
 class _AskBody(BaseModel):
@@ -74,7 +97,7 @@ def build_annotations_router(container: AppContainer) -> APIRouter:
 
     @router.post("/api/courses/{course_id}/highlights", status_code=201)
     def api_create_highlight(course_id: str, body: _HighlightCreate) -> dict[str, Any]:
-        """Create one highlight/personal annotation."""
+        """Create one highlight."""
         container.courses.get(course_id)
         _require_topic(course_id, body.topic_id)
         highlight = HighlightRepository(container.db).create(
@@ -82,17 +105,29 @@ def build_annotations_router(container: AppContainer) -> APIRouter:
             body.topic_id,
             body.quote,
             section_index=body.section_index,
-            note_text=body.note_text,
             color=body.color,
         )
         return {"highlight": asdict(highlight)}
 
+    @router.post("/api/courses/{course_id}/highlights/remove")
+    def api_remove_highlight(course_id: str, body: _HighlightRemove) -> dict[str, Any]:
+        """Erase highlighted text over a selected range."""
+        container.courses.get(course_id)
+        _require_topic(course_id, body.topic_id)
+        removed = HighlightRepository(container.db).remove(
+            course_id,
+            body.topic_id,
+            body.quote,
+            section_index=body.section_index,
+            highlight_ids=body.highlight_ids,
+        )
+        return {"removed": removed}
+
     @router.patch("/api/highlights/{highlight_id}")
     def api_update_highlight(highlight_id: str, body: _HighlightUpdate) -> dict[str, Any]:
-        """Update note text/color/quote on one highlight."""
+        """Update color/quote on one highlight."""
         updated = HighlightRepository(container.db).update(
             highlight_id,
-            note_text=body.note_text,
             color=body.color,
             quote=body.quote,
         )
@@ -102,6 +137,39 @@ def build_annotations_router(container: AppContainer) -> APIRouter:
     def api_delete_highlight(highlight_id: str) -> dict[str, Any]:
         """Delete one highlight."""
         HighlightRepository(container.db).delete(highlight_id)
+        return {"ok": True}
+
+    @router.get("/api/courses/{course_id}/sticky-notes")
+    def api_list_sticky_notes(course_id: str, topic_id: str | None = None) -> dict[str, Any]:
+        """List sticky notes for a course (optionally one topic)."""
+        container.courses.get(course_id)
+        rows = StickyNoteRepository(container.db).list_for_course(course_id, topic_id=topic_id)
+        return {"sticky_notes": [asdict(row) for row in rows]}
+
+    @router.post("/api/courses/{course_id}/sticky-notes", status_code=201)
+    def api_create_sticky_note(course_id: str, body: _StickyNoteCreate) -> dict[str, Any]:
+        """Create one sticky note anchored to a quoted passage."""
+        container.courses.get(course_id)
+        _require_topic(course_id, body.topic_id)
+        note = StickyNoteRepository(container.db).create(
+            course_id,
+            body.topic_id,
+            body.quote,
+            body.note_text,
+            section_index=body.section_index,
+        )
+        return {"sticky_note": asdict(note)}
+
+    @router.patch("/api/sticky-notes/{note_id}")
+    def api_update_sticky_note(note_id: str, body: _StickyNoteUpdate) -> dict[str, Any]:
+        """Replace the editable text of one sticky note."""
+        updated = StickyNoteRepository(container.db).update(note_id, note_text=body.note_text)
+        return {"sticky_note": asdict(updated)}
+
+    @router.delete("/api/sticky-notes/{note_id}")
+    def api_delete_sticky_note(note_id: str) -> dict[str, Any]:
+        """Delete one sticky note."""
+        StickyNoteRepository(container.db).delete(note_id)
         return {"ok": True}
 
     @router.post("/api/courses/{course_id}/ask")

@@ -447,22 +447,40 @@ class GatewayLLM:
         attempts = max(1, self._settings.max_retries)
         last_error = "gateway request failed"
         for attempt in range(attempts):
+            request_started = time.monotonic()
             try:
-                if method == "GET":
+                # Passing timeout=None explicitly to httpx disables the
+                # client-level timeout; only override when a caller supplied a
+                # per-request timeout (e.g. catalog discovery).
+                if timeout is None:
+                    if method == "GET":
+                        response = self._client.get(path)
+                    else:
+                        response = self._client.post(path, json=json)
+                elif method == "GET":
                     response = self._client.get(path, timeout=timeout)
                 else:
                     response = self._client.post(path, json=json, timeout=timeout)
             except (httpx.TimeoutException, httpx.NetworkError, httpx.HTTPError) as exc:
-                last_error = f"gateway transport error: {exc}"
+                # Include the exception class so logs distinguish the exact
+                # client failure phase (ReadTimeout/ConnectTimeout/PoolTimeout
+                # vs protocol/network errors) and the request it happened on.
+                last_error = (
+                    f"gateway transport error on {method} {path} "
+                    f"({type(exc).__name__}: {exc}; attempt {attempt + 1}/{attempts}, "
+                    f"{time.monotonic() - request_started:.1f}s elapsed)"
+                )
                 if attempt + 1 < attempts:
-                    self._sleep_before_retry(attempt, None)
+                    self._sleep_before_retry(attempt, None, last_error)
                     continue
                 raise TransientError(last_error) from exc
             if response.status_code == 429 or response.status_code >= 500:
-                last_error = f"gateway returned {response.status_code}"
+                last_error = f"gateway returned {response.status_code} for {method} {path}"
                 if attempt + 1 < attempts:
                     self._sleep_before_retry(
-                        attempt, _parse_retry_after(response.headers.get("retry-after"))
+                        attempt,
+                        _parse_retry_after(response.headers.get("retry-after")),
+                        last_error,
                     )
                     continue
                 raise TransientError(last_error)
@@ -475,13 +493,18 @@ class GatewayLLM:
             return response
         raise TransientError(last_error)  # pragma: no cover - loop always raises or returns
 
-    def _sleep_before_retry(self, attempt: int, retry_after_s: float | None) -> None:
+    def _sleep_before_retry(
+        self,
+        attempt: int,
+        retry_after_s: float | None,
+        reason: str = "gateway request failed",
+    ) -> None:
         """Sleep with exponential backoff + jitter, honouring Retry-After."""
         if retry_after_s is not None:
             delay = min(retry_after_s, _MAX_RETRY_DELAY_S)
         else:
             delay = min(60.0, float(2**attempt)) * random.uniform(0.8, 1.2)
-        logger.warning("gateway request failed; retrying in %.1fs", delay)
+        logger.warning("%s; retrying in %.1fs", reason, delay)
         self._sleep(delay)
 
     @staticmethod

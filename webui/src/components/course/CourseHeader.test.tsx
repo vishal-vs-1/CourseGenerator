@@ -13,7 +13,6 @@ import type { CourseHeaderProps } from "./CourseHeader";
 const DETAIL = {
   course: { id: "c1", title: "Java" },
   cover_color: null,
-  archived: false,
   building: false,
   build_progress: null,
   topic_count: 3,
@@ -37,7 +36,6 @@ function makeProps(overrides: Partial<CourseHeaderProps> = {}): CourseHeaderProp
     onOpenCoverage: vi.fn(),
     onOpenHistory: vi.fn(),
     onOpenExport: vi.fn(),
-    onToggleArchive: vi.fn(),
     ...overrides,
   };
 }
@@ -95,6 +93,7 @@ describe("CourseHeader actions menu", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Course actions" }));
     expect(screen.getByRole("menu", { name: "Course actions" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Archive/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("menuitem", { name: "Edit course" }));
     expect(props.onOpenEdit).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();

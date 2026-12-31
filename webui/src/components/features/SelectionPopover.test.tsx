@@ -1,20 +1,20 @@
-/* Behavior tests for the selection toolbar: highlight save (color + note),
- * Explain/Simplify inline answers, Ask handoff, Card creation, Copy feedback,
- * validation, and touch-friendly button sizing. `api` and clipboard are mocked;
- * no network is used. */
+/* Behavior tests for the selection toolbar: highlight save (color only),
+ * transparent-swatch highlight removal, separate sticky-note creation, Ask
+ * handoff, Card creation, no Copy/Explain/Simplify actions, validation, and
+ * touch-friendly button sizing. `api` is mocked; no network is used. */
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../../api";
-import type { AskResponse } from "../../types";
 import { SelectionPopover } from "./SelectionPopover";
 import type { SelectionPopoverProps } from "./SelectionPopover";
 
 vi.mock("../../api", () => ({
   api: {
     createHighlight: vi.fn(),
-    askCourse: vi.fn(),
+    removeHighlight: vi.fn(),
+    createStickyNote: vi.fn(),
     createCustomFlashcard: vi.fn(),
   },
 }));
@@ -29,6 +29,7 @@ function makeProps(overrides: Partial<SelectionPopoverProps> = {}): SelectionPop
     sectionIndex: 2,
     quote: `  ${QUOTE}  `,
     position: { x: 200, y: 200 },
+    highlightIds: ["h1"],
     onClose: vi.fn(),
     onSaved: vi.fn(),
     onAsk: vi.fn(),
@@ -37,41 +38,7 @@ function makeProps(overrides: Partial<SelectionPopoverProps> = {}): SelectionPop
   };
 }
 
-/** Build a grounded AskResponse mentioning the quote. */
-function makeAskResponse(answer: string): AskResponse {
-  return {
-    course_id: "course-1",
-    thread_id: "thread-1",
-    thread_title: "Thread",
-    answer,
-    citations: [
-      {
-        source_id: "s1",
-        segment_id: "seg1",
-        title: "Physics lecture",
-        ts: "2:10",
-        page: null,
-        excerpt: "Conservation laws",
-      },
-      {
-        source_id: "s2",
-        segment_id: "seg2",
-        title: "Course notes",
-        ts: null,
-        page: 4,
-        excerpt: "Closed systems",
-      },
-    ],
-    grounded: true,
-    messages: [],
-  };
-}
-
 beforeEach(() => {
-  Object.defineProperty(navigator, "clipboard", {
-    configurable: true,
-    value: { writeText: vi.fn().mockResolvedValue(undefined) },
-  });
   vi.mocked(api.createHighlight).mockResolvedValue({
     highlight: {
       id: "h1",
@@ -79,12 +46,23 @@ beforeEach(() => {
       topic_id: "topic-1",
       section_index: 2,
       quote: QUOTE,
-      note_text: "",
       color: "yellow",
       created_at: "2026-01-01T00:00:00Z",
     },
   });
-  vi.mocked(api.askCourse).mockResolvedValue(makeAskResponse("Simple explanation."));
+  vi.mocked(api.removeHighlight).mockResolvedValue({ removed: 1 });
+  vi.mocked(api.createStickyNote).mockResolvedValue({
+    sticky_note: {
+      id: "sn1",
+      course_id: "course-1",
+      topic_id: "topic-1",
+      section_index: 2,
+      quote: QUOTE,
+      note_text: "Remember this for the exam",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    },
+  });
   vi.mocked(api.createCustomFlashcard).mockResolvedValue({
     card: {
       id: "c1",
@@ -106,19 +84,17 @@ beforeEach(() => {
 });
 
 describe("SelectionPopover", () => {
-  it("offers five highlight colors and saves the chosen color with an optional note", async () => {
+  it("applies a highlight immediately from a color swatch without a separate button", async () => {
     const props = makeProps();
     render(<SelectionPopover {...props} />);
 
     for (const label of ["Yellow", "Green", "Blue", "Pink", "Purple"]) {
-      expect(screen.getByRole("button", { name: `Highlight color ${label}` })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: `Highlight ${label}` })).toBeInTheDocument();
     }
+    expect(screen.queryByRole("button", { name: /^Highlight$/ })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Personal note")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Highlight color Purple" }));
-    fireEvent.change(screen.getByLabelText("Personal note"), {
-      target: { value: "  Remember this for the exam  " },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Highlight" }));
+    fireEvent.click(screen.getByRole("button", { name: "Highlight Purple" }));
 
     await waitFor(() =>
       expect(api.createHighlight).toHaveBeenCalledWith("course-1", {
@@ -126,7 +102,6 @@ describe("SelectionPopover", () => {
         quote: QUOTE,
         section_index: 2,
         color: "purple",
-        note_text: "Remember this for the exam",
       }),
     );
     expect(props.onSaved).toHaveBeenCalledTimes(1);
@@ -139,53 +114,91 @@ describe("SelectionPopover", () => {
     const props = makeProps();
     render(<SelectionPopover {...props} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Highlight" }));
+    fireEvent.click(screen.getByRole("button", { name: "Highlight Yellow" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("save failed");
     expect(props.onClose).not.toHaveBeenCalled();
   });
 
-  it("runs Explain inline with loading state, answer text, and citations", async () => {
-    let resolveAsk: (value: AskResponse) => void = () => undefined;
-    vi.mocked(api.askCourse).mockReturnValueOnce(
-      new Promise<AskResponse>((resolve) => {
-        resolveAsk = resolve;
-      }),
-    );
+  it("removes overlapping highlights via the transparent swatch", async () => {
     const props = makeProps();
     render(<SelectionPopover {...props} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Explain" }));
+    const swatch = screen.getByRole("button", { name: "Remove highlight" });
+    expect(swatch).toHaveAttribute("title", "Remove highlight");
+    expect(swatch.querySelector("span")).toHaveClass("bg-transparent");
+    fireEvent.click(swatch);
 
-    expect(api.askCourse).toHaveBeenCalledWith("course-1", {
-      question: `Explain this passage simply: "${QUOTE}"`,
-      topic_id: "topic-1",
-    });
-    expect(screen.getByText("Explaining…")).toBeInTheDocument();
-    // Every toolbar action is disabled while the request is in flight.
-    const toolbar = screen.getByRole("toolbar", { name: "Selection actions" });
-    for (const button of within(toolbar).getAllByRole("button")) {
-      expect(button).toBeDisabled();
-    }
-
-    resolveAsk(makeAskResponse("Energy stays constant."));
-    expect(await screen.findByText("Energy stays constant.")).toBeInTheDocument();
-    expect(screen.getByText("2 citations")).toBeInTheDocument();
-    expect(screen.getByText("Physics lecture · 2:10")).toBeInTheDocument();
-    expect(screen.getByText("Course notes · p. 4")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Explain" })).not.toBeDisabled();
+    await waitFor(() =>
+      expect(api.removeHighlight).toHaveBeenCalledWith("course-1", {
+        topic_id: "topic-1",
+        quote: QUOTE,
+        section_index: 2,
+        highlight_ids: ["h1"],
+      }),
+    );
+    expect(api.createHighlight).not.toHaveBeenCalled();
+    expect(props.onSaved).toHaveBeenCalledTimes(1);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(props.onToast).toHaveBeenCalledWith("Highlight removed", "success");
   });
 
-  it("runs Simplify with the simplify prompt and surfaces request errors", async () => {
-    vi.mocked(api.askCourse).mockRejectedValueOnce(new Error("gateway offline"));
-    render(<SelectionPopover {...makeProps()} />);
+  it("reports when there is no highlight to remove", async () => {
+    vi.mocked(api.removeHighlight).mockResolvedValueOnce({ removed: 0 });
+    const props = makeProps();
+    render(<SelectionPopover {...props} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Simplify" }));
-    expect(api.askCourse).toHaveBeenCalledWith("course-1", {
-      question: `Simplify this passage: "${QUOTE}"`,
-      topic_id: "topic-1",
-    });
-    expect(await screen.findByRole("alert")).toHaveTextContent("gateway offline");
-    expect(screen.getByText("Simplified")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove highlight" }));
+    await waitFor(() =>
+      expect(props.onToast).toHaveBeenCalledWith("No highlight to remove", "info"),
+    );
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates a separate sticky note from the selected quote", async () => {
+    const props = makeProps();
+    render(<SelectionPopover {...props} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Note" }));
+    const field = screen.getByLabelText("Sticky note");
+    expect(field).toHaveFocus();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Add a note");
+    expect(api.createStickyNote).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: "  Remember this for the exam  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+    await waitFor(() =>
+      expect(api.createStickyNote).toHaveBeenCalledWith("course-1", {
+        topic_id: "topic-1",
+        quote: QUOTE,
+        section_index: 2,
+        note_text: "Remember this for the exam",
+      }),
+    );
+    expect(api.createHighlight).not.toHaveBeenCalled();
+    expect(props.onSaved).toHaveBeenCalledTimes(1);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(props.onToast).toHaveBeenCalledWith("Sticky note added", "success");
+  });
+
+  it("offers click-to-apply color swatches plus Note, Ask, and Card only", () => {
+    render(<SelectionPopover {...makeProps()} />);
+    expect(screen.getByRole("group", { name: "Highlight color" })).toBeInTheDocument();
+    for (const label of ["Yellow", "Green", "Blue", "Pink", "Purple"]) {
+      expect(screen.getByRole("button", { name: `Highlight ${label}` })).toBeInTheDocument();
+    }
+    expect(screen.getByRole("button", { name: "Remove highlight" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Highlight$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Copy" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Explain" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Simplify" })).not.toBeInTheDocument();
+    const toolbar = screen.getByRole("toolbar", { name: "Selection actions" });
+    expect(
+      within(toolbar)
+        .getAllByRole("button")
+        .map((button) => button.textContent?.trim()),
+    ).toEqual(["Note", "Ask", "Card"]);
   });
 
   it("hands the quote to Ask and closes the popover", () => {
@@ -199,13 +212,6 @@ describe("SelectionPopover", () => {
   it("disables Ask when no onAsk handler is supplied", () => {
     render(<SelectionPopover {...makeProps({ onAsk: undefined })} />);
     expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
-  });
-
-  it("copies the quote with visual feedback", async () => {
-    render(<SelectionPopover {...makeProps()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
-    await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith(QUOTE));
-    expect(await screen.findByRole("button", { name: "Copied ✓" })).toBeInTheDocument();
   });
 
   it("creates a flashcard with prefilled front, editable back, and front validation", async () => {
@@ -246,12 +252,9 @@ describe("SelectionPopover", () => {
     const toolbar = screen.getByRole("toolbar", { name: "Selection actions" });
     const buttons = within(toolbar).getAllByRole("button");
     expect(buttons.map((button) => button.textContent?.trim())).toEqual([
-      "Highlight",
-      "Explain",
-      "Simplify",
+      "Note",
       "Ask",
       "Card",
-      "Copy",
     ]);
     for (const button of buttons) expect(button.className).toContain("min-h-9");
     const swatchGroup = screen.getByRole("group", { name: "Highlight color" });
@@ -261,9 +264,13 @@ describe("SelectionPopover", () => {
     }
   });
 
-  it("closes on Escape", () => {
+  it("closes on Escape and keeps the close tooltip free of shortcut hints", () => {
     const props = makeProps();
     render(<SelectionPopover {...props} />);
+    expect(screen.getByRole("button", { name: "Close selection toolbar" })).toHaveAttribute(
+      "title",
+      "Close",
+    );
     fireEvent.keyDown(window, { key: "Escape" });
     expect(props.onClose).toHaveBeenCalledTimes(1);
   });

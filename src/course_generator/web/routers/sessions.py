@@ -24,7 +24,7 @@ from typing import Any
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from ...domain.answers import short_answer_matches
+from ...domain.answers import is_rubric_answer, short_answer_matches
 from ...domain.enums import ExplanationStyle, QuestionType
 from ...llm.prompts import PROMPT_VERSION, explain_messages
 from ...llm.schemas import ExplanationSchema
@@ -86,16 +86,14 @@ def _serialize_results(results: list[dict[str, Any]], session: Any) -> list[dict
         question = _result_question_json(result["question"])
         qid = str(question.get("id") or "")
         question["options"] = _ordered_options(question, session.option_orders.get(qid))
-        entries.append(
-            (
-                qid,
-                {
-                    "question": question,
-                    "chosen": str(result["chosen"]),
-                    "correct": bool(result["correct"]),
-                },
-            )
-        )
+        entry: dict[str, Any] = {
+            "question": question,
+            "chosen": str(result["chosen"]),
+            "correct": bool(result["correct"]),
+        }
+        if result.get("pending_self_assessment"):
+            entry["pending_self_assessment"] = True
+        entries.append((qid, entry))
     entries.sort(key=lambda entry: order_by_id.get(entry[0], fallback_index))
     return [entry for _, entry in entries]
 
@@ -221,14 +219,39 @@ def _grading_payloads(container: AppContainer, session: Any) -> list[dict[str, A
     return payloads
 
 
+def _is_rubric_payload(payload: dict[str, Any]) -> bool:
+    """Return True when a serialized question uses rubric self-assessment."""
+    return is_rubric_answer(str(payload.get("grading") or "exact"))
+
+
+def _payload_accepted_answers(payload: dict[str, Any]) -> tuple[str, ...]:
+    """Extract cleaned accepted short-answer alternatives from a payload."""
+    raw = payload.get("accepted_answers")
+    if isinstance(raw, str):
+        return (raw.strip(),) if raw.strip() else ()
+    if isinstance(raw, (list, tuple)):
+        return tuple(str(item).strip() for item in raw if str(item).strip())
+    return ()
+
+
 def _answers_match_payload(payload: dict[str, Any], chosen: str) -> bool:
-    """Grade one chosen answer against a canonical question payload."""
+    """Grade one chosen answer against a canonical question payload.
+
+    Exact-graded short answers accept stored alternatives; rubric-graded
+    answers never auto-grade through string matching.
+    """
     raw_type = payload.get("type")
     if isinstance(raw_type, QuestionType):
         raw_type = raw_type.value
     answer = str(payload.get("answer") or "")
     if str(raw_type) == QuestionType.SHORT.value:
-        return short_answer_matches(answer, chosen)
+        if _is_rubric_payload(payload):
+            return False
+        return short_answer_matches(
+            answer,
+            chosen,
+            accepted_answers=_payload_accepted_answers(payload),
+        )
     return bool(chosen == answer)
 
 
@@ -278,13 +301,15 @@ def _grade_stored_session(
     results: list[dict[str, Any]] = []
     for question in _live_questions(container, session):
         chosen = stored.get(question.id, "")
-        results.append(
-            {
-                "question": question,
-                "chosen": chosen,
-                "correct": _answers_match(question, chosen),
-            }
-        )
+        rubric = is_rubric_answer(str(getattr(question, "grading", "exact") or "exact"))
+        entry: dict[str, Any] = {
+            "question": question,
+            "chosen": chosen,
+            "correct": False if rubric else _answers_match(question, chosen),
+        }
+        if rubric:
+            entry["pending_self_assessment"] = True
+        results.append(entry)
     return session, results
 
 
@@ -329,19 +354,26 @@ def _grade_session(
         for payload in payloads:
             qid = str(payload.get("id") or "")
             chosen = str(final_answers.get(qid, "") or "")
-            results.append(
-                {
-                    "question": payload,
-                    "chosen": chosen,
-                    "correct": _answers_match_payload(payload, chosen),
-                }
-            )
+            rubric = _is_rubric_payload(payload)
+            entry: dict[str, Any] = {
+                "question": payload,
+                "chosen": chosen,
+                "correct": False if rubric else _answers_match_payload(payload, chosen),
+            }
+            if rubric:
+                # Rubric answers wait for learner self-assessment and are never
+                # marked wrong or allowed to affect mastery stats.
+                entry["pending_self_assessment"] = True
+            results.append(entry)
         live_ids = set(
             container.questions.get_many(
                 [str(result["question"].get("id") or "") for result in results]
             )
         )
         for result in results:
+            if result.get("pending_self_assessment"):
+                # Not auto-gradable: skip stats so mastery is unaffected.
+                continue
             chosen = str(result["chosen"])
             if not chosen.strip():
                 # Skipped is not wrong: the question stays "unseen" for practice.

@@ -21,7 +21,6 @@ import type {
   MergeTopicOptions,
   Note,
   NotesPayload,
-  PdfInspectPayload,
   PlaylistCheckPayload,
   PlaylistItem,
   Question,
@@ -33,6 +32,7 @@ import type {
   SessionPayload,
   SessionResults,
   SettingsStatus,
+  StickyNote,
   SourceItem,
   StorageInfo,
   TopicReferencesPayload,
@@ -108,7 +108,6 @@ export interface CourseUpdateInput {
   title?: string;
   favorite?: boolean;
   pinned?: boolean;
-  archived?: boolean;
   folder?: string | null;
   cover_color?: string | null;
 }
@@ -122,7 +121,6 @@ export interface HighlightInput {
   topic_id?: string;
   quote?: string;
   section_index?: number;
-  note_text?: string;
   color?: string;
 }
 
@@ -149,6 +147,27 @@ export interface QuestionUpdateInput {
   difficulty?: number;
   flagged?: boolean;
   topic_id?: string | null;
+}
+
+/** Optional content-review configuration sent with settings or build requests. */
+export interface ReviewSettingsInput {
+  review_mode?: string;
+  reviewer_model?: string;
+  reviewer_thinking?: string;
+}
+
+/** Append only explicitly provided review fields so legacy callers keep old bodies. */
+function reviewPayload(review?: ReviewSettingsInput): ReviewSettingsInput {
+  if (!review) return {};
+  return {
+    ...(review.review_mode !== undefined ? { review_mode: review.review_mode } : {}),
+    ...(review.reviewer_model !== undefined
+      ? { reviewer_model: review.reviewer_model }
+      : {}),
+    ...(review.reviewer_thinking !== undefined
+      ? { reviewer_thinking: review.reviewer_thinking }
+      : {}),
+  };
 }
 
 export interface RegeneratePreview {
@@ -187,7 +206,6 @@ export const api = {
         title: string;
         favorite: boolean;
         pinned: boolean;
-        archived: boolean;
         folder: string | null;
         cover_color: string | null;
       };
@@ -271,25 +289,10 @@ export const api = {
       video_ids: videoIds,
       ...(batchSize !== undefined ? { batch_size: batchSize } : {}),
     }),
-  uploadPdf: (
-    courseId: string,
-    file: File,
-    pageStart?: number | null,
-    pageEnd?: number | null,
-  ) => {
+  uploadPdf: (courseId: string, file: File) => {
     const form = new FormData();
     form.append("file", file);
-    if (pageStart != null) form.append("page_start", String(pageStart));
-    if (pageEnd != null) form.append("page_end", String(pageEnd));
     return request<{ source: SourceItem }>(`/api/courses/${courseId}/pdf`, {
-      method: "POST",
-      body: form,
-    });
-  },
-  inspectPdf: (courseId: string, file: File) => {
-    const form = new FormData();
-    form.append("file", file);
-    return request<PdfInspectPayload>(`/api/courses/${courseId}/pdf/inspect`, {
       method: "POST",
       body: form,
     });
@@ -346,12 +349,14 @@ export const api = {
     thinking?: string,
     batchSize?: number,
     mode: "build" | "regenerate" = "build",
+    review?: ReviewSettingsInput,
   ) =>
     json<{ started: boolean; building: boolean }>(`/api/courses/${courseId}/build`, {
       model,
       ...(thinking ? { thinking } : {}),
       ...(batchSize !== undefined ? { batch_size: batchSize } : {}),
       ...(mode !== "build" ? { mode } : {}),
+      ...reviewPayload(review),
     }),
   buildStatus: (courseId: string) =>
     request<{ building: boolean; progress: BuildProgress | null }>(
@@ -468,10 +473,35 @@ export const api = {
     body: HighlightInput & { topic_id: string; quote: string },
   ) =>
     json<{ highlight: Highlight }>(`/api/courses/${courseId}/highlights`, body),
+  removeHighlight: (
+    courseId: string,
+    body: {
+      topic_id: string;
+      quote: string;
+      section_index: number;
+      highlight_ids?: string[];
+    },
+  ) =>
+    json<{ removed: number }>(`/api/courses/${courseId}/highlights/remove`, body),
   updateHighlight: (highlightId: string, body: HighlightInput) =>
     json<{ highlight: Highlight }>(`/api/highlights/${highlightId}`, body, "PATCH"),
   deleteHighlight: (highlightId: string) =>
     request<{ ok: boolean }>(`/api/highlights/${highlightId}`, { method: "DELETE" }),
+  listStickyNotes: (courseId: string, topicId?: string) =>
+    request<{ sticky_notes: StickyNote[] }>(
+      `/api/courses/${courseId}/sticky-notes${
+        topicId ? `?topic_id=${encodeURIComponent(topicId)}` : ""
+      }`,
+    ),
+  createStickyNote: (
+    courseId: string,
+    body: { topic_id: string; quote: string; note_text: string; section_index?: number },
+  ) =>
+    json<{ sticky_note: StickyNote }>(`/api/courses/${courseId}/sticky-notes`, body),
+  updateStickyNote: (noteId: string, body: { note_text: string }) =>
+    json<{ sticky_note: StickyNote }>(`/api/sticky-notes/${noteId}`, body, "PATCH"),
+  deleteStickyNote: (noteId: string) =>
+    request<{ ok: boolean }>(`/api/sticky-notes/${noteId}`, { method: "DELETE" }),
   askCourse: (
     courseId: string,
     body: { question: string; topic_id?: string; thread_id?: string },
@@ -614,11 +644,29 @@ export const api = {
   /* Settings */
   getSettings: () => request<SettingsStatus>("/api/settings"),
   refreshModels: () => refreshGatewayModels(),
-  saveSettings: (apiKey: string, model: string, thinking?: string) =>
+  saveSettings: (
+    apiKey: string,
+    model: string,
+    thinking?: string,
+    review?: ReviewSettingsInput,
+  ) =>
     json<SettingsStatus>("/api/settings", {
       api_key: apiKey,
       model,
       ...(thinking !== undefined ? { thinking } : {}),
+      ...reviewPayload(review),
+    }),
+  // Persist only review fields so stored model/thinking defaults stay intact.
+  saveReviewSettings: (review: {
+    review_mode: string;
+    reviewer_model: string;
+    reviewer_thinking: string;
+  }) =>
+    json<SettingsStatus>("/api/settings", {
+      api_key: "",
+      review_mode: review.review_mode,
+      reviewer_model: review.reviewer_model,
+      reviewer_thinking: review.reviewer_thinking,
     }),
   setupItems: () => request<{ items: SetupItem[] }>("/api/setup"),
   asrModelStatus: () => request<AsrModelStatus>("/api/asr/model/status"),

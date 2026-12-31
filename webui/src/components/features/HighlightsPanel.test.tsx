@@ -1,6 +1,6 @@
 /* Behavior tests for HighlightsPanel: five-color palette with legacy color
- * normalization, color editing, editable personal annotations, deletion, and
- * Ask handoff. `api` is mocked; no network is used. */
+ * normalization, color editing, deletion, and Ask handoff. Highlights carry no
+ * personal notes (those live as separate sticky notes). `api` is mocked. */
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,7 +25,6 @@ function makeHighlight(overrides: Partial<Highlight> = {}): Highlight {
     topic_id: "t1",
     section_index: 0,
     quote: "Energy is conserved.",
-    note_text: "",
     color: "rose",
     created_at: "2026-01-01T00:00:00Z",
     ...overrides,
@@ -38,7 +37,6 @@ beforeEach(() => {
     highlight: makeHighlight({
       id,
       color: body.color ?? "rose",
-      note_text: body.note_text ?? "",
     }),
   }));
   vi.mocked(api.deleteHighlight).mockResolvedValue({ ok: true });
@@ -60,39 +58,34 @@ describe("HighlightsPanel", () => {
     ).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("updates the color, edits the personal annotation, and deletes a highlight", async () => {
+  it("updates color and deletes a highlight without note editing controls", async () => {
     const onToast = vi.fn();
+    const onChanged = vi.fn();
     render(
-      <HighlightsPanel courseId="course-1" topicId="t1" onToast={onToast} onOpenAsk={vi.fn()} />,
+      <HighlightsPanel
+        courseId="course-1"
+        topicId="t1"
+        onChanged={onChanged}
+        onToast={onToast}
+        onOpenAsk={vi.fn()}
+      />,
     );
     expect(await screen.findByText("Energy is conserved.")).toBeInTheDocument();
+    expect(screen.queryByText("Personal note")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add note" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Set highlight color to Purple" }));
     await waitFor(() =>
       expect(api.updateHighlight).toHaveBeenCalledWith("h1", { color: "purple" }),
     );
-
-    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
-    const noteField = screen.getByLabelText("Personal note");
-    fireEvent.change(noteField, { target: { value: "  Key exam point  " } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() =>
-      expect(api.updateHighlight).toHaveBeenCalledWith("h1", {
-        note_text: "Key exam point",
-      }),
-    );
-    expect(await screen.findByText("Key exam point")).toBeInTheDocument();
-    expect(onToast).toHaveBeenCalledWith("Note saved", "success");
-
-    // Editing an existing annotation reopens the editor prefilled.
-    fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
-    expect(screen.getByLabelText("Personal note")).toHaveValue("Key exam point");
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
     await waitFor(() => expect(api.deleteHighlight).toHaveBeenCalledWith("h1"));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
     expect(await screen.findByText("No highlights yet")).toBeInTheDocument();
+    expect(onToast).toHaveBeenCalledWith("Highlight deleted", "success");
   });
 
   it("hands a saved quote to Ask", async () => {

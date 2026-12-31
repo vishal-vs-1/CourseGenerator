@@ -8,9 +8,19 @@ import io
 import re
 from collections.abc import Sequence
 
-from ..domain.models import CourseTopic, Note, Question
+from ..domain.models import CourseTopic, Note, NoteBlock, Question
+from ..domain.note_blocks import block_plain_text
 
 _TAG_BAD = re.compile(r"[^a-z0-9]+")
+
+
+def _section_card_text(section: object) -> str:
+    """Return readable card text for a section from blocks or legacy body."""
+    blocks = getattr(section, "blocks", ()) or ()
+    if blocks:
+        parts = [block_plain_text(block) for block in blocks if isinstance(block, NoteBlock)]
+        return "\n\n".join(part for part in parts if part.strip())
+    return str(getattr(section, "body", "") or "")
 
 
 def _tag(text: str) -> str:
@@ -54,6 +64,9 @@ def render_anki(
         topic_title = topic_titles.get(question.topic_id or "", "General")
         tags = " ".join(dict.fromkeys([course_tag, _tag(topic_title), _tag(question.origin.value)]))
         back = question.answer
+        if question.accepted_answers:
+            accepted = ", ".join(question.accepted_answers)
+            back = f"{back}\n\nAlso accepted: {accepted}"
         if question.explanation:
             back = f"{back}\n\n{question.explanation}"
         writer.writerow([html.escape(question.prompt), _back(back), tags])
@@ -66,7 +79,10 @@ def render_anki(
         for index, point in enumerate(note.key_points, start=1):
             writer.writerow([f"{topic.title} — key point {index}", _back(point), tags])
         for section in note.sections:
-            writer.writerow([f"{topic.title}: {section.heading}", _back(section.body), tags])
+            card_text = _section_card_text(section)
+            if not card_text.strip():
+                continue
+            writer.writerow([f"{topic.title}: {section.heading}", _back(card_text), tags])
     return buffer.getvalue()
 
 

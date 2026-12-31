@@ -523,7 +523,7 @@ function MarkdownTable({ children }: ComponentProps<"table">) {
       {expanded
         ? createPortal(
             <div
-              className="fixed inset-0 z-[85] flex items-center justify-center p-3 sm:p-6"
+              className="fixed inset-0 z-[85] flex items-end justify-center sm:items-center sm:p-6"
               role="presentation"
             >
               <div
@@ -535,7 +535,7 @@ function MarkdownTable({ children }: ComponentProps<"table">) {
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
-                className="border-line bg-surface shadow-[var(--shadow-pop)] relative z-10 flex max-h-[88vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border"
+                className="border-line bg-surface shadow-[var(--shadow-pop)] relative z-10 flex max-h-[85dvh] w-full max-w-6xl flex-col overflow-hidden rounded-t-2xl border sm:max-h-[88dvh] sm:rounded-xl sm:border"
               >
                 <div className="border-line flex items-center justify-between gap-2 border-b px-4 py-2.5">
                   <h3 id={titleId} className="text-ink text-sm font-semibold">
@@ -547,13 +547,13 @@ function MarkdownTable({ children }: ComponentProps<"table">) {
                     className="btn-ghost min-h-9 !px-3 !py-1.5 text-xs"
                     onClick={() => setExpanded(false)}
                     aria-label="Close expanded table"
-                    title="Close (Esc)"
+                    title="Close"
                   >
                     <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                     Close
                   </button>
                 </div>
-                <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-5">
+                <div className="min-h-0 flex-1 overflow-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-5">
                   <div className="note-table-wrap !m-0">
                     <table>{children}</table>
                   </div>

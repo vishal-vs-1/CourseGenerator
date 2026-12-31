@@ -152,7 +152,6 @@ afterEach(() => {
   delete document.documentElement.dataset.theme;
   delete document.documentElement.dataset.glass;
   delete document.documentElement.dataset.readerWidth;
-  delete document.documentElement.dataset.reduceMotion;
 });
 
 describe("SettingsPage loading and structure", () => {
@@ -190,7 +189,7 @@ describe("SettingsPage loading and structure", () => {
 });
 
 describe("SettingsPage appearance", () => {
-  it("applies and persists theme, reading size/typeface, width, and motion", async () => {
+  it("applies and persists theme, reading size/typeface, and width without reduce motion", async () => {
     window.localStorage.setItem(
       "cg-reader-prefs",
       JSON.stringify({ size: "lg", font: "serif" }),
@@ -203,10 +202,11 @@ describe("SettingsPage appearance", () => {
     expect(within(appearance).getByLabelText("Reading size")).toHaveValue("lg");
     expect(within(appearance).getByLabelText("Reading typeface")).toHaveValue("serif");
     expect(within(appearance).getByLabelText("Reading width")).toHaveValue("normal");
-    expect(within(appearance).getByLabelText("Reduce motion")).not.toBeChecked();
+    expect(within(appearance).queryByLabelText("Reduce motion")).not.toBeInTheDocument();
+    expect(within(appearance).queryByText("Reduce motion")).not.toBeInTheDocument();
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(document.documentElement.dataset.readerWidth).toBe("normal");
-    expect(document.documentElement.dataset.reduceMotion).toBe("false");
+    expect(document.documentElement.dataset.reduceMotion).toBeUndefined();
 
     fireEvent.change(within(appearance).getByLabelText("Theme"), {
       target: { value: "dark" },
@@ -246,16 +246,6 @@ describe("SettingsPage appearance", () => {
     expect(document.documentElement.dataset.readerWidth).toBe("wide");
     expect(window.localStorage.getItem("cg-reader-width")).toBe("wide");
 
-    const reduce = within(appearance).getByLabelText("Reduce motion");
-    fireEvent.click(reduce);
-    expect(reduce).toBeChecked();
-    expect(document.documentElement.dataset.reduceMotion).toBe("true");
-    expect(window.localStorage.getItem("cg-reduce-motion")).toBe("true");
-
-    fireEvent.click(reduce);
-    expect(document.documentElement.dataset.reduceMotion).toBe("false");
-    expect(window.localStorage.getItem("cg-reduce-motion")).toBe("false");
-
     fireEvent.click(within(appearance).getByRole("button", { name: "Reset" }));
     expect(within(appearance).getByLabelText("Reading size")).toHaveValue("md");
     expect(within(appearance).getByLabelText("Reading typeface")).toHaveValue("sans");
@@ -288,6 +278,32 @@ describe("SettingsPage appearance", () => {
     expect(window.localStorage.getItem("cg-theme-mode")).toBe("system");
     expect(window.localStorage.getItem("cg-theme")).toBeNull();
     expect(document.documentElement.dataset.theme).toBe("dark");
+  });
+
+  it("keeps Appearance guidance in one section info tooltip without inline hints", async () => {
+    renderPage();
+    await screen.findByRole("heading", { name: "Settings" });
+    const appearance = screen.getByRole("region", { name: "Appearance" });
+
+    for (const pattern of [
+      /Text size inside lesson notes/,
+      /Typeface used in lesson notes/,
+      /Wide gives lesson notes more horizontal room/,
+      /System follows this device/,
+    ]) {
+      expect(screen.queryByText(pattern)).not.toBeInTheDocument();
+    }
+    const triggers = within(appearance).getAllByRole("button", { name: /^About / });
+    expect(triggers).toHaveLength(1);
+    expect(triggers[0]).toHaveAccessibleName("About Appearance");
+
+    fireEvent.mouseEnter(triggers[0]);
+    const tooltip = screen.getByRole("tooltip");
+    expect(tooltip).toHaveTextContent(/Reading size and typeface apply to lesson notes/);
+    expect(tooltip).toHaveTextContent(/Wide gives lesson notes more horizontal room/);
+    expect(tooltip).not.toHaveTextContent(/System follows|Dark Glass|light or dark/);
+    fireEvent.mouseLeave(triggers[0]);
+    expect(screen.queryByText(/Reading size and typeface apply/)).not.toBeInTheDocument();
   });
 });
 
@@ -347,10 +363,97 @@ describe("SettingsPage AI configuration", () => {
     );
     fireEvent.click(save);
     await waitFor(() => {
-      expect(api.saveSettings).toHaveBeenCalledWith("oc_sk_pending", "model-b", "high");
+      expect(api.saveSettings).toHaveBeenCalledWith("oc_sk_pending", "model-b", "high", {
+        review_mode: "standard",
+        reviewer_model: "",
+        reviewer_thinking: "off",
+      });
     });
     expect(await screen.findByText(/Settings saved/)).toBeInTheDocument();
     expect(save).toBeDisabled();
+  });
+
+  it("renders content review settings from loaded status", async () => {
+    vi.mocked(api.getSettings).mockResolvedValue(
+      makeSettings({
+        models: ["model-a", "model-b"],
+        review_mode: "thorough",
+        reviewer_model: "model-b",
+        reviewer_thinking: "high",
+      }),
+    );
+    renderPage();
+    await screen.findByRole("button", { name: "Default model" });
+
+    expect(screen.getByText("Content review")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Review generated content" })).toBeChecked();
+    expect(screen.getByLabelText("Review mode")).toHaveValue("thorough");
+    expect(screen.getByRole("button", { name: "Reviewer model" })).toHaveTextContent("model-b");
+    expect(screen.getByLabelText("Reviewer thinking")).toHaveValue("high");
+  });
+
+  it("saves review fields with saveSettings", async () => {
+    vi.mocked(api.getSettings).mockResolvedValue(
+      makeSettings({ models: ["model-a", "model-b"], thinking_mode: "off" }),
+    );
+    vi.mocked(api.saveSettings).mockResolvedValue(
+      makeSettings({
+        models: ["model-a", "model-b"],
+        review_mode: "thorough",
+        reviewer_model: "model-b",
+        reviewer_thinking: "high",
+      }),
+    );
+    renderPage();
+    await screen.findByRole("button", { name: "Default model" });
+
+    fireEvent.change(screen.getByLabelText("Review mode"), {
+      target: { value: "thorough" },
+    });
+    fireEvent.change(screen.getByLabelText("Reviewer thinking"), {
+      target: { value: "high" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Reviewer model" }));
+    fireEvent.click(screen.getByText("model-b"));
+
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(api.saveSettings).toHaveBeenCalledWith("", "model-a", "off", {
+        review_mode: "thorough",
+        reviewer_model: "model-b",
+        reviewer_thinking: "high",
+      });
+    });
+    expect(await screen.findByText(/Settings saved/)).toBeInTheDocument();
+    expect(save).toBeDisabled();
+  });
+
+  it("disables reviewer controls when review is off and restores the last enabled mode", async () => {
+    vi.mocked(api.getSettings).mockResolvedValue(
+      makeSettings({ review_mode: "thorough" }),
+    );
+    renderPage();
+    await screen.findByRole("button", { name: "Default model" });
+
+    const checkbox = screen.getByRole("checkbox", { name: "Review generated content" });
+    expect(checkbox).toBeChecked();
+    expect(screen.getByRole("button", { name: "Reviewer model" })).toBeEnabled();
+    expect(screen.getByLabelText("Reviewer thinking")).toBeEnabled();
+
+    fireEvent.click(checkbox);
+    expect(checkbox).not.toBeChecked();
+    expect(screen.getByLabelText("Review mode")).toHaveValue("off");
+    expect(screen.getByRole("button", { name: "Reviewer model" })).toBeDisabled();
+    expect(screen.getByLabelText("Reviewer thinking")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+    expect(screen.getByLabelText("Review mode")).toHaveValue("thorough");
+    expect(screen.getByRole("button", { name: "Reviewer model" })).toBeEnabled();
+    expect(screen.getByLabelText("Reviewer thinking")).toBeEnabled();
   });
 
   it("refreshes the catalog only when the Refresh button is clicked", async () => {
@@ -393,6 +496,53 @@ describe("SettingsPage AI configuration", () => {
 
     fireEvent.change(keyInput, { target: { value: "" } });
     expect(save).toBeDisabled();
+  });
+
+  it("keeps AI guidance in one section info tooltip and omits unnecessary save info", async () => {
+    vi.mocked(api.getSettings).mockResolvedValue(makeSettings({ env_key: true }));
+    renderPage();
+    await screen.findByRole("button", { name: "Default model" });
+
+    const aiForm = screen.getByRole("form", { name: "AI configuration" });
+    expect(
+      within(aiForm)
+        .getAllByRole("button", { name: /^About / })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["About AI configuration", "About content review"]);
+    expect(screen.queryByText(/An environment key is also present/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Thinking sets the reasoning effort/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Clearing the model removes/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Reviews lessons and quiz questions/)).not.toBeInTheDocument();
+
+    const trigger = screen.getByRole("button", { name: "About AI configuration" });
+    fireEvent.mouseEnter(trigger);
+    const tooltip = screen.getByRole("tooltip");
+    expect(tooltip).toHaveTextContent(/An environment key is also present; a saved key takes precedence/);
+    expect(tooltip).toHaveTextContent(
+      /Thinking sets the reasoning effort sent when the model advertises efforts/,
+    );
+    fireEvent.mouseLeave(trigger);
+    expect(screen.queryByText(/An environment key is also present/)).not.toBeInTheDocument();
+
+    const reviewTrigger = screen.getByRole("button", { name: "About content review" });
+    fireEvent.mouseEnter(reviewTrigger);
+    expect(screen.getByRole("tooltip")).toHaveTextContent(
+      /Reviews lessons and quiz questions, repairs specific issues, and reports unresolved problems/,
+    );
+    fireEvent.mouseLeave(reviewTrigger);
+    expect(screen.queryByText(/Reviews lessons and quiz questions/)).not.toBeInTheDocument();
+  });
+
+  it("keeps Model and Thinking in the same responsive row", async () => {
+    renderPage();
+    await screen.findByRole("button", { name: "Default model" });
+
+    const model = screen.getByRole("button", { name: "Default model" });
+    const thinking = screen.getByLabelText("Thinking level");
+    const row = model.closest("div.grid");
+    expect(row).not.toBeNull();
+    expect(row).toHaveClass("sm:grid-cols-[minmax(0,1fr)_11rem]");
+    expect(row).toContainElement(thinking);
   });
 });
 

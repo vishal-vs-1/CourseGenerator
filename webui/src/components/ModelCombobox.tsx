@@ -171,10 +171,14 @@ export function ModelCombobox({
   useEffect(() => {
     if (open) {
       setQuery("");
-      setActiveIndex(0);
+      // Start keyboard navigation on the selected model when one is set.
+      const selectedIndex = options.findIndex((option) => option.id === value);
+      setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
       // Focus search on the next frame after the portaled menu renders.
       window.setTimeout(() => inputRef.current?.focus(), 0);
     }
+    // options/value are read only when opening; reopening handles updates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   function choose(next: string) {
@@ -256,13 +260,13 @@ export function ModelCombobox({
                 className="mt-1.5 min-h-0 overflow-y-auto"
                 style={{ maxHeight: listMaxHeight }}
               >
-                {allowClear ? (
-                  <li role="option" aria-selected={!value}>
+                {/* Only offer the empty placeholder while nothing is selected;
+                    a selected model must never read "No model selected". */}
+                {allowClear && !value ? (
+                  <li role="option" aria-selected={true}>
                     <button
                       type="button"
-                      className={`hover:bg-hover flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-xs ${
-                        !value ? "text-accentink font-medium" : "text-muted"
-                      }`}
+                      className="hover:bg-hover text-accentink flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-xs font-medium"
                       onClick={() => choose("")}
                     >
                       {placeholder}
@@ -288,6 +292,17 @@ export function ModelCombobox({
                     </button>
                   </li>
                 ))}
+                {allowClear && value ? (
+                  <li role="option" aria-selected={false} className="border-line mt-1 border-t pt-1">
+                    <button
+                      type="button"
+                      className="hover:bg-hover text-muted flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-xs"
+                      onClick={() => choose("")}
+                    >
+                      Clear selection
+                    </button>
+                  </li>
+                ) : null}
               </ul>
             </DropdownPanel>,
             document.body,

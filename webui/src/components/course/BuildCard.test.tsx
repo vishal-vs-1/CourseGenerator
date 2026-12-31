@@ -26,8 +26,14 @@ function makeProps(overrides: Partial<BuildCardProps> = {}): BuildCardProps {
     saveDefaultNotice: null,
     saveDefaultError: null,
     buildError: null,
+    reviewMode: "standard",
+    reviewerModel: "",
+    reviewerThinking: "off",
     onBuildModelChange: vi.fn(),
     onThinkingChange: vi.fn(),
+    onReviewModeChange: vi.fn(),
+    onReviewerModelChange: vi.fn(),
+    onReviewerThinkingChange: vi.fn(),
     onSaveAsDefault: vi.fn(),
     onBuildClick: vi.fn(),
     onUseDefault: vi.fn(),
@@ -173,5 +179,86 @@ describe("BuildCard generate", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
     expect(screen.queryByText(/0%/)).not.toBeInTheDocument();
+  });
+});
+
+describe("BuildCard content review", () => {
+  it("renders compact review controls and forwards changes", () => {
+    const onReviewModeChange = vi.fn();
+    const onReviewerModelChange = vi.fn();
+    const onReviewerThinkingChange = vi.fn();
+    renderCard(
+      makeProps({
+        modelOptions: [{ id: "openai/gpt-5" }, { id: "openai/gpt-5-mini" }],
+        reviewMode: "standard",
+        reviewerModel: "",
+        reviewerThinking: "off",
+        onReviewModeChange,
+        onReviewerModelChange,
+        onReviewerThinkingChange,
+      }),
+    );
+
+    const checkbox = screen.getByRole("checkbox", { name: "Review generated content" });
+    expect(checkbox).toBeChecked();
+    expect(screen.getByLabelText("Review mode")).toHaveValue("standard");
+    expect(screen.getByRole("button", { name: "Reviewer model" })).toHaveTextContent(
+      "Same as build model",
+    );
+    expect(screen.getByLabelText("Reviewer thinking")).toHaveValue("off");
+
+    fireEvent.change(screen.getByLabelText("Review mode"), {
+      target: { value: "thorough" },
+    });
+    expect(onReviewModeChange).toHaveBeenCalledWith("thorough");
+
+    fireEvent.change(screen.getByLabelText("Reviewer thinking"), {
+      target: { value: "high" },
+    });
+    expect(onReviewerThinkingChange).toHaveBeenCalledWith("high");
+
+    fireEvent.click(screen.getByRole("button", { name: "Reviewer model" }));
+    fireEvent.click(screen.getByText("openai/gpt-5-mini"));
+    expect(onReviewerModelChange).toHaveBeenCalledWith("openai/gpt-5-mini");
+  });
+
+  it("toggles review off and restores the last enabled mode", () => {
+    const onReviewModeChange = vi.fn();
+    const { rerender } = renderCard(
+      makeProps({ reviewMode: "thorough", onReviewModeChange }),
+    );
+    const checkbox = screen.getByRole("checkbox", { name: "Review generated content" });
+    expect(checkbox).toBeChecked();
+
+    fireEvent.click(checkbox);
+    expect(onReviewModeChange).toHaveBeenLastCalledWith("off");
+
+    rerender(
+      <MemoryRouter>
+        <BuildCard {...makeProps({ reviewMode: "off", onReviewModeChange })} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("checkbox", { name: "Review generated content" })).not.toBeChecked();
+    expect(screen.queryByLabelText("Review mode")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reviewer model" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Reviewer thinking")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Review generated content" }));
+    expect(onReviewModeChange).toHaveBeenLastCalledWith("thorough");
+  });
+
+  it("defaults to standard when re-enabling review without a previous enabled mode", () => {
+    const onReviewModeChange = vi.fn();
+    renderCard(makeProps({ reviewMode: "off", onReviewModeChange }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Review generated content" }));
+    expect(onReviewModeChange).toHaveBeenCalledWith("standard");
+  });
+
+  it("hides review controls while a build is progressing", () => {
+    renderCard(makeProps({ building: true, buildProgress: makeProgress() }));
+    expect(
+      screen.queryByRole("checkbox", { name: "Review generated content" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Review mode")).not.toBeInTheDocument();
   });
 });

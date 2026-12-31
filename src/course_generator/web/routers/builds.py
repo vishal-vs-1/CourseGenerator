@@ -19,8 +19,18 @@ from pydantic import BaseModel, Field
 
 from ...domain.errors import ConfigError
 from ..deps import AppContainer
+from ..serializers import _note_json, _question_json
 
 logger = logging.getLogger(__name__)
+
+
+class _RetryReviewRequest(BaseModel):
+    """POST /api/courses/{id}/topics/{topic_id}/retry-review optional body."""
+
+    model: str = ""
+    review_mode: str = ""
+    reviewer_model: str = ""
+    reviewer_thinking: str = ""
 
 
 class _BuildRequest(BaseModel):
@@ -32,6 +42,11 @@ class _BuildRequest(BaseModel):
     batch_size: int | None = Field(default=None, ge=0)
     # "regenerate" rewrites notes/quiz for existing topics without re-extracting.
     mode: Literal["build", "regenerate"] = "build"
+    # Content review overrides for this run only ("" falls back to stored
+    # settings, and builds with no stored mode keep review disabled).
+    review_mode: str = ""
+    reviewer_model: str = ""
+    reviewer_thinking: str = ""
 
 
 def build_builds_router(container: AppContainer) -> APIRouter:
@@ -51,8 +66,9 @@ def build_builds_router(container: AppContainer) -> APIRouter:
 
         The JSON body must include an explicit ``model`` chosen by the caller;
         a missing model is rejected instead of silently falling back to the
-        saved global default. Optional ``thinking``, ``batch_size``, and
-        ``mode`` (``build`` or ``regenerate``) apply to this run only.
+        saved global default. Optional ``thinking``, ``batch_size``, ``mode``
+        (``build`` or ``regenerate``), and review overrides (``review_mode``,
+        ``reviewer_model``, ``reviewer_thinking``) apply to this run only.
         """
         container.courses.get(course_id)
         model = body.model.strip() if body else ""
@@ -77,6 +93,9 @@ def build_builds_router(container: AppContainer) -> APIRouter:
             thinking=(body.thinking.strip().lower() or None) if body else None,
             batch_size=body.batch_size if body else None,
             mode=body.mode if body else "build",
+            review_mode=(body.review_mode.strip() if body else ""),
+            reviewer_model=(body.reviewer_model.strip() if body else ""),
+            reviewer_thinking=(body.reviewer_thinking.strip().lower() if body else ""),
         )
         return {
             "started": started,
@@ -119,5 +138,64 @@ def build_builds_router(container: AppContainer) -> APIRouter:
     def api_telemetry_usage() -> dict[str, Any]:
         """Aggregate token usage by model/task and average build duration."""
         return container.build_runs.usage_summary()
+
+    @router.get("/api/courses/{course_id}/review-drafts")
+    def api_review_drafts(course_id: str) -> dict[str, Any]:
+        """List saved unpublished review drafts for one course."""
+        container.courses.get(course_id)
+        drafts = container.review_drafts.list_for_course(course_id)
+        return {
+            "drafts": [
+                {
+                    "topic_id": draft.topic_id,
+                    "course_id": draft.course_id,
+                    "status": (draft.review or {}).get("status"),
+                    "review": draft.review,
+                    "updated_at": draft.updated_at,
+                }
+                for draft in drafts
+            ]
+        }
+
+    @router.post("/api/courses/{course_id}/topics/{topic_id}/retry-review")
+    def api_retry_review(
+        course_id: str,
+        topic_id: str,
+        body: _RetryReviewRequest | None = None,
+    ) -> dict[str, Any]:
+        """Synchronously re-review a saved draft and promote it when it passes.
+
+        Optional body fields override the primary model and review settings for
+        this retry only; omitted values fall back to stored settings. Returns
+        404 for unknown courses/topics or a missing draft, 400 when review is
+        disabled or configuration is invalid, and 200 with the builder result
+        (``ok``/``blocked``/``error``) otherwise.
+        """
+        container.courses.get(course_id)
+        if not any(
+            topic.id == topic_id for topic in container.course_topics.course_topics(course_id)
+        ):
+            raise LookupError(f"topic not found in course: {topic_id}")
+        if container.llm_override is None:
+            try:
+                container.sync_gateway_models(None)
+            except Exception:
+                logger.exception("pre-retry model catalog refresh failed; using stored catalog")
+        result = container.builds.retry_review_topic(
+            course_id,
+            topic_id,
+            model=(body.model.strip() if body else ""),
+            review_mode=(body.review_mode.strip() if body else ""),
+            reviewer_model=(body.reviewer_model.strip() if body else ""),
+            reviewer_thinking=(body.reviewer_thinking.strip().lower() if body else ""),
+        )
+        payload = {key: value for key, value in result.items() if key not in {"note", "questions"}}
+        note = result.get("note")
+        if note is not None:
+            payload["note"] = _note_json(note)
+            payload["questions"] = [
+                _question_json(question) for question in result.get("questions", [])
+            ]
+        return payload
 
     return router

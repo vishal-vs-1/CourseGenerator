@@ -20,6 +20,7 @@ from course_generator.domain.enums import (
 from course_generator.domain.models import (
     Locator,
     Note,
+    NoteBlock,
     NoteSection,
     Question,
     Segment,
@@ -138,7 +139,9 @@ def test_manual_note_edit_is_stamped_and_survives_incremental_rebuild(
     note = response.json()["note"]
     assert note["summary"] == "My manual summary."
     assert note["edited"] is True
-    assert note["sections"] == [{"heading": "Manual section", "body": "Hand-written body."}]
+    assert note["sections"][0]["heading"] == "Manual section"
+    assert note["sections"][0]["body"] == "Hand-written body."
+    assert note["sections"][0]["id"].startswith("sec_")
 
     db = client.app.state.db
     generated = Note(
@@ -442,3 +445,221 @@ def test_single_topic_regenerate_apply_without_preview(client: TestClient) -> No
     assert response.status_code == 200
     assert response.json()["note"]["summary"] != "Original summary."
     assert response.json()["questions"]
+
+
+def test_manual_note_update_and_question_patch_preserve_blocks_and_assessment_fields(
+    client: TestClient,
+) -> None:
+    """Block note edits round-trip and question patches persist new metadata."""
+    seeded = _seed_course(client)
+    course_id, topic_id, qid = (
+        seeded["course_id"],
+        seeded["topic_id"],
+        seeded["question_id"],
+    )
+    db = client.app.state.db
+    response = client.put(
+        f"/api/courses/{course_id}/topics/{topic_id}/note",
+        json={
+            "summary": "Blocks summary.",
+            "sections": [
+                {
+                    "heading": "Block section",
+                    "blocks": [
+                        {"type": "paragraph", "text": "First paragraph."},
+                        {
+                            "type": "callout",
+                            "variant": "tip",
+                            "title": "Remember",
+                            "text": "Moves transfer ownership.",
+                        },
+                        {
+                            "type": "example",
+                            "title": "Swap",
+                            "text": "let b = a;",
+                        },
+                    ],
+                }
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    stored = NotesRepository(db).get(topic_id)
+    assert stored is not None
+    assert [block.type for block in stored.sections[0].blocks] == [
+        "paragraph",
+        "callout",
+        "example",
+    ]
+    assert stored.sections[0].blocks[1].variant == "tip"
+
+    # Updating only the summary must round-trip existing blocks unchanged.
+    summary_only = client.put(
+        f"/api/courses/{course_id}/topics/{topic_id}/note",
+        json={"summary": "Updated summary."},
+    )
+    assert summary_only.status_code == 200
+    preserved = NotesRepository(db).get(topic_id)
+    assert preserved is not None
+    assert [block.type for block in preserved.sections[0].blocks] == [
+        "paragraph",
+        "callout",
+        "example",
+    ]
+    assert preserved.sections[0].blocks[2].text == "let b = a;"
+
+    patched = client.patch(
+        f"/api/questions/{qid}",
+        json={
+            "category": "application",
+            "objective": "Explain ownership",
+            "section": "Original heading",
+            "accepted_answers": ["move", "transfer"],
+            "grading": "rubric",
+            "rubric": ["Names the keyword", "Explains why"],
+            "option_feedback": {"move": "Transfers ownership.", "copy": "Does not."},
+        },
+    )
+    assert patched.status_code == 200, patched.text
+    stored_question = QuestionRepository(db).get(qid)
+    assert stored_question.category == "application"
+    assert stored_question.objective == "Explain ownership"
+    assert stored_question.section == "Original heading"
+    assert stored_question.accepted_answers == ("move", "transfer")
+    assert stored_question.grading == "rubric"
+    assert stored_question.rubric == ("Names the keyword", "Explains why")
+    assert stored_question.option_feedback == {
+        "move": "Transfers ownership.",
+        "copy": "Does not.",
+    }
+
+
+def test_replace_note_and_questions_copies_block_notes_and_new_question_fields(
+    client: TestClient,
+) -> None:
+    """Accepted regeneration persists ordered blocks and assessment metadata."""
+    seeded = _seed_course(client)
+    course_id, topic_id = seeded["course_id"], seeded["topic_id"]
+    db = client.app.state.db
+    note = Note(
+        topic_id=topic_id,
+        summary="Regenerated summary.",
+        key_points=("Fresh point",),
+        diagram=None,
+        gaps={},
+        timestamps=(),
+        prompt_version=PROMPT_VERSION,
+        sections=(
+            NoteSection(
+                heading="Fresh heading",
+                body="",
+                blocks=(
+                    NoteBlock(type="paragraph", text="Fresh block."),
+                    NoteBlock(
+                        type="self_check",
+                        question="Fresh check?",
+                        answer="Fresh answer.",
+                    ),
+                ),
+            ),
+        ),
+    )
+    question = Question(
+        id="q_fresh_meta",
+        course_id=course_id,
+        topic_id=topic_id,
+        origin=QuestionOrigin.VIDEO,
+        type=QuestionType.SHORT,
+        prompt="Explain ownership briefly.",
+        options=(),
+        answer="One owner.",
+        explanation="Ownership rules.",
+        difficulty=2,
+        source_ref=None,
+        category="understanding",
+        objective="Explain ownership",
+        section="Fresh heading",
+        accepted_answers=("Single owner",),
+        grading="rubric",
+        rubric=("Mentions owner", "Mentions transfer"),
+    )
+    from course_generator.storage.repos.curation import CurationRepository
+
+    CurationRepository(db).replace_note_and_questions(course_id, topic_id, note, [question])
+    stored_note = NotesRepository(db).get(topic_id)
+    assert stored_note is not None
+    blocks = stored_note.sections[0].blocks
+    assert [block.type for block in blocks] == ["paragraph", "self_check"]
+    assert blocks[1].question == "Fresh check?"
+    assert blocks[1].answer == "Fresh answer."
+    stored_question = QuestionRepository(db).get("q_fresh_meta")
+    assert stored_question.category == "understanding"
+    assert stored_question.objective == "Explain ownership"
+    assert stored_question.section == "Fresh heading"
+    assert stored_question.accepted_answers == ("Single owner",)
+    assert stored_question.grading == "rubric"
+    assert stored_question.rubric == ("Mentions owner", "Mentions transfer")
+
+
+def test_topic_merge_preserves_blocks_and_dedupes_by_block_text(client: TestClient) -> None:
+    """Merging block notes keeps target blocks and distinguishes different block text."""
+    seeded = _seed_course(client)
+    course_id, target_id = seeded["course_id"], seeded["topic_id"]
+    db = client.app.state.db
+    topics = TopicRepository(db)
+    # Seed the source topic via repository then keep the explicit id usable.
+    created_source = topics.create_topic(course_id, "Borrowing", "Refs.")
+    notes = NotesRepository(db)
+    notes.upsert(
+        Note(
+            topic_id=target_id,
+            summary="Target note.",
+            key_points=(),
+            diagram=None,
+            gaps={},
+            timestamps=(),
+            prompt_version=PROMPT_VERSION,
+            sections=(
+                NoteSection(
+                    heading="Shared heading",
+                    body="",
+                    blocks=(NoteBlock(type="paragraph", text="Target block text."),),
+                ),
+            ),
+        ),
+        overwrite_manual=True,
+    )
+    notes.upsert(
+        Note(
+            topic_id=created_source,
+            summary="Source note.",
+            key_points=(),
+            diagram=None,
+            gaps={},
+            timestamps=(),
+            prompt_version=PROMPT_VERSION,
+            sections=(
+                NoteSection(
+                    heading="Shared heading",
+                    body="",
+                    blocks=(NoteBlock(type="paragraph", text="Source block text."),),
+                ),
+                NoteSection(
+                    heading="Shared heading",
+                    body="",
+                    blocks=(NoteBlock(type="paragraph", text="Target block text."),),
+                ),
+            ),
+        ),
+        overwrite_manual=True,
+    )
+    merge = client.post(
+        f"/api/courses/{course_id}/topics/merge",
+        json={"source_topic_id": created_source, "target_topic_id": target_id},
+    )
+    assert merge.status_code == 200, merge.text
+    merged = notes.get(target_id)
+    assert merged is not None
+    assert len(merged.sections) == 2
+    block_texts = [section.blocks[0].text for section in merged.sections]
+    assert block_texts == ["Target block text.", "Source block text."]

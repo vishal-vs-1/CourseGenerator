@@ -49,6 +49,47 @@ export const EMPTY_COURSE_SIGNALS: CourseSignals = {
   runningBuilds: 0,
 };
 
+/** Minimal course activity fields needed to decide whether study started. */
+export type CourseActivity = Pick<
+  CourseSummary,
+  | "status"
+  | "read_topics"
+  | "completed_topics"
+  | "has_draft_session"
+  | "sessions_submitted"
+  | "questions_seen"
+  | "last_studied_at"
+  | "last_studied_topic_id"
+  | "last_studied_topic_title"
+>;
+
+/**
+ * Report whether a learner has started a course.
+ *
+ * Reading completion (`read_topics`) is only one activity signal. Viewing a
+ * topic, starting or submitting a quiz, or having an unfinished quiz session
+ * also means the course has been started and must not show "Ready to start".
+ *
+ * Args:
+ *   course: Course activity summary from the library API.
+ *
+ * Returns:
+ *   True when any reading or quiz activity exists; false for untouched courses.
+ */
+export function courseHasStarted(course: CourseActivity): boolean {
+  return (
+    course.status !== "not_started" ||
+    course.read_topics > 0 ||
+    course.completed_topics > 0 ||
+    course.has_draft_session ||
+    course.sessions_submitted > 0 ||
+    course.questions_seen > 0 ||
+    Boolean(course.last_studied_at) ||
+    Boolean(course.last_studied_topic_id) ||
+    Boolean(course.last_studied_topic_title?.trim())
+  );
+}
+
 /** Safely read a non-negative integer count from a possibly partial map. */
 function safeCount(counts: Record<string, number> | undefined, key: string): number {
   const raw = counts?.[key];

@@ -1,7 +1,7 @@
-"""Ordered parallelism for extraction, notes, and quiz build calls.
+"""Parallel build calls: ordered extraction commits and per-topic notes/quiz.
 
-Each test makes a later chunk/batch finish before an earlier one and verifies
-that visible results, progress, and persistence still commit in input order.
+Extraction chunks still commit in input order; notes and quiz make one LLM call
+per topic and commit each topic as soon as it finishes.
 """
 
 from __future__ import annotations
@@ -14,10 +14,9 @@ from pathlib import Path
 import pytest
 
 from course_generator.domain.enums import SegmentKind, SourceKind
-from course_generator.domain.models import Locator, Segment, Subtopic
+from course_generator.domain.models import Locator, Note, NoteSection, Segment, Subtopic
+from course_generator.llm.prompts import PROMPT_VERSION
 from course_generator.llm.schemas import (
-    BatchNotesSchema,
-    BatchQuizSchema,
     ContentSubtopicSchema,
     ContentTopicSchema,
     ContentTopicsSchema,
@@ -61,6 +60,12 @@ def _course_with_topics(db: Database, count: int) -> str:
             ],
         )
     return course.id
+
+
+def _topic_from_prompt(text: str) -> str:
+    """Extract the ``TOPIC: Topic N`` label from a prompt."""
+    match = re.search(r"TOPIC: (Topic \d+)", text)
+    return match.group(1) if match else ""
 
 
 class GatedChunkLLM(StubLLM):
@@ -167,189 +172,138 @@ def test_extraction_chunks_run_parallel_but_commit_in_chunk_order(db: Database) 
     assert extract_progress == [(0, 3), (1, 3), (2, 3), (3, 3)]
 
 
-class GatedNotesBatchLLM(StubLLM):
-    """Batch notes calls wait so the later batch finishes first."""
+class GatedTopicLLM(StubLLM):
+    """One topic's LLM call waits; all topics run in parallel as separate calls."""
 
-    def __init__(self) -> None:
-        self.started = {"first": threading.Event(), "second": threading.Event()}
-        self.release_first = threading.Event()
-        self.finished = {"first": threading.Event(), "second": threading.Event()}
-        self.finish_order: list[str] = []
+    def __init__(self, schema_name: str, slow_topic: str, expected: int = 5) -> None:
+        self.schema_name = schema_name
+        self.slow_topic = slow_topic
+        self.expected = expected
+        self.slow_started = threading.Event()
+        self.release_slow = threading.Event()
+        self.all_started = threading.Event()
         self.active = 0
         self.max_active = 0
         self._lock = threading.Lock()
 
     def complete(self, **kwargs: object) -> object:
-        if kwargs.get("schema") is BatchNotesSchema:
-            messages = kwargs.get("messages", [])
-            text = "\n".join(
-                str(getattr(message, "content", ""))
-                for message in messages  # type: ignore[union-attr]
-            )
-            batch = "first" if "Topic 0" in text else "second"
-            aliases = re.findall(r"TOPIC (T\d+):", text)
+        schema = kwargs.get("schema")
+        if getattr(schema, "__name__", "") != self.schema_name:
+            return super().complete(**kwargs)  # type: ignore[arg-type]
+        messages = kwargs.get("messages", [])
+        text = "\n".join(
+            str(getattr(message, "content", ""))
+            for message in messages  # type: ignore[union-attr]
+        )
+        topic = _topic_from_prompt(text)
+        with self._lock:
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+            if self.active >= self.expected:
+                self.all_started.set()
+        try:
+            if topic == self.slow_topic:
+                self.slow_started.set()
+                assert self.release_slow.wait(timeout=5)
+            else:
+                # Hold fast calls until the whole wave is in flight so peak
+                # concurrency is deterministic instead of sleep-dependent.
+                assert self.all_started.wait(timeout=5)
+            return super().complete(**kwargs)  # type: ignore[arg-type]
+        finally:
             with self._lock:
-                self.active += 1
-                self.max_active = max(self.max_active, self.active)
-            self.started[batch].set()
-            try:
-                if batch == "first":
-                    assert self.release_first.wait(timeout=5)
-                return BatchNotesSchema.model_validate(
-                    {
-                        "notes": [
-                            {
-                                "topic_id": alias,
-                                "summary": f"Summary {alias}.",
-                                "sections": [{"heading": "Overview", "body": "Body."}],
-                                "examples": [{"title": "Example", "body": "Example body."}],
-                            }
-                            for alias in aliases
-                        ]
-                    }
-                )
-            finally:
-                with self._lock:
-                    self.active -= 1
-                    self.finish_order.append(batch)
-                self.finished[batch].set()
-        return super().complete(**kwargs)  # type: ignore[arg-type]
+                self.active -= 1
 
 
-def test_note_batches_finish_out_of_order_but_commit_in_topic_order(db: Database) -> None:
-    """The fast second note batch waits for the first batch before committing."""
+def test_note_calls_are_per_topic_and_fast_topics_commit_while_one_waits(
+    db: Database,
+) -> None:
+    """Five topics make five calls; four notes persist while the slow call waits."""
     course_id = _course_with_topics(db, 5)
-    llm = GatedNotesBatchLLM()
+    llm = GatedTopicLLM("NotesSchema", "Topic 0")
     builder = make_builder(db, llm)
     progress: list[tuple[str, int, int, str]] = []
+    four_committed = threading.Event()
     errors: list[BaseException] = []
+
+    def on_progress(stage: str, done: int, total: int, message: str) -> None:
+        progress.append((stage, done, total, message))
+        if stage == "notes" and done == 4:
+            four_committed.set()
 
     def controller() -> None:
         try:
-            assert llm.started["first"].wait(timeout=5)
-            assert llm.started["second"].wait(timeout=5)
-            assert llm.finished["second"].wait(timeout=5)
-            llm.release_first.set()
-            assert llm.finished["first"].wait(timeout=5)
+            assert llm.slow_started.wait(timeout=5)
+            assert four_committed.wait(timeout=5)
+            assert len(NotesRepository(db).list_for_course(course_id)) == 4
+            llm.release_slow.set()
         except BaseException as exc:  # pragma: no cover - surfaced by assertion
             errors.append(exc)
+            llm.release_slow.set()
 
     thread = threading.Thread(target=controller)
     thread.start()
     try:
-        with builder._run_scope(
-            lambda stage, done, total, message: progress.append((stage, done, total, message)),
-            None,
-        ):
+        with builder._run_scope(on_progress, None):
             count = builder._generate_notes(course_id, set())
     finally:
         thread.join(timeout=5)
 
     assert not errors
-    assert llm.max_active == 2
-    assert llm.finish_order == ["second", "first"]
     assert count == 5
-    notes_messages = [message for stage, _done, _total, message in progress if stage == "notes"]
-    assert notes_messages == [
-        "Writing notes (0/5)",
-        "Writing notes (4/5)",
-        "Writing notes (5/5)",
-    ]
+    assert llm.max_active == 5
     assert len(NotesRepository(db).list_for_course(course_id)) == 5
+    assert progress[-1][3] == "Writing notes (5/5)"
 
 
-class GatedQuizBatchLLM(StubLLM):
-    """Batch quiz calls wait so the later batch finishes first."""
-
-    def __init__(self) -> None:
-        self.started = {"first": threading.Event(), "second": threading.Event()}
-        self.release_first = threading.Event()
-        self.finished = {"first": threading.Event(), "second": threading.Event()}
-        self.finish_order: list[str] = []
-        self.active = 0
-        self.max_active = 0
-        self._lock = threading.Lock()
-
-    def complete(self, **kwargs: object) -> object:
-        if kwargs.get("schema") is BatchQuizSchema:
-            messages = kwargs.get("messages", [])
-            text = "\n".join(
-                str(getattr(message, "content", ""))
-                for message in messages  # type: ignore[union-attr]
+def test_quiz_calls_are_per_topic_and_commit_as_each_finishes(db: Database) -> None:
+    """Five quiz topics make five parallel calls; fast topics write before the slow one."""
+    course_id = _course_with_topics(db, 5)
+    for topic in TopicRepository(db).course_topics(course_id):
+        NotesRepository(db).upsert(
+            Note(
+                topic_id=topic.id,
+                summary=f"{topic.title} summary.",
+                key_points=(),
+                diagram=None,
+                gaps={},
+                timestamps=(),
+                prompt_version=PROMPT_VERSION,
+                sections=(NoteSection(topic.title, f"Lesson text for {topic.title}."),),
             )
-            labels = dict(re.findall(r"TOPIC (T\d+): (Topic \d+)", text))
-            batch = "second" if "Topic 10" in labels.values() else "first"
-            with self._lock:
-                self.active += 1
-                self.max_active = max(self.max_active, self.active)
-            self.started[batch].set()
-            try:
-                if batch == "first":
-                    assert self.release_first.wait(timeout=5)
-                return BatchQuizSchema.model_validate(
-                    {
-                        "topics": [
-                            {
-                                "topic_id": alias,
-                                "questions": [
-                                    {
-                                        "type": "mcq",
-                                        "prompt": f"Question about {title}?",
-                                        "options": [f"{title} answer", "Other option"],
-                                        "answer": f"{title} answer",
-                                        "explanation": f"Because {title}.",
-                                    }
-                                ],
-                            }
-                            for alias, title in labels.items()
-                        ]
-                    }
-                )
-            finally:
-                with self._lock:
-                    self.active -= 1
-                    self.finish_order.append(batch)
-                self.finished[batch].set()
-        return super().complete(**kwargs)  # type: ignore[arg-type]
-
-
-def test_quiz_batches_finish_out_of_order_but_commit_in_topic_order(db: Database) -> None:
-    """The fast second quiz batch waits for the first batch before writing questions."""
-    course_id = _course_with_topics(db, 11)
-    llm = GatedQuizBatchLLM()
+        )
+    llm = GatedTopicLLM("QuizSchema", "Topic 0")
     builder = make_builder(db, llm)
     progress: list[tuple[str, int, int, str]] = []
+    four_committed = threading.Event()
     errors: list[BaseException] = []
+
+    def on_progress(stage: str, done: int, total: int, message: str) -> None:
+        progress.append((stage, done, total, message))
+        if stage == "quiz" and done == 4:
+            four_committed.set()
 
     def controller() -> None:
         try:
-            assert llm.started["first"].wait(timeout=5)
-            assert llm.started["second"].wait(timeout=5)
-            assert llm.finished["second"].wait(timeout=5)
-            llm.release_first.set()
-            assert llm.finished["first"].wait(timeout=5)
+            assert llm.slow_started.wait(timeout=5)
+            assert four_committed.wait(timeout=5)
+            questions = QuestionRepository(db).list_for_course(course_id)
+            assert len({q.topic_id for q in questions}) == 4
+            llm.release_slow.set()
         except BaseException as exc:  # pragma: no cover - surfaced by assertion
             errors.append(exc)
+            llm.release_slow.set()
 
     thread = threading.Thread(target=controller)
     thread.start()
     try:
-        with builder._run_scope(
-            lambda stage, done, total, message: progress.append((stage, done, total, message)),
-            None,
-        ):
+        with builder._run_scope(on_progress, None):
             count = builder._generate_quiz(course_id, set())
     finally:
         thread.join(timeout=5)
 
     assert not errors
-    assert llm.max_active == 2
-    assert llm.finish_order == ["second", "first"]
-    quiz_messages = [message for stage, _done, _total, message in progress if stage == "quiz"]
-    assert quiz_messages == [
-        "Writing quiz questions (0/11)",
-        "Writing quiz questions (10/11)",
-        "Writing quiz questions (11/11)",
-    ]
-    assert count == 11
-    assert len(QuestionRepository(db).list_for_course(course_id)) == 11
+    assert count > 0
+    assert llm.max_active == 5
+    assert len({q.topic_id for q in QuestionRepository(db).list_for_course(course_id)}) == 5
+    assert progress[-1][3].startswith("Writing quiz questions (5/5)")

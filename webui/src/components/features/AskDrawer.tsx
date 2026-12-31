@@ -14,6 +14,7 @@ import { AlertTriangle, MessageCircle, Plus, Quote, Send, Settings, X } from "lu
 import { Link } from "react-router-dom";
 
 import { api } from "../../api";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import type { AskCitation, AskResponse } from "../../types";
 import { DURATION_MICRO, DURATION_PANEL, EASE_OUT_EXPO } from "../motion";
 import { ErrorBanner, Spinner } from "../ui";
@@ -195,6 +196,7 @@ export function AskDrawer({
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reduce = useReducedMotion();
+  const isMobileSheet = useMediaQuery("(max-width: 639px)");
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -309,7 +311,10 @@ export function AskDrawer({
   return createPortal(
     <AnimatePresence>
       {open ? (
-        <div className="fixed inset-0 z-[70] flex justify-end" role="presentation">
+        <div
+          className={`fixed inset-0 z-[70] flex ${isMobileSheet ? "items-end justify-center" : "justify-end"}`}
+          role="presentation"
+        >
           <motion.div
             className="absolute inset-0 bg-black/40"
             initial={reduce ? false : { opacity: 0 }}
@@ -327,17 +332,26 @@ export function AskDrawer({
             role="dialog"
             aria-modal="true"
             aria-labelledby="ask-drawer-title"
-            className="border-line bg-surface shadow-pop relative flex h-full w-full max-w-md flex-col border-l"
+            className={`border-line bg-surface shadow-pop relative flex w-full flex-col ${
+              isMobileSheet
+                ? "max-h-[85dvh] rounded-t-2xl border-t"
+                : "h-full max-w-md border-l"
+            }`}
             onClick={(event) => event.stopPropagation()}
-            initial={reduce ? false : { x: "100%" }}
-            animate={{ x: 0 }}
+            initial={reduce ? false : isMobileSheet ? { y: "100%" } : { x: "100%" }}
+            animate={{ x: 0, y: 0 }}
             exit={
               reduce
                 ? { opacity: 0, transition: { duration: 0 } }
-                : {
-                    x: "100%",
-                    transition: { duration: DURATION_PANEL, ease: EASE_OUT_EXPO },
-                  }
+                : isMobileSheet
+                  ? {
+                      y: "100%",
+                      transition: { duration: DURATION_PANEL, ease: EASE_OUT_EXPO },
+                    }
+                  : {
+                      x: "100%",
+                      transition: { duration: DURATION_PANEL, ease: EASE_OUT_EXPO },
+                    }
             }
             transition={
               reduce
@@ -378,7 +392,7 @@ export function AskDrawer({
             className="btn-quiet shrink-0 !px-2 !py-1.5"
             onClick={onClose}
             aria-label="Close Ask this course"
-            title="Close (Esc)"
+            title="Close"
           >
             <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           </button>
@@ -461,7 +475,7 @@ export function AskDrawer({
           <div ref={bottomRef} />
         </div>
 
-        <div className="border-line bg-surface space-y-2 border-t px-4 py-3 sm:px-5">
+        <div className="border-line bg-surface space-y-2 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-3">
           {error ? (
             isActionableConfigError(error) ? (
               <ConfigErrorCard message={error} />

@@ -24,7 +24,7 @@ import {
 } from "../components/results/resultsLogic";
 import { ReportQuestionButton } from "../components/quiz/ReportQuestionButton";
 import { EmptyState, ErrorBanner, Spinner } from "../components/ui";
-import type { NotesPayload, ResultItem, SessionResults } from "../types";
+import type { NotesPayload, Question, ResultItem, SessionResults } from "../types";
 
 const STYLES: { value: string; label: string }[] = [
   { value: "simple", label: "Explain simply" },
@@ -38,6 +38,36 @@ interface CachedResults {
   newlyMasteredTopicIds: string[];
   /** False for legacy array caches or objects that predate the mastery field. */
   hasNewlyMastered: boolean;
+}
+
+/** Compact model-answer + self-check rubric block for rubric-graded short answers. */
+function RubricAnswerBlock({ question }: { question: Question }) {
+  const rubric = Array.isArray(question.rubric)
+    ? question.rubric.map((item) => item.trim()).filter(Boolean)
+    : [];
+  return (
+    <div
+      className="border-line bg-surface2/50 rounded-lg border p-3"
+      aria-label="Model answer and rubric"
+    >
+      <p className="eyebrow">Model answer</p>
+      <p className="text-ink2 mt-1 text-sm leading-relaxed whitespace-pre-line">
+        {question.answer}
+      </p>
+      {rubric.length > 0 ? (
+        <>
+          <p className="eyebrow mt-3">Rubric</p>
+          <ul className="text-ink2 mt-1 list-disc space-y-1 pl-4 text-xs leading-relaxed">
+            {rubric.map((item, itemIndex) => (
+              <li key={`${item}-${itemIndex}`} className="break-words">
+                {item}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </div>
+  );
 }
 
 /** Read cached result payloads from both old array and new object shapes. */
@@ -221,19 +251,19 @@ export default function ResultsPage() {
       <ErrorBanner message={error} />
 
       <section aria-label="Session summary" className="grid grid-cols-3 gap-2.5">
-        <div className="panel px-4 py-3" data-testid="summary-correct">
+        <div className="panel min-w-0 px-3 py-2.5 sm:px-4 sm:py-3" data-testid="summary-correct">
           <p className="text-greenink text-xl font-semibold tabular-nums">
             <CountUp value={summary.correct} />
           </p>
           <p className="text-muted text-xs">Correct</p>
         </div>
-        <div className="panel px-4 py-3" data-testid="summary-incorrect">
+        <div className="panel min-w-0 px-3 py-2.5 sm:px-4 sm:py-3" data-testid="summary-incorrect">
           <p className="text-roseink text-xl font-semibold tabular-nums">
             <CountUp value={summary.incorrect} />
           </p>
           <p className="text-muted text-xs">Incorrect</p>
         </div>
-        <div className="panel px-4 py-3" data-testid="summary-skipped">
+        <div className="panel min-w-0 px-3 py-2.5 sm:px-4 sm:py-3" data-testid="summary-skipped">
           <p className="text-amberink text-xl font-semibold tabular-nums">
             <CountUp value={summary.skipped} />
           </p>
@@ -285,6 +315,8 @@ export default function ResultsPage() {
         {visibleRows.map(({ result, index }) => {
           const correct = isCorrectResult(result);
           const skipped = isSkippedResult(result);
+          const isRubricShort =
+            isShortAnswerQuestion(result.question) && result.question.grading === "rubric";
           const explanationKey = (style: string) => `${result.question.id}:${style}`;
           const questionTitle = result.question.topic_id
             ? topicTitles[result.question.topic_id]
@@ -317,7 +349,17 @@ export default function ResultsPage() {
                   <p className="text-muted text-xs">{questionTitle}</p>
                 ) : null}
                 {isShortAnswerQuestion(result.question) ? (
-                  correct ? (
+                  isRubricShort ? (
+                    <div className="space-y-2">
+                      {!skipped ? (
+                        <p className="text-ink2 text-sm">
+                          <span className="text-muted font-medium">Your answer:</span>{" "}
+                          {result.chosen}
+                        </p>
+                      ) : null}
+                      <RubricAnswerBlock question={result.question} />
+                    </div>
+                  ) : correct ? (
                     <p className="text-ink2 text-sm">
                       <span className="text-muted font-medium">Your answer:</span> {result.chosen}
                     </p>
@@ -329,6 +371,7 @@ export default function ResultsPage() {
                     {result.question.options.map((option) => {
                       const chosen = result.chosen === option;
                       const isAnswer = result.question.answer === option;
+                      const feedback = result.question.option_feedback?.[option];
                       return (
                         <li
                           key={option}
@@ -340,17 +383,24 @@ export default function ResultsPage() {
                                 : "border-line text-muted"
                           }`}
                         >
-                          <span className="min-w-0 flex-1">{option}</span>
-                          {isAnswer ? <Check className="text-greenink h-4 w-4" aria-hidden="true" /> : null}
+                          <div className="min-w-0 flex-1">
+                            <span className="block break-words">{option}</span>
+                            {typeof feedback === "string" && feedback.trim() ? (
+                              <p className="text-muted mt-0.5 text-xs leading-relaxed">
+                                {feedback}
+                              </p>
+                            ) : null}
+                          </div>
+                          {isAnswer ? <Check className="text-greenink h-4 w-4 shrink-0" aria-hidden="true" /> : null}
                           {chosen && !isAnswer ? (
-                            <span className="text-roseink text-xs">your answer</span>
+                            <span className="text-roseink shrink-0 text-xs">your answer</span>
                           ) : null}
                         </li>
                       );
                     })}
                   </ul>
                 )}
-                {!correct ? (
+                {!correct && !isRubricShort ? (
                   <p className="text-ink2 text-sm">
                     <span className="text-muted font-medium">Correct answer:</span>{" "}
                     {result.question.answer}
@@ -383,7 +433,13 @@ export default function ResultsPage() {
                     <Link
                       to={`/courses/${result.question.course_id}?topic=${encodeURIComponent(
                         result.question.topic_id,
-                      )}`}
+                      )}${
+                        result.question.section_id?.trim()
+                          ? `#note-section-${encodeURIComponent(
+                              result.question.section_id.trim(),
+                            )}`
+                          : ""
+                      }`}
                       className="text-accentink ml-auto text-xs font-medium hover:underline"
                     >
                       Open notes

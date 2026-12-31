@@ -1,8 +1,9 @@
 /* Non-shifting toast notifications with an optional action (e.g. Undo).
  * Provider wraps the app; useToast() queues transient feedback that does not
  * push page content or collide with the BuildDock corner. Toasts slide in from
- * the top-right, show a subtle auto-dismiss countdown bar, and pause that
- * countdown while hovered or focused; reduced motion snaps without a bar. */
+ * the top-right, auto-dismiss quickly without a close button, show a subtle
+ * countdown bar, and pause only when an actionable toast is hovered/focused;
+ * reduced motion snaps without a bar. */
 
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -33,6 +34,11 @@ interface ToastContextValue {
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 
+/** Short auto-dismiss durations so transient feedback never lingers. */
+const PLAIN_TOAST_MS = 1000;
+const ACTION_TOAST_MS = 2000;
+const ERROR_TOAST_MS = 2000;
+
 export function useToast(): ToastContextValue {
   const value = useContext(ToastContext);
   if (!value) throw new Error("useToast must be used inside ToastProvider");
@@ -45,7 +51,9 @@ function focusStaysInside(container: HTMLElement, related: EventTarget | null): 
 }
 
 /**
- * Render one animated toast with a pause-aware countdown timer and bar.
+ * Render one animated auto-dismissing toast with a countdown timer and bar.
+ * Plain toasts always fade on schedule (no close button or hover pause);
+ * actionable toasts pause while hovered/focused so the action stays clickable.
  *
  * Args:
  *   toast: Snapshot pushed by `pushToast`, including its resolved duration.
@@ -138,6 +146,7 @@ function ToastCard({
         : "bg-accentink";
   // The countdown bar is purely visual feedback and is omitted when reduced.
   const showProgress = duration > 0 && !reduce;
+  const interactive = Boolean(toast.action);
 
   return (
     <motion.div
@@ -157,10 +166,10 @@ function ToastCard({
       transition={reduce ? { duration: 0 } : { duration: DURATION_PANEL, ease: EASE_OUT_EXPO }}
       role={toast.tone === "error" ? "alert" : "status"}
       className={`panel pointer-events-auto relative flex items-start gap-2.5 overflow-hidden border px-3.5 py-3 text-sm shadow-lg ${toneClasses}`}
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onFocus={onFocus}
-      onBlur={onBlur}
+      onMouseEnter={interactive ? () => setPaused(true) : undefined}
+      onMouseLeave={interactive ? () => setPaused(false) : undefined}
+      onFocus={interactive ? onFocus : undefined}
+      onBlur={interactive ? onBlur : undefined}
     >
       <span
         className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${dot}`}
@@ -179,14 +188,6 @@ function ToastCard({
           {toast.action.label}
         </button>
       ) : null}
-      <button
-        type="button"
-        className="text-faint hover:text-ink shrink-0 text-xs"
-        aria-label="Dismiss notification"
-        onClick={() => onDismiss(toast.id)}
-      >
-        ✕
-      </button>
       {showProgress ? (
         <div className="absolute inset-x-0 bottom-0 h-0.5" aria-hidden="true">
           <div
@@ -213,9 +214,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     const id = nextId.current;
     nextId.current += 1;
     const tone = input.tone ?? "info";
-    // Errors linger longest, then actionable toasts, then plain confirmations.
+    // Keep transient feedback short; actionable/error toasts need a little
+    // more reflex time than plain confirmations but still auto-dismiss.
     const duration =
-      input.durationMs ?? (tone === "error" ? 7000 : input.action ? 6000 : 4000);
+      input.durationMs ??
+      (tone === "error" ? ERROR_TOAST_MS : input.action ? ACTION_TOAST_MS : PLAIN_TOAST_MS);
     const item: ToastItem = { ...input, id, tone, duration };
     // Keep at most three toasts; dropping the oldest also unmounts its timer.
     setToasts((prev) => [...prev.slice(-2), item]);
@@ -228,7 +231,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={value}>
       {children}
       <div
-        className="pointer-events-none fixed top-4 right-4 z-[70] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
+        className="pointer-events-none fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-[70] flex flex-col gap-2 sm:inset-x-auto sm:top-4 sm:right-4 sm:w-[min(24rem,calc(100vw-2rem))]"
         aria-live="polite"
         aria-atomic="false"
       >

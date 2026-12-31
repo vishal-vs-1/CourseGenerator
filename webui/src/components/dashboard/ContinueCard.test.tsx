@@ -82,6 +82,43 @@ describe("ContinueCard", () => {
     expect(within(section).getByText("2 / 3")).toBeInTheDocument();
   });
 
+  it("swipes horizontally to move between continue slides on touch", () => {
+    renderContinue({ reading: READING, drafts: DRAFTS });
+    const section = screen.getByRole("region", { name: "Continue learning" });
+    const slider = section.querySelector(".touch-pan-y");
+    expect(slider).not.toBeNull();
+
+    fireEvent.touchStart(slider as Element, {
+      touches: [{ clientX: 220, clientY: 100 }],
+    });
+    fireEvent.touchEnd(slider as Element, {
+      changedTouches: [{ clientX: 140, clientY: 104 }],
+    });
+    expect(within(section).getByText("2 / 3")).toBeInTheDocument();
+
+    fireEvent.touchStart(slider as Element, {
+      touches: [{ clientX: 120, clientY: 100 }],
+    });
+    fireEvent.touchEnd(slider as Element, {
+      changedTouches: [{ clientX: 190, clientY: 102 }],
+    });
+    expect(within(section).getByText("1 / 3")).toBeInTheDocument();
+  });
+
+  it("ignores mainly vertical touch drags so page scrolling never flips slides", () => {
+    renderContinue({ reading: READING, drafts: DRAFTS });
+    const section = screen.getByRole("region", { name: "Continue learning" });
+    const slider = section.querySelector(".touch-pan-y") as Element;
+
+    fireEvent.touchStart(slider, {
+      touches: [{ clientX: 180, clientY: 80 }],
+    });
+    fireEvent.touchEnd(slider, {
+      changedTouches: [{ clientX: 100, clientY: 220 }],
+    });
+    expect(within(section).getByText("1 / 3")).toBeInTheDocument();
+  });
+
   it("renders as liquid glass tinted by the active slide cover color", () => {
     renderContinue({ reading: READING, drafts: DRAFTS });
     const section = screen.getByRole("region", { name: "Continue learning" });

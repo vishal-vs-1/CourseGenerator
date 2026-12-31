@@ -27,16 +27,18 @@ import { Link } from "react-router-dom";
 
 import { api } from "../../api";
 import { glassPointerHandlers } from "../../hooks/glassPointer";
-import type { Note, TopicReference, TopicSummary } from "../../types";
+import type { Highlight, Note, StickyNote, TopicReference, TopicSummary } from "../../types";
 import { coverGlassStyle } from "../dashboard/coverPresets";
 import { HighlightsPanel } from "../features/HighlightsPanel";
 import { SelectionPopover } from "../features/SelectionPopover";
+import { StickyNoteAnchors } from "./StickyNoteAnchors";
 import { AnimatedDetails } from "../AnimatedDetails";
 import { DropdownPanel } from "../motion";
 import { NoteBody, noteWordCount } from "../NoteBody";
 import { ReaderControls, useReaderPrefs, useReaderWidth } from "../ReaderControls";
 import { Spinner } from "../ui";
 import { NoteSearch } from "./NoteSearch";
+import { applySavedNoteHighlights, findIntersectingHighlightIds } from "./noteHighlights";
 import { installNoteProximityHighlight } from "./noteProximity";
 import { PersonalNotesPanel } from "./PersonalNotesPanel";
 import {
@@ -198,6 +200,8 @@ export function TopicReader({
   const footerRef = useRef<HTMLDivElement | null>(null);
   const noteContentRef = useRef<HTMLDivElement | null>(null);
   const [footerVisible, setFooterVisible] = useState(false);
+  const [topicHighlights, setTopicHighlights] = useState<Highlight[]>([]);
+  const [topicStickyNotes, setTopicStickyNotes] = useState<StickyNote[]>([]);
   const quizCount = Math.min(Math.max(topicQuizCount ?? 0, 0), MAX_TOPIC_QUIZ_COUNT);
   const hasQuiz = quizCount > 0;
   const latestResult = latestTopicQuizResult(topic);
@@ -239,6 +243,48 @@ export function TopicReader({
     if (!root || !note) return undefined;
     return installNoteProximityHighlight(root);
   }, [note, topic.id]);
+
+  // Load saved highlights for the active topic and refresh after create,
+  // recolor, or delete so the note text itself stays visibly highlighted.
+  useEffect(() => {
+    let cancelled = false;
+    setTopicHighlights([]);
+    api
+      .listHighlights(courseId, topic.id)
+      .then((payload) => {
+        if (!cancelled) setTopicHighlights(payload.highlights ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setTopicHighlights([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId, topic.id, highlightsRefreshKey]);
+
+  useEffect(() => {
+    const root = noteContentRef.current;
+    if (!root || !note) return undefined;
+    return applySavedNoteHighlights(root, topicHighlights);
+  }, [note, topic.id, topicHighlights]);
+
+  // Sticky notes are loaded separately from highlights and refreshed on the
+  // same mutation key so inline markers appear/edit/delete with the text.
+  useEffect(() => {
+    let cancelled = false;
+    setTopicStickyNotes([]);
+    api
+      .listStickyNotes(courseId, topic.id)
+      .then((payload) => {
+        if (!cancelled) setTopicStickyNotes(payload.sticky_notes ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setTopicStickyNotes([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId, topic.id, highlightsRefreshKey]);
 
   // Hide the long-lesson quick bar once the real bottom footer is in view so
   // the same actions are never shown twice at the end of the lesson.
@@ -465,15 +511,15 @@ export function TopicReader({
 
   return (
     <article
-      className="reader-paper animate-rise min-w-0 overflow-hidden transition-colors duration-200"
+      className="reader-paper animate-rise min-w-0 overflow-hidden transition-colors duration-200 pb-[env(safe-area-inset-bottom)]"
       key={topic.id}
       style={quickActionGlassStyle}
     >
-      <div className="border-line flex flex-wrap items-center gap-2 border-b px-4 py-2 sm:px-7">
-        <span className="ml-auto inline-flex flex-wrap items-center justify-end gap-1">
+      <div className="border-line flex items-center gap-2 border-b px-3 py-2 sm:px-7">
+        <span className="no-scrollbar ml-auto inline-flex min-w-0 flex-nowrap items-center justify-end gap-1 overflow-x-auto">
           <button
             type="button"
-            className={`btn-quiet min-h-8 text-xs ${bookmarked ? "!text-amberink" : ""}`}
+            className={`btn-quiet min-h-8 shrink-0 text-xs ${bookmarked ? "!text-amberink" : ""}`}
             onClick={onToggleBookmark}
             aria-pressed={bookmarked}
             title={bookmarked ? "Remove bookmark" : "Bookmark this topic"}
@@ -487,7 +533,7 @@ export function TopicReader({
           </button>
           <button
             type="button"
-            className="btn-quiet min-h-8 text-xs"
+            className="btn-quiet min-h-8 shrink-0 text-xs"
             onClick={() => onOpenAsk()}
             title="Ask this course"
           >
@@ -495,7 +541,7 @@ export function TopicReader({
             Ask
           </button>
           <ReaderControls prefs={prefs} onChange={setPrefs} />
-          <div ref={moreRef} className="relative">
+          <div ref={moreRef} className="relative shrink-0">
             <button
               type="button"
               className="btn-quiet min-h-8 text-xs"
@@ -511,7 +557,7 @@ export function TopicReader({
               open={moreOpen}
               role="menu"
               aria-label="More reading actions"
-              className="border-line bg-surface absolute right-0 z-30 mt-1 w-52 origin-top-right rounded-lg border p-1 shadow-xl"
+              className="border-line bg-surface absolute right-0 z-30 mt-1 w-[min(13rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] origin-top-right rounded-lg border p-1 shadow-xl"
             >
                 <button
                   type="button"
@@ -670,12 +716,25 @@ export function TopicReader({
                 sectionIndex={selection.selection.sectionIndex}
                 quote={selection.selection.quote}
                 position={selection.selection.position}
+                highlightIds={findIntersectingHighlightIds(
+                  noteContentRef.current,
+                  topicHighlights,
+                  selection.selection.range,
+                )}
                 onClose={selection.clearSelection}
                 onSaved={onHighlightsChanged}
                 onAsk={onOpenAsk}
                 onToast={onToast}
               />
             ) : null}
+            <StickyNoteAnchors
+              topicId={topic.id}
+              note={note}
+              rootRef={noteContentRef}
+              stickyNotes={topicStickyNotes}
+              onChanged={onHighlightsChanged}
+              onToast={onToast}
+            />
             <div className="mt-8">
               <ReaderPanel id="topic-personal-notes" title="Personal notes">
                 <PersonalNotesPanel courseId={courseId} topicId={topic.id} />
@@ -685,6 +744,7 @@ export function TopicReader({
                   courseId={courseId}
                   topicId={topic.id}
                   refreshKey={highlightsRefreshKey}
+                  onChanged={onHighlightsChanged}
                   onOpenAsk={onOpenAsk}
                   onToast={onToast}
                 />
@@ -756,7 +816,7 @@ export function TopicReader({
 
         <div
           ref={footerRef}
-          className="border-line mt-8 flex flex-wrap items-center gap-2 border-t pt-4"
+          className="border-line mt-8 flex flex-wrap items-center gap-2 border-t pt-4 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
           aria-label="Reading actions"
         >
           {prevTopic ? (
@@ -838,7 +898,7 @@ export function TopicReader({
             <div
               role="region"
               aria-label="Lesson quick actions"
-              className="liquid-glass liquid-glass-clear fixed bottom-3 left-1/2 z-20 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-full px-2.5 py-2 motion-safe:animate-pop"
+              className="liquid-glass liquid-glass-clear fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 z-20 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-full px-2.5 py-2 motion-safe:animate-pop"
               style={quickActionGlassStyle}
               {...glassPointerHandlers}
             >

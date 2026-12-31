@@ -23,6 +23,8 @@ from .repos.jobs import JobRepository as JobRepository
 from .repos.notes import NotesRepository as NotesRepository
 from .repos.questions import QuestionRepository as QuestionRepository
 from .repos.questions import _content_hash as _content_hash
+from .repos.review_drafts import ReviewDraft as ReviewDraft
+from .repos.review_drafts import ReviewDraftRepository as ReviewDraftRepository
 from .repos.segments import SegmentRepository as SegmentRepository
 from .repos.sessions import SessionRepository as SessionRepository
 from .repos.sources import SourceRepository as SourceRepository

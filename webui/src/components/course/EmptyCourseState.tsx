@@ -66,7 +66,7 @@ export function EmptyCourseState({
       </p>
       <ol className="mx-auto mt-6 grid max-w-2xl gap-2 text-left text-sm sm:grid-cols-3">
         {[
-          ["1", "Add material", "Videos, playlists, or a PDF page range"],
+          ["1", "Add material", "Videos, playlists, or a PDF"],
           ["2", "Build notes", "Topics, explanations, and worked examples"],
           ["3", "Practice", "Short quizzes and track weak topics"],
         ].map(([step, title, hint]) => (

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ...domain.enums import QuestionOrigin, QuestionType
-from ...domain.models import Note, NoteExample, NoteSection, Question
+from ...domain.models import Note, NoteBlock, NoteExample, NoteSection, Question
+from ...domain.note_blocks import block_from_dict, normalize_block_id, normalize_block_type
+from ...llm.schemas import NoteBlockSchema
+from ...notes.visuals import visual_html_error
 from ...storage.repos.common import new_id
 from ...storage.repos.curation import CurationRepository
 from ..deps import AppContainer
@@ -42,18 +46,57 @@ class _MergeBody(_MergePreviewBody):
     personal_notes_mode: str = "preserve_both"
 
 
-class _NoteSectionBody(BaseModel):
-    """One note section in a manual note edit."""
-
-    heading: str
-    body: str
-
-
 class _NoteExampleBody(BaseModel):
     """One worked example in a manual note edit."""
 
     title: str
     body: str
+
+
+class _NoteBlockBody(NoteBlockSchema):
+    """One block in a manual note edit, carrying its optional stable id.
+
+    The id is redeclared locally so manual edits can round-trip supplied block
+    ids even if the shared generation schema does not expose it yet.
+    """
+
+    id: str = ""
+
+
+class _NoteSectionBody(BaseModel):
+    """One note section in a manual note edit."""
+
+    id: str = ""
+    heading: str
+    body: str = ""
+    subtopic: str = ""
+    blocks: list[_NoteBlockBody] = Field(default_factory=list)
+    examples: list[_NoteExampleBody] = Field(default_factory=list)
+    diagram: dict[str, str] | None = None
+    visual_html: str = ""
+    visual_caption: str = ""
+
+    @field_validator("visual_html")
+    @classmethod
+    def _validate_visual_html(cls, value: str) -> str:
+        """Reject unsafe/external visual HTML in manual note edits."""
+        if value.strip():
+            error = visual_html_error(value)
+            if error is not None:
+                raise ValueError(error)
+        return value.strip()
+
+    @field_validator("blocks")
+    @classmethod
+    def _validate_blocks(cls, value: list[_NoteBlockBody]) -> list[_NoteBlockBody]:
+        """Reject visual blocks whose HTML fails the shared visual contract."""
+        for block in value:
+            block_type, _implied_variant = normalize_block_type(block.type)
+            if block_type == "visual" and block.diagram is None:
+                error = visual_html_error(block.visual_html)
+                if error is not None:
+                    raise ValueError(error)
+        return value
 
 
 class _NoteUpdateBody(BaseModel):
@@ -79,6 +122,15 @@ class _QuestionPatchBody(BaseModel):
     difficulty: int | None = Field(default=None, ge=1, le=5)
     flagged: bool | None = None
     topic_id: str | None = None
+    category: str | None = None
+    objective: str | None = None
+    objective_id: str | None = None
+    section: str | None = None
+    section_id: str | None = None
+    accepted_answers: list[str] | None = None
+    grading: str | None = None
+    rubric: list[str] | None = None
+    option_feedback: dict[str, str] | None = None
 
 
 class _QuestionReportBody(BaseModel):
@@ -99,6 +151,15 @@ class _ProposedQuestion(BaseModel):
     explanation: str = ""
     difficulty: int = Field(default=2, ge=1, le=5)
     topic_id: str | None = None
+    category: str = ""
+    objective: str = ""
+    objective_id: str = ""
+    section: str = ""
+    section_id: str = ""
+    accepted_answers: list[str] = Field(default_factory=list)
+    grading: str = "exact"
+    rubric: list[str] = Field(default_factory=list)
+    option_feedback: dict[str, str] = Field(default_factory=dict)
 
 
 class _AcceptBody(BaseModel):
@@ -114,6 +175,69 @@ class _RegenerateBody(BaseModel):
     instruction: str = Field(default="", max_length=2000)
 
 
+def _blocks_from_body(section: _NoteSectionBody) -> tuple[NoteBlock, ...]:
+    """Convert validated Pydantic blocks into domain NoteBlock values.
+
+    Supplied block ids are preserved so reviewer targets survive manual edits.
+    Blocks without an id get a deterministic per-section fallback (``b1``,
+    ``b2``, ... in saved order), skipping ids claimed by other blocks so every
+    saved block ends up with a unique targetable id.
+    """
+    built: list[NoteBlock] = []
+    for item in section.blocks:
+        raw = item.model_dump()
+        # getattr keeps this working whether or not the schema exposes
+        # an optional id field yet; normalize_block_id enforces trim/length.
+        raw["id"] = normalize_block_id(getattr(item, "id", ""))
+        block = block_from_dict(raw, validate_visual=True)
+        if block.type == "visual" and not block.visual_html.strip() and block.diagram is None:
+            continue
+        built.append(block)
+    # Explicit ids are reserved before fallbacks are chosen so an earlier
+    # fallback can never steal an id declared by a later block.
+    reserved = {block.id for block in built if block.id}
+    used: set[str] = set()
+    normalized: list[NoteBlock] = []
+    for index, block in enumerate(built, start=1):
+        block_id = block.id
+        if not block_id or block_id in used:
+            suffix = index
+            candidate = f"b{suffix}"
+            while candidate in used or candidate in reserved:
+                suffix += 1
+                candidate = f"b{suffix}"
+            block_id = candidate
+            block = replace(block, id=block_id)
+        used.add(block_id)
+        normalized.append(block)
+    return tuple(normalized)
+
+
+def _section_from_body(section: _NoteSectionBody) -> NoteSection:
+    """Convert one validated note section body into a domain NoteSection."""
+    return NoteSection(
+        heading=section.heading,
+        body=section.body,
+        id=section.id.strip(),
+        subtopic=section.subtopic,
+        blocks=_blocks_from_body(section),
+        examples=tuple(
+            NoteExample(title=example.title, body=example.body) for example in section.examples
+        ),
+        diagram=section.diagram,
+        visual_html=section.visual_html,
+        visual_caption=section.visual_caption,
+    )
+
+
+def _normalize_grading(raw: str) -> str:
+    """Normalize manual grading input to the supported exact/rubric modes."""
+    normalized = raw.strip().lower().replace("-", "_").replace(" ", "_")
+    if normalized in {"rubric", "descriptive", "self_assess", "self_assessment"}:
+        return "rubric"
+    return "exact"
+
+
 def _note_from_body(topic_id: str, body: _NoteUpdateBody, *, default_version: str) -> Note:
     """Validate a proposed note body into a domain Note."""
     summary = (body.summary or "").strip()
@@ -127,10 +251,7 @@ def _note_from_body(topic_id: str, body: _NoteUpdateBody, *, default_version: st
         gaps=body.gaps or {},
         timestamps=tuple(body.timestamps or ()),
         prompt_version=body.prompt_version or default_version,
-        sections=tuple(
-            NoteSection(heading=section.heading, body=section.body)
-            for section in (body.sections or ())
-        ),
+        sections=tuple(_section_from_body(section) for section in (body.sections or ())),
         examples=tuple(
             NoteExample(title=example.title, body=example.body) for example in (body.examples or ())
         ),
@@ -167,6 +288,21 @@ def _questions_from_body(
                 explanation=item.explanation,
                 difficulty=item.difficulty,
                 source_ref=None,
+                category=item.category.strip(),
+                objective=item.objective.strip(),
+                objective_id=item.objective_id.strip(),
+                section=item.section.strip(),
+                section_id=item.section_id.strip(),
+                accepted_answers=tuple(
+                    answer.strip() for answer in item.accepted_answers if answer.strip()
+                ),
+                grading=_normalize_grading(item.grading),
+                rubric=tuple(point.strip() for point in item.rubric if point.strip()),
+                option_feedback={
+                    str(option): str(feedback)
+                    for option, feedback in item.option_feedback.items()
+                    if str(option).strip()
+                },
             )
         )
     return normalized
@@ -247,10 +383,7 @@ def build_curation_router(container: AppContainer) -> APIRouter:
         if "key_points" in fields:
             kwargs["key_points"] = [point for point in (body.key_points or [])]
         if "sections" in fields:
-            kwargs["sections"] = [
-                NoteSection(heading=section.heading, body=section.body)
-                for section in (body.sections or [])
-            ]
+            kwargs["sections"] = [_section_from_body(section) for section in (body.sections or [])]
         if "examples" in fields:
             kwargs["examples"] = [
                 NoteExample(title=example.title, body=example.body)
@@ -270,7 +403,23 @@ def build_curation_router(container: AppContainer) -> APIRouter:
         """Edit a question's prompt/options/answer/explanation/difficulty/flag/topic."""
         fields = body.model_fields_set
         kwargs: dict[str, Any] = {}
-        for name in ("prompt", "options", "answer", "explanation", "difficulty", "flagged"):
+        for name in (
+            "prompt",
+            "options",
+            "answer",
+            "explanation",
+            "difficulty",
+            "flagged",
+            "category",
+            "objective",
+            "objective_id",
+            "section",
+            "section_id",
+            "accepted_answers",
+            "grading",
+            "rubric",
+            "option_feedback",
+        ):
             if name in fields:
                 kwargs[name] = getattr(body, name)
         if "topic_id" in fields:

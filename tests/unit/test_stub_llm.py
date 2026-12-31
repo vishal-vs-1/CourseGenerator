@@ -31,6 +31,9 @@ def test_notes_are_built_from_evidence() -> None:
     assert schema.topic == "Ownership"
     assert schema.summary
     assert schema.key_points
+    assert schema.sections
+    assert schema.sections[0].blocks
+    assert schema.sections[0].blocks[0].type == "paragraph"
 
 
 def test_quiz_questions_are_valid_mcqs_without_citations() -> None:
@@ -50,7 +53,10 @@ def test_quiz_questions_are_valid_mcqs_without_citations() -> None:
 
     assert schema.questions
     for question in schema.questions:
-        assert question.answer in question.options
+        option_texts = [option.text for option in question.options]
+        assert len(option_texts) == 4
+        assert question.answer in option_texts
+        assert all(option.feedback for option in question.options)
         assert "source_ref" not in question.model_dump()
 
 

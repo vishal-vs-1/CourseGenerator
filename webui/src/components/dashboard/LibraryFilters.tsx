@@ -1,9 +1,9 @@
 /* Dashboard library toolbar: filter tabs, folder chips, search, sort, view.
  *
  * Responsibilities:
- * - Render the simple primary tabs All courses / In progress / Completed /
- *   Archived, plus Processing/Failed only while relevant (non-zero count or
- *   currently selected).
+ * - Render the simple primary tabs All courses / In progress / Completed, plus
+ *   Processing/Failed only while relevant (non-zero count or currently
+ *   selected).
  * - Render folder filter chips only when at least one course has a folder.
  * - Always show the local library search when courses exist (placeholder
  *   "Search library…"), alongside sort, Grid/List toggle, and refresh.
@@ -24,8 +24,7 @@ export type LibraryTab =
   | "in_progress"
   | "completed"
   | "processing"
-  | "failed"
-  | "archived";
+  | "failed";
 
 /** Sort keys offered in the toolbar select. */
 export type SortKey = "recent" | "name" | "mastery" | "topics" | "sources";
@@ -44,7 +43,6 @@ export const LIBRARY_TABS: readonly LibraryTabOption[] = [
   { key: "all", label: "All courses" },
   { key: "in_progress", label: "In progress" },
   { key: "completed", label: "Completed" },
-  { key: "archived", label: "Archived" },
   { key: "processing", label: "Processing" },
   { key: "failed", label: "Failed" },
 ];
@@ -54,7 +52,6 @@ export const PRIMARY_LIBRARY_TABS: readonly LibraryTab[] = [
   "all",
   "in_progress",
   "completed",
-  "archived",
 ];
 
 /**
@@ -142,7 +139,7 @@ export function LibraryToolbar({
   return (
     <>
       <div
-        className="flex flex-wrap items-center gap-1.5"
+        className="no-scrollbar -mx-1 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-1 pb-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
         role="tablist"
         aria-label="Library filters"
       >
@@ -176,7 +173,7 @@ export function LibraryToolbar({
 
       {folders.length > 0 ? (
         <div
-          className="flex flex-wrap items-center gap-1.5"
+          className="no-scrollbar -mx-1 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-1 pb-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
           role="group"
           aria-label="Filter by folder"
         >

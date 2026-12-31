@@ -17,6 +17,7 @@ from ...domain.models import (
     SourceCitation,
     Subtopic,
 )
+from ...domain.note_blocks import block_from_dict, block_plain_text
 from ...llm.prompts import PROMPT_VERSION
 from ..db import Database
 from .common import _citation_to_json, new_id, utcnow
@@ -67,20 +68,121 @@ def _dedupe_texts(target: Sequence[str], source: Sequence[str]) -> list[str]:
     return result
 
 
+def _block_entries(value: Any) -> list[dict[str, Any]]:
+    """Copy raw block dictionaries from a stored section payload."""
+    if not isinstance(value, list):
+        return []
+    return [dict(item) for item in value if isinstance(item, dict)]
+
+
+def _section_block_text(item: dict[str, Any]) -> str:
+    """Flatten block text for section dedupe keys without raw HTML markup."""
+    parts: list[str] = []
+    for raw in _block_entries(item.get("blocks")):
+        text = block_plain_text(block_from_dict(raw))
+        if text:
+            parts.append(text)
+    return " ".join(parts)
+
+
+def _stabilize_section_ids(
+    current: Sequence[NoteSection], incoming: Sequence[NoteSection]
+) -> list[str]:
+    """Return stable ids for incoming sections, preserving existing matches.
+
+    Explicit ids from clients survive heading edits and reordering. Older
+    clients that omit ids fall back to matching by subtopic/heading and then
+    position; brand-new sections receive fresh ids.
+    """
+    current_ids = {section.id for section in current if section.id}
+    used: set[str] = set()
+    result: list[str] = []
+    for index, section in enumerate(incoming):
+        sid = section.id.strip()
+        if sid and sid not in used:
+            used.add(sid)
+            result.append(sid)
+            continue
+        candidate = ""
+        if section.subtopic.strip():
+            candidate = next(
+                (
+                    existing.id
+                    for existing in current
+                    if existing.id
+                    and existing.id not in used
+                    and existing.subtopic.strip().casefold() == section.subtopic.strip().casefold()
+                ),
+                "",
+            )
+        if not candidate and section.heading.strip():
+            candidate = next(
+                (
+                    existing.id
+                    for existing in current
+                    if existing.id
+                    and existing.id not in used
+                    and existing.heading.strip().casefold() == section.heading.strip().casefold()
+                ),
+                "",
+            )
+        if not candidate and index < len(current):
+            positional = current[index].id
+            if positional and positional not in used and positional in current_ids:
+                candidate = positional
+        if not candidate or candidate in used:
+            candidate = new_id("sec")
+        used.add(candidate)
+        result.append(candidate)
+    return result
+
+
 def _dedupe_sections(
-    target: Sequence[dict[str, str]], source: Sequence[dict[str, str]]
-) -> list[dict[str, str]]:
-    """Merge lesson sections, deduplicating on heading + body text."""
-    result: list[dict[str, str]] = []
+    target: Sequence[dict[str, Any]], source: Sequence[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Merge lesson sections, deduplicating on heading + body/block text.
+
+    Per-section ``subtopic``/``examples``/``diagram``/``blocks`` payloads are
+    preserved for new-format notes and omitted for legacy sections so old rows
+    keep their exact serialized shape.
+    """
+    result: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
+    seen_ids: set[str] = set()
     for item in (*target, *source):
         heading = str(item.get("heading", "")).strip()
         body = str(item.get("body", ""))
-        key = (_normalize_key(heading), _normalize_key(body))
+        block_text = _section_block_text(item)
+        key = (_normalize_key(heading), _normalize_key(f"{body}\n{block_text}"))
         if key in seen:
             continue
         seen.add(key)
-        result.append({"heading": heading, "body": body})
+        section: dict[str, Any] = {"heading": heading, "body": body}
+        section_id = str(item.get("id", "")).strip()
+        if section_id and section_id in seen_ids:
+            section_id = new_id("sec")
+        if section_id:
+            seen_ids.add(section_id)
+            section["id"] = section_id
+        blocks = _block_entries(item.get("blocks"))
+        if blocks:
+            section["blocks"] = blocks
+        subtopic = str(item.get("subtopic", "")).strip()
+        if subtopic:
+            section["subtopic"] = subtopic
+        examples = item.get("examples")
+        if isinstance(examples, list) and examples:
+            section["examples"] = examples
+        diagram = item.get("diagram")
+        if isinstance(diagram, dict):
+            section["diagram"] = diagram
+        visual_html = str(item.get("visual_html", "")).strip()
+        if visual_html:
+            section["visual_html"] = visual_html
+        visual_caption = str(item.get("visual_caption", "")).strip()
+        if visual_caption:
+            section["visual_caption"] = visual_caption
+        result.append(section)
     return result
 
 
@@ -127,6 +229,47 @@ def _dedupe_timestamps(target: Sequence[Any], source: Sequence[Any]) -> list[Any
     return result
 
 
+def _parse_note_section(item: dict[str, Any]) -> dict[str, Any]:
+    """Decode one stored section dict, preserving optional new fields."""
+    section: dict[str, Any] = {
+        "heading": str(item.get("heading", "")),
+        "body": str(item.get("body", "")),
+    }
+    section_id = str(item.get("id", "")).strip()
+    if section_id:
+        section["id"] = section_id
+    blocks = _block_entries(item.get("blocks"))
+    if blocks:
+        section["blocks"] = blocks
+    subtopic = str(item.get("subtopic", "")).strip()
+    if subtopic:
+        section["subtopic"] = subtopic
+    examples = item.get("examples")
+    if isinstance(examples, list) and examples:
+        section["examples"] = [
+            {
+                "title": str(example.get("title", "")),
+                "body": str(example.get("body", "")),
+            }
+            for example in examples
+            if isinstance(example, dict)
+        ]
+    diagram = item.get("diagram")
+    if isinstance(diagram, dict):
+        section["diagram"] = {
+            "kind": str(diagram.get("kind", "")),
+            "mermaid": str(diagram.get("mermaid", "")),
+            "caption": str(diagram.get("caption", "")),
+        }
+    visual_html = str(item.get("visual_html", "")).strip()
+    if visual_html:
+        section["visual_html"] = visual_html
+    visual_caption = str(item.get("visual_caption", "")).strip()
+    if visual_caption:
+        section["visual_caption"] = visual_caption
+    return section
+
+
 def _parse_note_row(row: sqlite3.Row) -> dict[str, Any]:
     """Decode one raw ``notes`` row into merge-friendly payload fields."""
     sections_raw = json.loads(row["sections_json"] or "[]")
@@ -138,11 +281,7 @@ def _parse_note_row(row: sqlite3.Row) -> dict[str, Any]:
         "diagram": json.loads(row["diagram_json"]) if row["diagram_json"] else None,
         "gaps": json.loads(row["gaps_json"] or "{}") or {},
         "timestamps": json.loads(row["timestamps_json"] or "[]") or [],
-        "sections": [
-            {"heading": str(item.get("heading", "")), "body": str(item.get("body", ""))}
-            for item in sections_raw
-            if isinstance(item, dict)
-        ],
+        "sections": [_parse_note_section(item) for item in sections_raw if isinstance(item, dict)],
         "examples": [
             {"title": str(item.get("title", "")), "body": str(item.get("body", ""))}
             for item in examples_raw
@@ -352,6 +491,12 @@ def _snapshot_merge_state(
             " ORDER BY created_at, rowid",
             (course_id, *source_and_target),
         ),
+        "sticky_notes": _fetch_rows(
+            conn,
+            "SELECT * FROM sticky_notes WHERE course_id = ? AND topic_id IN (?, ?)"
+            " ORDER BY created_at, rowid",
+            (course_id, *source_and_target),
+        ),
         "bookmarks": _fetch_rows(
             conn,
             "SELECT * FROM bookmarks WHERE course_id = ? AND topic_id IN (?, ?)",
@@ -419,6 +564,8 @@ def _restore_merge_snapshot(
 
     for row in snapshot.get("highlights", []):
         _restore_row(conn, "highlights", row)
+    for row in snapshot.get("sticky_notes", []):
+        _restore_row(conn, "sticky_notes", row)
     for row in snapshot.get("custom_flashcards", []):
         _restore_row(conn, "custom_flashcards", row)
     for row in snapshot.get("chat_threads", []):
@@ -514,6 +661,10 @@ class CurationRepository:
             "SELECT COUNT(*) AS n FROM highlights WHERE course_id = ? AND topic_id = ?",
             (course_id, topic.id),
         )
+        sticky_notes_row = self._db.query_one(
+            "SELECT COUNT(*) AS n FROM sticky_notes WHERE course_id = ? AND topic_id = ?",
+            (course_id, topic.id),
+        )
         views_row = self._db.query_one(
             "SELECT COUNT(*) AS n FROM topic_views WHERE topic_id = ?", (topic.id,)
         )
@@ -526,6 +677,7 @@ class CurationRepository:
             "questions_count": int(questions_row["n"]) if questions_row else 0,
             "bookmarks_count": int(bookmarks_row["n"]) if bookmarks_row else 0,
             "highlights_count": int(highlights_row["n"]) if highlights_row else 0,
+            "sticky_notes_count": int(sticky_notes_row["n"]) if sticky_notes_row else 0,
             "views_count": int(views_row["n"]) if views_row else 0,
         }
 
@@ -779,6 +931,10 @@ class CurationRepository:
                 (target_topic_id, course_id, source_topic_id),
             )
             conn.execute(
+                "UPDATE sticky_notes SET topic_id = ? WHERE course_id = ? AND topic_id = ?",
+                (target_topic_id, course_id, source_topic_id),
+            )
+            conn.execute(
                 "UPDATE chat_threads SET topic_id = ? WHERE course_id = ? AND topic_id = ?",
                 (target_topic_id, course_id, source_topic_id),
             )
@@ -908,6 +1064,8 @@ class CurationRepository:
         next_sections = (
             tuple(sections) if sections is not None else (current.sections if current else ())
         )
+        kept_sections = tuple(section for section in next_sections if section.heading.strip())
+        stable_ids = _stabilize_section_ids(current.sections if current else (), kept_sections)
         next_examples = (
             tuple(examples) if examples is not None else (current.examples if current else ())
         )
@@ -927,9 +1085,22 @@ class CurationRepository:
             timestamps=next_timestamps,
             prompt_version=current.prompt_version if current else PROMPT_VERSION,
             sections=tuple(
-                NoteSection(heading=section.heading.strip(), body=section.body)
-                for section in next_sections
-                if section.heading.strip()
+                NoteSection(
+                    heading=section.heading.strip(),
+                    body=section.body,
+                    id=section_id,
+                    subtopic=section.subtopic.strip(),
+                    examples=tuple(
+                        NoteExample(title=example.title.strip(), body=example.body)
+                        for example in section.examples
+                        if example.body.strip()
+                    ),
+                    diagram=section.diagram,
+                    visual_html=section.visual_html,
+                    visual_caption=section.visual_caption,
+                    blocks=section.blocks,
+                )
+                for section, section_id in zip(kept_sections, stable_ids, strict=True)
             ),
             examples=tuple(
                 NoteExample(title=example.title.strip(), body=example.body)
@@ -951,6 +1122,15 @@ class CurationRepository:
         difficulty: int | None = None,
         flagged: bool | None = None,
         topic_id: str | Any | None = _UNSET,
+        category: str | None = None,
+        objective: str | None = None,
+        objective_id: str | None = None,
+        section: str | None = None,
+        section_id: str | None = None,
+        accepted_answers: Sequence[str] | None = None,
+        grading: str | None = None,
+        rubric: Sequence[str] | None = None,
+        option_feedback: dict[str, str] | None = None,
     ) -> Question:
         """Patch one question's editable fields, validating MCQ answer invariants."""
         current = self._questions.get(question_id)
@@ -972,10 +1152,44 @@ class CurationRepository:
         if next_topic_id is not None:
             self._require_topic(current.course_id, str(next_topic_id))
         next_flagged = current.flagged if flagged is None else bool(flagged)
+        next_category = current.category if category is None else str(category)
+        next_objective = current.objective if objective is None else str(objective)
+        next_objective_id = current.objective_id if objective_id is None else str(objective_id)
+        next_section = current.section if section is None else str(section)
+        next_section_id = current.section_id if section_id is None else str(section_id)
+        next_accepted = (
+            current.accepted_answers
+            if accepted_answers is None
+            else tuple(str(item) for item in accepted_answers if str(item).strip())
+        )
+        if grading is None:
+            next_grading = current.grading
+        else:
+            normalized_grading = grading.strip().lower().replace("-", "_").replace(" ", "_")
+            next_grading = (
+                "rubric"
+                if normalized_grading in {"rubric", "descriptive", "self_assess", "self_assessment"}
+                else "exact"
+            )
+        next_rubric = (
+            current.rubric
+            if rubric is None
+            else tuple(str(item) for item in rubric if str(item).strip())
+        )
+        next_feedback = (
+            current.option_feedback
+            if option_feedback is None
+            else {
+                str(key): str(value) for key, value in option_feedback.items() if str(key).strip()
+            }
+        )
         now = utcnow()
         self._db.execute(
             "UPDATE questions SET prompt = ?, options_json = ?, answer = ?,"
-            " explanation = ?, difficulty = ?, flagged = ?, topic_id = ?, edited_at = ?"
+            " explanation = ?, difficulty = ?, flagged = ?, topic_id = ?,"
+            " category = ?, objective = ?, objective_id = ?, section = ?,"
+            " section_id = ?, accepted_answers_json = ?,"
+            " grading = ?, rubric_json = ?, option_feedback_json = ?, edited_at = ?"
             " WHERE id = ?",
             (
                 next_prompt,
@@ -985,6 +1199,15 @@ class CurationRepository:
                 next_difficulty,
                 1 if next_flagged else 0,
                 next_topic_id,
+                next_category,
+                next_objective,
+                next_objective_id,
+                next_section,
+                next_section_id,
+                json.dumps(list(next_accepted)) if next_accepted else None,
+                next_grading,
+                json.dumps(list(next_rubric)) if next_rubric else None,
+                json.dumps(next_feedback) if next_feedback else None,
                 now,
                 question_id,
             ),
@@ -1203,6 +1426,15 @@ class CurationRepository:
                     explanation=question.explanation,
                     difficulty=question.difficulty,
                     source_ref=question.source_ref,
+                    category=question.category,
+                    objective=question.objective,
+                    objective_id=question.objective_id,
+                    section=question.section,
+                    section_id=question.section_id,
+                    accepted_answers=tuple(question.accepted_answers),
+                    grading=question.grading,
+                    rubric=tuple(question.rubric),
+                    option_feedback=dict(question.option_feedback),
                 )
             )
         with self._db.transaction() as conn:

@@ -206,12 +206,20 @@ def _seed_merge_pair(client: TestClient) -> dict[str, Any]:
 
     source_highlight = client.post(
         f"/api/courses/{course_id}/highlights",
-        json={"topic_id": source_topic, "quote": "Source quote", "note_text": "Source note"},
+        json={"topic_id": source_topic, "quote": "Source quote"},
     ).json()["highlight"]["id"]
     target_highlight = client.post(
         f"/api/courses/{course_id}/highlights",
-        json={"topic_id": target, "quote": "Target quote", "note_text": "Target note"},
+        json={"topic_id": target, "quote": "Target quote"},
     ).json()["highlight"]["id"]
+    source_sticky = client.post(
+        f"/api/courses/{course_id}/sticky-notes",
+        json={"topic_id": source_topic, "quote": "Source quote", "note_text": "Source note"},
+    ).json()["sticky_note"]["id"]
+    target_sticky = client.post(
+        f"/api/courses/{course_id}/sticky-notes",
+        json={"topic_id": target, "quote": "Target quote", "note_text": "Target note"},
+    ).json()["sticky_note"]["id"]
     assert client.put(f"/api/courses/{course_id}/bookmarks/{source_topic}").status_code == 200
     card = client.post(
         f"/api/courses/{course_id}/flashcards/custom",
@@ -227,6 +235,8 @@ def _seed_merge_pair(client: TestClient) -> dict[str, Any]:
         "target_topic_id": target,
         "source_highlight_id": source_highlight,
         "target_highlight_id": target_highlight,
+        "source_sticky_id": source_sticky,
+        "target_sticky_id": target_sticky,
         "custom_card_id": custom_card_id,
     }
 
@@ -257,6 +267,7 @@ def test_merge_preview_counts_are_read_only_and_validate_ownership(client: TestC
         "questions_count": 2,
         "bookmarks_count": 1,
         "highlights_count": 1,
+        "sticky_notes_count": 1,
         "views_count": 1,
     }
     assert payload["target"] == {
@@ -268,6 +279,7 @@ def test_merge_preview_counts_are_read_only_and_validate_ownership(client: TestC
         "questions_count": 1,
         "bookmarks_count": 0,
         "highlights_count": 1,
+        "sticky_notes_count": 1,
         "views_count": 1,
     }
     assert db.query("SELECT * FROM topics ORDER BY position") == before_topics
@@ -325,11 +337,13 @@ def test_merge_combine_preserves_both_notes_and_all_history(client: TestClient) 
     assert note is not None
     assert "Target lesson summary." in note.summary
     assert "Source lesson summary." in note.summary
-    assert note.sections == (
-        NoteSection("Target heading", "Target body"),
-        NoteSection("Shared heading", "Same body"),
-        NoteSection("Source heading", "Source body"),
-    )
+    assert [(section.heading, section.body) for section in note.sections] == [
+        ("Target heading", "Target body"),
+        ("Shared heading", "Same body"),
+        ("Source heading", "Source body"),
+    ]
+    assert all(section.id.startswith("sec_") for section in note.sections)
+    assert len({section.id for section in note.sections}) == 3
     assert [example.title for example in note.examples] == [
         "Target example",
         "Source example",
@@ -356,6 +370,14 @@ def test_merge_combine_preserves_both_notes_and_all_history(client: TestClient) 
         seeded["target_highlight_id"],
     }
     assert {row["topic_id"] for row in highlights} == {target_id}
+    sticky_notes = db.query(
+        "SELECT id, topic_id FROM sticky_notes WHERE course_id = ? ORDER BY quote", (course_id,)
+    )
+    assert {row["id"] for row in sticky_notes} == {
+        seeded["source_sticky_id"],
+        seeded["target_sticky_id"],
+    }
+    assert {row["topic_id"] for row in sticky_notes} == {target_id}
     assert (
         db.query_one(
             "SELECT 1 FROM bookmarks WHERE course_id = ? AND topic_id = ?", (course_id, target_id)
@@ -490,6 +512,7 @@ def test_merge_failure_midway_rolls_back_every_write(
     before_questions = db.query("SELECT id, topic_id FROM questions ORDER BY id")
     before_personal = db.query("SELECT * FROM topic_personal_notes ORDER BY topic_id")
     before_highlights = db.query("SELECT id, topic_id FROM highlights ORDER BY id")
+    before_sticky_notes = db.query("SELECT id, topic_id FROM sticky_notes ORDER BY id")
     before_cards = db.query("SELECT id, topic_id FROM custom_flashcards ORDER BY id")
 
     def _boom(
@@ -510,6 +533,7 @@ def test_merge_failure_midway_rolls_back_every_write(
     assert db.query("SELECT id, topic_id FROM questions ORDER BY id") == before_questions
     assert db.query("SELECT * FROM topic_personal_notes ORDER BY topic_id") == before_personal
     assert db.query("SELECT id, topic_id FROM highlights ORDER BY id") == before_highlights
+    assert db.query("SELECT id, topic_id FROM sticky_notes ORDER BY id") == before_sticky_notes
     assert db.query("SELECT id, topic_id FROM custom_flashcards ORDER BY id") == before_cards
     assert db.query("SELECT COUNT(*) AS n FROM topic_merge_snapshots")[0]["n"] == 0
 

@@ -235,6 +235,23 @@ describe("FlashcardsPage", () => {
     expect(screen.getByText("Card 1 of 4")).toBeInTheDocument();
   });
 
+  it("omits inline shortcut hints from the flashcard UI", async () => {
+    renderDeck(`/courses/${COURSE_ID}/flashcards?topic=${TOPIC_ALGEBRA}`);
+    expect(await screen.findByText("Front card-again")).toBeInTheDocument();
+
+    expect(document.querySelectorAll(".kbd")).toHaveLength(0);
+    expect(screen.queryByText("Space to reveal")).not.toBeInTheDocument();
+    expect(screen.queryByText("Space to flip back")).not.toBeInTheDocument();
+    expect(screen.queryByText(/press Space|keys 1/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("Shortcuts")).not.toBeInTheDocument();
+    expect(screen.getByText("Click the card to see the answer")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reveal the answer" }));
+    expect(await screen.findByRole("button", { name: /Good/ })).toBeInTheDocument();
+    expect(document.querySelectorAll(".kbd")).toHaveLength(0);
+    expect(screen.queryByText(/keys 1/i)).not.toBeInTheDocument();
+  });
+
   it("only accepts rating keys after reveal and advances once the API confirms", async () => {
     renderDeck(`/courses/${COURSE_ID}/flashcards?topic=${TOPIC_ALGEBRA}`);
     expect(await screen.findByText("Front card-again")).toBeInTheDocument();

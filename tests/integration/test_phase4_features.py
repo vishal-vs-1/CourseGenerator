@@ -320,28 +320,148 @@ def test_highlights_crud_and_ask_grounded_citations(tmp_path: Path) -> None:
                 "topic_id": topic_id,
                 "quote": "one owner",
                 "section_index": 1,
-                "note_text": "Key rule",
             },
         )
         assert created.status_code == 201
         highlight = created.json()["highlight"]
         assert highlight["color"] == "yellow"
+        assert "note_text" not in highlight
         listed = client.get(
             f"/api/courses/{course_id}/highlights", params={"topic_id": topic_id}
         ).json()
         assert [item["id"] for item in listed["highlights"]] == [highlight["id"]]
         updated = client.patch(
             f"/api/highlights/{highlight['id']}",
-            json={"note_text": "Updated", "color": "green"},
+            json={"color": "green"},
         )
-        assert updated.json()["highlight"]["note_text"] == "Updated"
+        assert updated.json()["highlight"]["color"] == "green"
         assert client.delete(f"/api/highlights/{highlight['id']}").status_code == 200
         assert client.get(f"/api/courses/{course_id}/highlights").json()["highlights"] == []
+        removable = client.post(
+            f"/api/courses/{course_id}/highlights",
+            json={
+                "topic_id": topic_id,
+                "quote": "Alpha beta gamma delta epsilon",
+                "color": "blue",
+            },
+        )
+        assert removable.status_code == 201
+        removed = client.post(
+            f"/api/courses/{course_id}/highlights/remove",
+            json={"topic_id": topic_id, "quote": "beta gamma delta"},
+        )
+        assert removed.status_code == 200
+        assert removed.json() == {"removed": 1}
+        remaining = client.get(
+            f"/api/courses/{course_id}/highlights", params={"topic_id": topic_id}
+        ).json()["highlights"]
+        assert {item["quote"]: item["color"] for item in remaining} == {
+            "Alpha": "blue",
+            "epsilon": "blue",
+        }
+        assert client.post(
+            f"/api/courses/{course_id}/highlights/remove",
+            json={"topic_id": topic_id, "quote": "not highlighted"},
+        ).json() == {"removed": 0}
+        for fragment in ("Alpha", "epsilon"):
+            assert client.post(
+                f"/api/courses/{course_id}/highlights/remove",
+                json={"topic_id": topic_id, "quote": fragment},
+            ).json() == {"removed": 1}
+        assert (
+            client.get(
+                f"/api/courses/{course_id}/highlights", params={"topic_id": topic_id}
+            ).json()["highlights"]
+            == []
+        )
+        overlap_created = client.post(
+            f"/api/courses/{course_id}/highlights",
+            json={
+                "topic_id": topic_id,
+                "quote": "Alpha beta gamma",
+                "color": "yellow",
+            },
+        )
+        assert overlap_created.status_code == 201
+        overlap_id = overlap_created.json()["highlight"]["id"]
+        targeted_removed = client.post(
+            f"/api/courses/{course_id}/highlights/remove",
+            json={
+                "topic_id": topic_id,
+                "quote": "gamma delta",
+                "section_index": 1,
+                "highlight_ids": [overlap_id],
+            },
+        )
+        assert targeted_removed.status_code == 200
+        assert targeted_removed.json() == {"removed": 1}
+        trimmed = client.get(
+            f"/api/courses/{course_id}/highlights", params={"topic_id": topic_id}
+        ).json()["highlights"]
+        assert [(item["quote"], item["section_index"]) for item in trimmed] == [("Alpha beta", 0)]
+        assert client.post(
+            f"/api/courses/{course_id}/highlights/remove",
+            json={
+                "topic_id": topic_id,
+                "quote": "Alpha beta",
+                "highlight_ids": [],
+            },
+        ).json() == {"removed": 0}
+        assert client.post(
+            f"/api/courses/{course_id}/highlights/remove",
+            json={"topic_id": topic_id, "quote": "Alpha beta"},
+        ).json() == {"removed": 1}
+        assert (
+            client.get(
+                f"/api/courses/{course_id}/highlights", params={"topic_id": topic_id}
+            ).json()["highlights"]
+            == []
+        )
+        bad_remove = client.post(
+            f"/api/courses/{course_id}/highlights/remove",
+            json={"topic_id": "t_missing", "quote": "x"},
+        )
+        assert bad_remove.status_code == 404
         bad_topic = client.post(
             f"/api/courses/{course_id}/highlights",
             json={"topic_id": "t_missing", "quote": "x"},
         )
         assert bad_topic.status_code == 404
+
+        sticky = client.post(
+            f"/api/courses/{course_id}/sticky-notes",
+            json={
+                "topic_id": topic_id,
+                "quote": "one owner",
+                "section_index": 1,
+                "note_text": "Remember this",
+            },
+        )
+        assert sticky.status_code == 201
+        sticky_note = sticky.json()["sticky_note"]
+        assert sticky_note["note_text"] == "Remember this"
+        listed_notes = client.get(
+            f"/api/courses/{course_id}/sticky-notes", params={"topic_id": topic_id}
+        ).json()
+        assert [item["id"] for item in listed_notes["sticky_notes"]] == [sticky_note["id"]]
+        updated_note = client.patch(
+            f"/api/sticky-notes/{sticky_note['id']}",
+            json={"note_text": "Updated sticky"},
+        )
+        assert updated_note.status_code == 200
+        assert updated_note.json()["sticky_note"]["note_text"] == "Updated sticky"
+        assert client.delete(f"/api/sticky-notes/{sticky_note['id']}").status_code == 200
+        assert client.get(f"/api/courses/{course_id}/sticky-notes").json()["sticky_notes"] == []
+        bad_sticky_topic = client.post(
+            f"/api/courses/{course_id}/sticky-notes",
+            json={"topic_id": "t_missing", "quote": "x", "note_text": "note"},
+        )
+        assert bad_sticky_topic.status_code == 404
+        blank_sticky = client.post(
+            f"/api/courses/{course_id}/sticky-notes",
+            json={"topic_id": topic_id, "quote": "x", "note_text": "   "},
+        )
+        assert blank_sticky.status_code == 400
 
         ask = client.post(
             f"/api/courses/{course_id}/ask",

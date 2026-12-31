@@ -264,7 +264,7 @@ export function ReaderControls({
         aria-expanded={open}
         aria-label="Reading display settings"
         title="Reading display settings"
-        className="border-line bg-surface/80 text-ink2 hover:bg-hover hover:text-ink inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-semibold tracking-tight transition"
+        className="border-line bg-surface/80 text-ink2 hover:bg-hover hover:text-ink touch-target inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-semibold tracking-tight transition"
       >
         Aa
       </button>
@@ -272,7 +272,7 @@ export function ReaderControls({
         open={open}
         role="dialog"
         aria-label="Reading display settings"
-        className="border-line bg-surface absolute top-full right-0 z-30 mt-1.5 w-56 origin-top-right rounded-xl border p-3 shadow-[var(--shadow-pop)]"
+        className="border-line bg-surface absolute top-full right-0 z-30 mt-1.5 w-[min(14rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] origin-top-right rounded-xl border p-3 shadow-[var(--shadow-pop)]"
       >
           <p className="eyebrow">Text size</p>
           <div className="mt-1.5 grid grid-cols-3 gap-1">

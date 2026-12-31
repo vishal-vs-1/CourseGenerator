@@ -25,8 +25,14 @@ function makeBuild(overrides: Partial<BuildCardProps> = {}): BuildCardProps {
     saveDefaultNotice: null,
     saveDefaultError: null,
     buildError: null,
+    reviewMode: "standard",
+    reviewerModel: "",
+    reviewerThinking: "off",
     onBuildModelChange: vi.fn(),
     onThinkingChange: vi.fn(),
+    onReviewModeChange: vi.fn(),
+    onReviewerModelChange: vi.fn(),
+    onReviewerThinkingChange: vi.fn(),
     onSaveAsDefault: vi.fn(),
     onBuildClick: vi.fn(),
     onUseDefault: vi.fn(),
@@ -37,6 +43,7 @@ function makeBuild(overrides: Partial<BuildCardProps> = {}): BuildCardProps {
 
 const VISUAL = {
   enabled: false,
+  hasVideo: true,
   timing: "after",
   height: 480,
   onToggle: vi.fn(),
@@ -82,5 +89,41 @@ describe("GenerateDialog", () => {
     expect(screen.getByText("Extract slide text")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Generate course" })).toBeInTheDocument();
     expect(screen.getByText("55 of 55 notes up to date · 165 questions")).toBeInTheDocument();
+  });
+
+  it("shows video-only OCR timing/quality controls when the course has a video", () => {
+    render(
+      <MemoryRouter>
+        <GenerateDialog
+          open
+          onClose={vi.fn()}
+          build={makeBuild()}
+          visual={{ ...VISUAL, enabled: true, hasVideo: true }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("When")).toBeInTheDocument();
+    expect(screen.getByText("Quality")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Extract slide text now" })).toBeInTheDocument();
+  });
+
+  it("hides video-only OCR timing/quality controls for PDF-only courses", () => {
+    render(
+      <MemoryRouter>
+        <GenerateDialog
+          open
+          onClose={vi.fn()}
+          build={makeBuild()}
+          visual={{ ...VISUAL, enabled: true, hasVideo: false }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("checkbox", { name: "Extract slide text" })).toBeChecked();
+    expect(screen.queryByText("When")).not.toBeInTheDocument();
+    expect(screen.queryByText("Quality")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Extract slide text now" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("Scanned PDF pages are read during ingestion.")).toBeInTheDocument();
   });
 });

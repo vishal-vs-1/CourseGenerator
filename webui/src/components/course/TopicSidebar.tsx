@@ -1,7 +1,7 @@
 /* Curriculum navigation for the Learn reader.
  *
  * `TopicSidebar` is the sticky desktop rail (progress, search, bookmark-only
- * filter, topic list, keyboard hints); `TopicMobileDisclosure` is the
+ * filter, topic list); `TopicMobileDisclosure` is the
  * collapsible animated `<details>` curriculum panel shown below the `lg` breakpoint.
  * Both share the same search/bookmark list through TopicNav and are purely
  * presentational: CoursePage owns query, bookmark, and selection state.
@@ -263,11 +263,11 @@ function TopicNav({
               : "No bookmarked topics yet."}
         </p>
       ) : !isGrouped || isFiltered ? (
-        <ol className="mt-2 max-h-[58vh] space-y-0.5 overflow-y-auto pr-1">
+        <ol className="mt-2 max-h-[52dvh] space-y-0.5 overflow-y-auto overscroll-contain pr-1">
           {filteredTopics.map(renderRow)}
         </ol>
       ) : (
-        <div className="mt-2 max-h-[58vh] space-y-1.5 overflow-y-auto pr-1">
+        <div className="mt-2 max-h-[52dvh] space-y-1.5 overflow-y-auto overscroll-contain pr-1">
           {groups.map((group) => {
             const open = !collapsedGroups.has(group.index);
             const containsActive = group.topics.some((topic) => topic.id === activeTopicId);
@@ -346,11 +346,6 @@ export function TopicSidebar(props: TopicSidebarProps) {
       <div className="mt-3">
         <TopicNav {...props} />
       </div>
-      <p className="text-faint mt-3 text-xs leading-relaxed">
-        <span className="kbd">J</span> <span className="kbd">K</span> or{" "}
-        <span className="kbd">[</span> <span className="kbd">]</span> topics ·{" "}
-        <span className="kbd">F</span> focus mode
-      </p>
     </aside>
   );
 }
@@ -381,7 +376,7 @@ export function TopicMobileDisclosure(props: TopicMobileDisclosureProps) {
   return (
     <AnimatedDetails
       className="panel mb-4 p-4 lg:hidden"
-      summaryClassName="text-ink flex cursor-pointer items-center justify-between text-sm font-semibold"
+      summaryClassName="text-ink touch-target flex cursor-pointer items-center justify-between text-sm font-semibold"
       summary={<span>Curriculum</span>}
     >
       <div className="mt-3">

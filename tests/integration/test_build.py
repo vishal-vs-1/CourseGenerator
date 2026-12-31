@@ -29,6 +29,7 @@ from course_generator.llm.schemas import (
     ContentSubtopicSchema,
     ContentTopicSchema,
     ContentTopicsSchema,
+    QuizSchema,
     SameTopicSchema,
     TopicMatchItemSchema,
     TopicMatchSchema,
@@ -1136,13 +1137,8 @@ class SlowQuizLLM(StubLLM):
         return super().complete(**kwargs)  # type: ignore[arg-type]
 
 
-def test_quiz_fallback_generates_topics_in_parallel(db: Database) -> None:
-    """Failed batched quiz falls back concurrently, not one topic at a time.
-
-    The stub cannot produce BatchQuizSchema, so every chunk falls back;
-    peak concurrent QuizSchema calls must exceed 1 while every topic still
-    ends up with questions.
-    """
+def test_quiz_calls_generate_topics_in_parallel(db: Database) -> None:
+    """Every topic gets its own quiz LLM call and calls overlap in the pool."""
     course = CourseRepository(db).create("Rust")
     repo = TopicRepository(db)
     for index in range(6):
@@ -1171,30 +1167,23 @@ def test_quiz_fallback_generates_topics_in_parallel(db: Database) -> None:
     assert QuestionRepository(db).list_for_course(course.id)
 
 
-class NoAnswerBatchLLM(StubLLM):
-    """Batched quiz answers omit `answer` (the live failure shape)."""
+class NoAnswerLLM(StubLLM):
+    """Per-topic quiz answers omit `answer` (the live failure shape)."""
 
     def __init__(self) -> None:
-        self.batched_calls = 0
+        self.quiz_calls = 0
 
     def complete(self, **kwargs: object) -> object:
-        from course_generator.llm.schemas import BatchQuizSchema
-
-        if kwargs.get("schema") is BatchQuizSchema:
-            self.batched_calls += 1
-            return BatchQuizSchema.model_validate(
+        if getattr(kwargs.get("schema"), "__name__", "") == "QuizSchema":
+            self.quiz_calls += 1
+            return QuizSchema.model_validate(
                 {
-                    "topics": [
+                    "questions": [
                         {
-                            "topic_id": "T1",
-                            "questions": [
-                                {
-                                    "type": "mcq",
-                                    "prompt": "Why does ownership matter here?",
-                                    "options": ["Prevents leaks", "Speeds code"],
-                                    "explanation": "Ownership prevents double frees.",
-                                }
-                            ],
+                            "type": "mcq",
+                            "prompt": "Why does ownership matter here?",
+                            "options": ["Prevents leaks", "Speeds code", "Copies", "Leaks"],
+                            "explanation": "Ownership prevents double frees.",
                         }
                     ]
                 }
@@ -1202,22 +1191,18 @@ class NoAnswerBatchLLM(StubLLM):
         return super().complete(**kwargs)  # type: ignore[arg-type]
 
 
-def test_answerless_batched_quiz_falls_back_and_still_fills(db: Database) -> None:
-    """Batched questions without answers drop individually; topics refill.
-
-    Regression (live): two batched chunks failed validation wholesale
-    because every question lacked `answer`. Now the chunk parses, the
-    answer-less questions drop, and empty topics fall back per-topic.
-    """
+def test_answerless_topic_quiz_is_dropped_without_failing_build(db: Database) -> None:
+    """Answerless per-topic questions drop individually; the build still finishes."""
     course = CourseRepository(db).create("Rust")
     add_source(db, course.id, SourceKind.YOUTUBE_VIDEO, "Video")
-    llm = NoAnswerBatchLLM()
+    llm = NoAnswerLLM()
 
     report = make_builder(db, llm).build(course.id)
 
-    assert llm.batched_calls >= 1
-    assert report.questions > 0
-    assert QuestionRepository(db).list_for_course(course.id)
+    assert llm.quiz_calls >= 1
+    assert report.notes >= 1
+    assert report.questions == 0
+    assert QuestionRepository(db).list_for_course(course.id) == []
 
 
 class OverlappingStagesLLM(StubLLM):
@@ -1239,8 +1224,8 @@ class OverlappingStagesLLM(StubLLM):
         return super().complete(**kwargs)  # type: ignore[arg-type]
 
 
-def test_notes_and_quiz_stages_run_concurrently(db: Database) -> None:
-    """Notes and quiz overlap in time instead of running back to back."""
+def test_quiz_stage_runs_after_notes_stage(db: Database) -> None:
+    """Quiz generation starts only after the notes stage has finished."""
     course = CourseRepository(db).create("Rust")
     repo = TopicRepository(db)
     for index in range(4):
@@ -1268,8 +1253,8 @@ def test_notes_and_quiz_stages_run_concurrently(db: Database) -> None:
     notes = [(s, e) for name, s, e in llm.intervals if name == "NotesSchema"]
     quiz = [(s, e) for name, s, e in llm.intervals if name == "QuizSchema"]
     assert notes and quiz
-    # Stage overlap: some quiz call starts before some notes call ends.
-    assert min(s for s, _e in quiz) < max(e for _s, e in notes)
+    # Lesson-first dependency: every quiz call starts after all notes finish.
+    assert min(s for s, _e in quiz) >= max(e for _s, e in notes)
 
 
 class FusedTopicsLLM(StubLLM):
@@ -1520,6 +1505,9 @@ def test_older_prompt_version_keeps_topics_and_learner_data(db: Database) -> Non
         ],
         "old",
     )
+    # Keep the legacy question as learner-curated data so stale-quiz refresh
+    # replaces only replaceable generated rows while preserving flagged ones.
+    db.execute("UPDATE questions SET flagged = 1 WHERE id = 'q_old'")
     SourceRepository(db).mark_topics_extracted(video_id)  # legacy: no prompt version
     SessionRepository(db).create(
         json.dumps({"course_id": course.id}), 7, ["q_old"], {"q_old": [0, 1]}
@@ -1574,4 +1562,7 @@ def test_notes_from_an_older_prompt_version_regenerate(db: Database) -> None:
     assert note is not None
     assert note.prompt_version == PROMPT_VERSION
     assert note.summary != "Thin old note"
-    assert note.sections and note.examples
+    assert note.sections
+    assert note.sections[0].subtopic
+    assert note.sections[0].examples
+    assert note.examples == ()

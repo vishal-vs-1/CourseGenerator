@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from course_generator.domain.enums import SourceKind
-from course_generator.llm.schemas import BatchQuizSchema, QuizSchema
+from course_generator.llm.schemas import QuizSchema
 from course_generator.storage.db import Database
 from course_generator.storage.repositories import CourseRepository, QuestionRepository
 from tests.integration.test_build import BuildLLM, add_source, make_builder
@@ -20,8 +20,6 @@ class NoQuizLLM(BuildLLM):
     def complete(self, **kwargs: object) -> object:
         if kwargs.get("schema") is QuizSchema:
             return QuizSchema(questions=[])
-        if kwargs.get("schema") is BatchQuizSchema:
-            return BatchQuizSchema(topics=[])
         return super().complete(**kwargs)
 
 

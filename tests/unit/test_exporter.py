@@ -15,6 +15,7 @@ from course_generator.domain.enums import (
 from course_generator.domain.models import (
     Locator,
     Note,
+    NoteBlock,
     NoteExample,
     NoteSection,
     Question,
@@ -22,7 +23,7 @@ from course_generator.domain.models import (
     SourceCitation,
     Subtopic,
 )
-from course_generator.exporter import dump_course
+from course_generator.exporter import dump_course, import_course
 from course_generator.storage.db import Database
 from course_generator.storage.repositories import (
     CourseRepository,
@@ -167,3 +168,146 @@ def test_dump_cli_writes_json_file(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert payload["topics"][0]["note"] is not None
 
     assert main(["dump", "c_missing", "--out", str(out_dir)]) == 2
+
+
+def test_import_round_trips_blocks_topic_metadata_question_fields_and_drops_bad_visuals(
+    tmp_path: Path,
+) -> None:
+    """Dumps preserve blocks/metadata; import drops unsafe visual blocks safely."""
+    db = Database(tmp_path / "blocks.db")
+    try:
+        course = CourseRepository(db).create("Rust")
+        topics = TopicRepository(db)
+        topic_id = topics.create_topic(
+            course.id,
+            "Ownership",
+            "Memory rules.",
+            learning_objectives=["Explain moves", "Identify owners"],
+            prerequisites=["Stack vs heap"],
+        )
+        NotesRepository(db).upsert(
+            Note(
+                topic_id=topic_id,
+                summary="Ownership prevents double frees.",
+                key_points=(),
+                diagram=None,
+                gaps={},
+                timestamps=(),
+                prompt_version="v3",
+                sections=(
+                    NoteSection(
+                        heading="Move semantics",
+                        body="",
+                        subtopic="Moves",
+                        blocks=(
+                            NoteBlock(type="paragraph", text="A move transfers ownership."),
+                            NoteBlock(type="code", language="rust", code="let b = a;"),
+                            NoteBlock(
+                                type="table",
+                                headers=("Type", "Copy"),
+                                rows=(("i32", "yes"),),
+                            ),
+                            NoteBlock(
+                                type="visual",
+                                visual_html='<div class="flow">Owner moves</div>',
+                                visual_caption="Move flow",
+                            ),
+                            NoteBlock(
+                                type="visual",
+                                visual_html="<script>alert(1)</script>",
+                                visual_caption="Unsafe visual",
+                            ),
+                            NoteBlock(
+                                type="self_check",
+                                question="How many owners?",
+                                answer="One.",
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        )
+        QuestionRepository(db).add_many(
+            [
+                Question(
+                    id="q_meta",
+                    course_id=course.id,
+                    topic_id=topic_id,
+                    origin=QuestionOrigin.VIDEO,
+                    type=QuestionType.MCQ,
+                    prompt="Which keyword moves?",
+                    options=("move", "clone"),
+                    answer="move",
+                    explanation="A move transfers ownership.",
+                    difficulty=2,
+                    source_ref=None,
+                    category="application",
+                    objective="Explain moves",
+                    section="Move semantics",
+                    accepted_answers=("move semantics",),
+                    grading="rubric",
+                    rubric=("Names move", "Explains transfer"),
+                    option_feedback={"move": "Transfers ownership.", "clone": "Copies."},
+                )
+            ],
+            "v3",
+        )
+
+        snapshot = dump_course(db, course.id)
+        exported = snapshot["topics"][0]
+        assert exported["learning_objectives"] == ["Explain moves", "Identify owners"]
+        assert exported["prerequisites"] == ["Stack vs heap"]
+        assert exported["note"]["sections"][0]["blocks"][0] == {
+            "type": "paragraph",
+            "text": "A move transfers ownership.",
+        }
+        exported_question = exported["questions"][0]
+        assert exported_question["category"] == "application"
+        assert exported_question["objective"] == "Explain moves"
+        assert exported_question["section"] == "Move semantics"
+        assert exported_question["accepted_answers"] == ["move semantics"]
+        assert exported_question["grading"] == "rubric"
+        assert exported_question["rubric"] == ["Names move", "Explains transfer"]
+        assert exported_question["option_feedback"] == {
+            "move": "Transfers ownership.",
+            "clone": "Copies.",
+        }
+
+        new_course_id = import_course(db, snapshot)
+        restored_topic = TopicRepository(db).course_topics(new_course_id)[0]
+        assert restored_topic.learning_objectives == ("Explain moves", "Identify owners")
+        assert restored_topic.prerequisites == ("Stack vs heap",)
+
+        restored_note = NotesRepository(db).get(restored_topic.id)
+        assert restored_note is not None
+        blocks = restored_note.sections[0].blocks
+        assert [block.type for block in blocks] == [
+            "paragraph",
+            "code",
+            "table",
+            "visual",
+            "self_check",
+        ]
+        assert blocks[1].language == "rust" and blocks[1].code == "let b = a;"
+        assert blocks[2].headers == ("Type", "Copy")
+        assert blocks[2].rows == (("i32", "yes"),)
+        assert blocks[3].visual_html == '<div class="flow">Owner moves</div>'
+        assert blocks[3].visual_caption == "Move flow"
+        assert blocks[4].question == "How many owners?"
+        assert blocks[4].answer == "One."
+
+        restored_questions = QuestionRepository(db).list_for_course(new_course_id)
+        assert len(restored_questions) == 1
+        restored_question = restored_questions[0]
+        assert restored_question.category == "application"
+        assert restored_question.objective == "Explain moves"
+        assert restored_question.section == "Move semantics"
+        assert restored_question.accepted_answers == ("move semantics",)
+        assert restored_question.grading == "rubric"
+        assert restored_question.rubric == ("Names move", "Explains transfer")
+        assert restored_question.option_feedback == {
+            "move": "Transfers ownership.",
+            "clone": "Copies.",
+        }
+    finally:
+        db.close()

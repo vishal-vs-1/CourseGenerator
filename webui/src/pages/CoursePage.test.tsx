@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   data: null as any,
   build: null as any,
   materials: null as any,
+  generateBuild: null as any,
   pushToast: vi.fn(),
 }));
 
@@ -143,7 +144,14 @@ vi.mock("../components/course/CourseBackupCard", () => ({
 
 vi.mock("../components/course/CourseDialogs", () => ({
   EditCourseDialog: () => null,
-  GenerateDialog: () => null,
+  GenerateDialog: ({ open, build }: { open: boolean; build?: unknown }) => {
+    state.generateBuild = build;
+    return open ? (
+      <div role="dialog" aria-label="Generation settings">
+        Generate dialog
+      </div>
+    ) : null;
+  },
 }));
 
 vi.mock("../components/course/CoursePracticeTab", () => ({
@@ -199,7 +207,6 @@ function makeDetail(overrides: Record<string, unknown> = {}) {
     playlist_batches: [],
     favorite: false,
     pinned: false,
-    archived: false,
     folder: null,
     cover_color: null,
     ...overrides,
@@ -222,6 +229,12 @@ function makeBuild() {
     saveDefaultNotice: null,
     saveDefaultError: null,
     buildError: null,
+    reviewMode: "standard",
+    reviewerModel: "",
+    reviewerThinking: "off",
+    setReviewMode: vi.fn(),
+    setReviewerModel: vi.fn(),
+    setReviewerThinking: vi.fn(),
     onBuildModelChange: vi.fn(),
     onThinkingChange: vi.fn(),
     onSaveAsDefault: vi.fn(),
@@ -338,6 +351,7 @@ beforeEach(() => {
   state.data = makeData();
   state.build = makeBuild();
   state.materials = makeMaterials();
+  state.generateBuild = null;
   document.body.classList.remove("reader-focus-mode");
   vi.mocked(api.mergeTopics).mockResolvedValue({ topic_id: "a0", merge_id: "merge-1" });
   vi.mocked(api.previewTopicMerge).mockResolvedValue(makePreview());
@@ -387,6 +401,47 @@ describe("CoursePage", () => {
     renderPage();
     await waitFor(() => expect(screen.getByTestId("course-header")).toBeInTheDocument());
     expect(api.getDuplicateTopics).not.toHaveBeenCalled();
+  });
+
+  it("passes review state and handlers through to the Generate dialog", () => {
+    const setReviewMode = vi.fn();
+    const setReviewerModel = vi.fn();
+    const setReviewerThinking = vi.fn();
+    state.build = {
+      ...makeBuild(),
+      reviewMode: "thorough",
+      reviewerModel: "model-b",
+      reviewerThinking: "high",
+      setReviewMode,
+      setReviewerModel,
+      setReviewerThinking,
+    };
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+
+    expect(state.generateBuild).toMatchObject({
+      reviewMode: "thorough",
+      reviewerModel: "model-b",
+      reviewerThinking: "high",
+      onReviewModeChange: setReviewMode,
+      onReviewerModelChange: setReviewerModel,
+      onReviewerThinkingChange: setReviewerThinking,
+    });
+  });
+
+  it("auto-closes the Generate dialog once a build starts", () => {
+    const { rerender } = renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    expect(screen.getByRole("dialog", { name: "Generation settings" })).toBeInTheDocument();
+
+    state.data = makeData({ detail: makeDetail({ building: true }) });
+    rerender(
+      <MemoryRouter initialEntries={["/courses/c1"]}>
+        <CoursePage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByRole("dialog", { name: "Generation settings" })).not.toBeInTheDocument();
   });
 
   it("mirrors focus mode on <body> and hides the course header until exited", () => {

@@ -1,8 +1,8 @@
 """Backup and restore of what the learner added to a course.
 
 Responsibilities:
-- Collect highlights, personal notes, completions, topic views, custom
-  flashcards, flashcard ratings, manual-edit marks, answer state, saved
+- Collect highlights, sticky notes, personal notes, completions, topic views,
+  custom flashcards, flashcard ratings, manual-edit marks, answer state, saved
   playlists, and library settings for one course.
 - Write them back under the new topic/question ids created by an import.
 
@@ -45,8 +45,14 @@ def dump_learner_data(db: Database, course_id: str) -> dict[str, Any]:
         "library": library[0] if library else {},
         "highlights": _rows(
             db,
-            "SELECT topic_id, section_index, quote, note_text, color, created_at"
+            "SELECT topic_id, section_index, quote, color, created_at"
             " FROM highlights WHERE course_id = ? ORDER BY created_at, rowid",
+            one,
+        ),
+        "sticky_notes": _rows(
+            db,
+            "SELECT topic_id, section_index, quote, note_text, created_at, updated_at"
+            " FROM sticky_notes WHERE course_id = ? ORDER BY created_at, rowid",
             one,
         ),
         "personal_notes": _rows(
@@ -179,18 +185,57 @@ def _import_topic_data(
     for item in _items(raw, "highlights"):
         topic_id = topic_map.get(str(item.get("topic_id")))
         if topic_id and item.get("quote"):
+            created_at = str(item.get("created_at") or utcnow())
             conn.execute(
                 "INSERT INTO highlights (id, course_id, topic_id, section_index, quote,"
-                " note_text, color, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                " color, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     new_id("hl"),
                     course_id,
                     topic_id,
                     int(item.get("section_index") or 0),
                     str(item["quote"]),
-                    str(item.get("note_text") or ""),
                     str(item.get("color") or "yellow"),
-                    str(item.get("created_at") or utcnow()),
+                    created_at,
+                ),
+            )
+            # Older backups stored note text on highlights; restore it as a
+            # separate sticky note so legacy backups keep their annotations.
+            legacy_note = str(item.get("note_text") or "").strip()
+            if legacy_note:
+                conn.execute(
+                    "INSERT INTO sticky_notes (id, course_id, topic_id, section_index,"
+                    " quote, note_text, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        new_id("sn"),
+                        course_id,
+                        topic_id,
+                        int(item.get("section_index") or 0),
+                        str(item["quote"]),
+                        legacy_note,
+                        created_at,
+                        created_at,
+                    ),
+                )
+    for item in _items(raw, "sticky_notes"):
+        topic_id = topic_map.get(str(item.get("topic_id")))
+        note_text = str(item.get("note_text") or "").strip()
+        if topic_id and item.get("quote") and note_text:
+            created_at = str(item.get("created_at") or utcnow())
+            conn.execute(
+                "INSERT INTO sticky_notes (id, course_id, topic_id, section_index,"
+                " quote, note_text, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    new_id("sn"),
+                    course_id,
+                    topic_id,
+                    int(item.get("section_index") or 0),
+                    str(item["quote"]),
+                    note_text,
+                    created_at,
+                    str(item.get("updated_at") or created_at),
                 ),
             )
     # (backup key, SQL, value column) for the one-row-per-topic tables.

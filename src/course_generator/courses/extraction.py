@@ -15,6 +15,7 @@ import logging
 import re
 import threading
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from ..domain.enums import SegmentKind, SourceKind
@@ -38,6 +39,7 @@ from .merger import (
     MAX_SUBTOPICS_PER_SOURCE,
     ExtractedSubtopic,
     ExtractedTopic,
+    _union_metadata,
 )
 from .parallel import MAX_PARALLEL_HTTP_CALLS, run_ordered_parallel
 
@@ -160,6 +162,21 @@ def _noop_report_failure(source_id: str) -> None:
     return None
 
 
+@dataclass(frozen=True)
+class _ExtractionBlock:
+    """One extraction text block with the page range it was cut from.
+
+    Page bounds exist so claims extracted from a later chapter of a PDF/text
+    document are grounded inside that chapter's pages instead of the whole
+    source (which could otherwise cite page 1 or another chapter).
+    """
+
+    source_id: str
+    text: str
+    page_start: int | None = None
+    page_end: int | None = None
+
+
 class LessonExtractor:
     """Extract canonical curriculum topics from a source or a batch of lessons.
 
@@ -272,13 +289,25 @@ class LessonExtractor:
         text = " ".join(" ".join(segment.text.split()) for segment in picked)
         return " ".join(text.split()), False
 
-    def _ground_ref(self, source_id: str, claim: str) -> SourceCitation | None:
+    def _ground_ref(
+        self,
+        source_id: str,
+        claim: str,
+        *,
+        page_start: int | None = None,
+        page_end: int | None = None,
+    ) -> SourceCitation | None:
         """Locate one subtopic claim in its lesson; return its citation.
 
-        Scores each segment by word overlap with the claim and cites the
-        best match (media: ``m:ss`` timestamp; books: page). Falls back to
-        the first segment so a claim never loses provenance, and returns
-        None only when the source has no segments at all.
+        Scores segments by word overlap with the claim and cites the best
+        match (media: earliest ``m:ss`` timestamp; documents: page). When the
+        claim came from a known document chunk (``page_start``..``page_end``),
+        only segments inside that page range are considered so a later
+        chapter's wording can never be cited to an earlier chapter that
+        happens to repeat the same words. If nothing inside the chunk
+        overlaps, the chunk's first page is cited instead of fabricating a
+        citation to page 1; claims with no overlap and no page range return
+        None rather than silently claiming the first segment.
         """
         if self._segments is None:
             return None
@@ -292,35 +321,85 @@ class LessonExtractor:
                 kind = None
         else:
             kind = None
+        page_segments = [
+            segment
+            for segment in segments
+            if segment.locator.page_start is not None or segment.locator.page_end is not None
+        ]
+        is_document = bool(page_segments) or kind in (
+            SourceKind.PDF,
+            SourceKind.TEXT_FILE,
+            SourceKind.WEB_ARTICLE,
+        )
+        if kind is None:  # no source row (offline tests): infer from segments
+            kind = SourceKind.PDF if is_document else SourceKind.YOUTUBE_VIDEO
+
+        if is_document:
+            if page_segments:
+                candidates = sorted(
+                    page_segments,
+                    key=lambda segment: segment.locator.page_start or segment.locator.page_end or 1,
+                )
+            else:
+                candidates = segments
+            scoped: list[Segment] | None = None
+            if candidates and (page_start is not None or page_end is not None):
+                lo = page_start if page_start is not None else int(page_end or 1)
+                hi = page_end if page_end is not None else lo
+                if hi < lo:
+                    lo, hi = hi, lo
+                in_range = [
+                    segment
+                    for segment in candidates
+                    if lo <= (segment.locator.page_start or segment.locator.page_end or 1) <= hi
+                ]
+                if in_range:
+                    candidates = in_range
+                    scoped = in_range
+            words = set(_WORD.findall(claim.lower()))
+            best: Segment | None = None
+            best_score = 0
+            for segment in candidates:
+                seg_words = set(_WORD.findall(segment.text.lower()))
+                score = len(words & seg_words)
+                if score > best_score:
+                    best, best_score = segment, score
+            if best is not None:
+                return SourceCitation(
+                    source_id=source_id,
+                    kind=kind,
+                    page=int(best.locator.page_start or best.locator.page_end or 1),
+                    excerpt=" ".join(best.text.split())[:200],
+                )
+            if scoped:
+                # Nothing matched textually inside the chunk, but the claim
+                # provably came from this chunk: cite its first page, never
+                # an arbitrary earlier page elsewhere in the document.
+                first = scoped[0]
+                return SourceCitation(
+                    source_id=source_id,
+                    kind=kind,
+                    page=int(first.locator.page_start or first.locator.page_end or 1),
+                    excerpt=" ".join(first.text.split())[:200],
+                )
+            return None
+
+        media_segments = sorted(segments, key=lambda segment: segment.locator.start_s or 0.0)
         words = set(_WORD.findall(claim.lower()))
-        best: Segment | None = None
-        best_score = -1
-        for segment in segments:
+        best = None
+        best_score = 0
+        for segment in media_segments:
             seg_words = set(_WORD.findall(segment.text.lower()))
             score = len(words & seg_words)
             if score > best_score:
                 best, best_score = segment, score
         if best is None:
             return None
-        if kind is None:  # no source row (offline tests): infer from the segment
-            kind = (
-                SourceKind.PDF
-                if best.kind in (SegmentKind.PDF_TEXT, SegmentKind.TEXT)
-                else SourceKind.YOUTUBE_VIDEO
-            )
-        excerpt = " ".join(best.text.split())[:200]
-        if kind is SourceKind.PDF or best.kind in (SegmentKind.PDF_TEXT, SegmentKind.TEXT):
-            return SourceCitation(
-                source_id=source_id,
-                kind=kind,
-                page=int(best.locator.page_start or 1),
-                excerpt=excerpt,
-            )
         return SourceCitation(
             source_id=source_id,
             kind=kind,
             ts=_mmss(best.locator.start_s or 0.0),
-            excerpt=excerpt,
+            excerpt=" ".join(best.text.split())[:200],
         )
 
     def _split_content(self, text: str, *, max_chars: int | None = None) -> list[str]:
@@ -477,15 +556,16 @@ class LessonExtractor:
         text = " ".join(" ".join(segment.text.split()) for segment in picked)
         return " ".join(text.split())
 
-    def _source_text_blocks(
+    def _source_text_chunks(
         self, source_id: str, *, max_content_chars: int | None = None
-    ) -> tuple[list[str], bool]:
-        """Return extraction text blocks for one source and whether to isolate them.
+    ) -> tuple[list[_ExtractionBlock], bool]:
+        """Return extraction blocks with page bounds and whether to isolate them.
 
-        Books/text are grouped into ~50-page/~80k-char chunks; multi-chunk
-        books are isolated per chunk so the model can return 1-3 topics for
-        each instead of collapsing the whole book in one batch answer. Media
-        below the content cap stays one block and keeps the existing batching.
+        Books/text are grouped into ~50-page/~80k-char chunks carrying their
+        page range; multi-chunk books are isolated per chunk so the model can
+        return 1-3 topics for each instead of collapsing the whole book in one
+        batch answer. Media below the content cap stays one block and keeps
+        the existing batching.
         """
         if self._segments is None:
             return [], False
@@ -502,8 +582,12 @@ class LessonExtractor:
             )
             cap = _MAX_CONTENT_CHARS if max_content_chars is None else max_content_chars
             book_cap = min(_MAX_BOOK_CHUNK_CHARS, cap)
-            chunks = self._chunk_document_segments(pages, max_chars=book_cap)
-            return chunks, len(chunks) > 1
+            entries = self._chunk_document_entries(pages, max_chars=book_cap)
+            blocks = [
+                _ExtractionBlock(source_id, text, start_page, end_page)
+                for start_page, end_page, text in entries
+            ]
+            return blocks, len(blocks) > 1
         picked = [
             segment
             for segment in segments
@@ -515,9 +599,20 @@ class LessonExtractor:
         if not text:
             return [], False
         cap = _MAX_CONTENT_CHARS if max_content_chars is None else max_content_chars
-        if len(text) > cap:
-            return self._split_content(text, max_chars=cap), True
-        return [text], False
+        parts = self._split_content(text, max_chars=cap) if len(text) > cap else [text]
+        blocks = [_ExtractionBlock(source_id, part) for part in parts]
+        return blocks, len(blocks) > 1
+
+    def _source_text_blocks(
+        self, source_id: str, *, max_content_chars: int | None = None
+    ) -> tuple[list[str], bool]:
+        """Return extraction text blocks for one source and whether to isolate them.
+
+        Compatibility wrapper around :meth:`_source_text_chunks`; page bounds
+        are kept internally on the blocks used by extraction.
+        """
+        blocks, isolate = self._source_text_chunks(source_id, max_content_chars=max_content_chars)
+        return [block.text for block in blocks], isolate
 
     def _subject(self, course_id: str) -> str:
         """Meaningful course-title subject hint, or ``""`` for generic titles."""
@@ -614,7 +709,7 @@ class LessonExtractor:
     def _parse_extracted(
         self,
         result: ContentTopicsSchema,
-        lessons: Sequence[tuple[str, str]],
+        lessons: Sequence[_ExtractionBlock | tuple[str, str]],
         *,
         default_source: int | None,
     ) -> list[ExtractedTopic]:
@@ -625,7 +720,15 @@ class LessonExtractor:
         calls). At most ``MAX_SUBTOPICS_PER_SOURCE`` major subtopics survive per
         lesson/source, but a topic spanning several lessons keeps the distinct
         subtopics from all of them (3 from lesson 1 + 3 from lesson 10 = 6).
+        Plain ``(source_id, text)`` tuples are accepted as page-unbounded blocks
+        for compatibility delegates/tests.
         """
+        blocks = [
+            lesson
+            if isinstance(lesson, _ExtractionBlock)
+            else _ExtractionBlock(lesson[0], lesson[1])
+            for lesson in lessons
+        ]
         parsed: list[ExtractedTopic] = []
         for topic in result.topics:
             title = topic.title.strip()
@@ -642,9 +745,10 @@ class LessonExtractor:
                 if not text:
                     continue
                 number = sub.source if sub.source is not None else topic_number
-                if number is None or not 1 <= number <= len(lessons):
+                if number is None or not 1 <= number <= len(blocks):
                     continue
-                source_id = lessons[number - 1][0]
+                block = blocks[number - 1]
+                source_id = block.source_id
                 marker = (" ".join(text.casefold().split()), source_id)
                 if marker in seen_text:
                     continue
@@ -652,16 +756,23 @@ class LessonExtractor:
                     continue
                 seen_text.add(marker)
                 per_source[source_id] = per_source.get(source_id, 0) + 1
-                subtopics.append(ExtractedSubtopic(text=text, source_id=source_id))
+                subtopics.append(
+                    ExtractedSubtopic(
+                        text=text,
+                        source_id=source_id,
+                        page_start=block.page_start,
+                        page_end=block.page_end,
+                    )
+                )
                 if number not in used_numbers:
                     used_numbers.append(number)
-            if not subtopics and (topic_number is None or not 1 <= topic_number <= len(lessons)):
+            if not subtopics and (topic_number is None or not 1 <= topic_number <= len(blocks)):
                 continue
             if not used_numbers and topic_number is not None:
                 used_numbers = [topic_number]
             primary_number = used_numbers[0]
-            primary_source = lessons[primary_number - 1][0]
-            excerpt = " ".join(lessons[number - 1][1][:500] for number in used_numbers)[:800]
+            primary_source = blocks[primary_number - 1].source_id
+            excerpt = " ".join(blocks[number - 1].text[:500] for number in used_numbers)[:800]
             parsed.append(
                 ExtractedTopic(
                     key="",
@@ -669,7 +780,9 @@ class LessonExtractor:
                     summary=summary,
                     source_id=primary_source,
                     subtopics=tuple(subtopics),
-                    excerpt=excerpt or lessons[primary_number - 1][1][:800],
+                    excerpt=excerpt or blocks[primary_number - 1].text[:800],
+                    learning_objectives=_union_metadata(topic.learning_objectives),
+                    prerequisites=_union_metadata(topic.prerequisites),
                 )
             )
         return parsed
@@ -682,15 +795,18 @@ class LessonExtractor:
         *,
         max_content_chars: int | None = None,
         max_research_terms: int | None = None,
+        page_start: int | None = None,
+        page_end: int | None = None,
     ) -> list[ExtractedTopic]:
         """Extract topics from ONE lesson's whole content (fallback path).
 
         One call per content block; used when the combined batch call fails
         or the batch is too large to send together. Topics come back keyed
-        by empty key; the caller re-keys.
+        by empty key; the caller re-keys. Document chunks pass their page
+        bounds so grounded citations stay inside the chapter they came from.
         """
         extracted: list[ExtractedTopic] = []
-        lessons = [(source_id, text)]
+        lessons = [_ExtractionBlock(source_id, text, page_start, page_end)]
 
         def build_single_messages(
             block: str,
@@ -765,16 +881,16 @@ class LessonExtractor:
         if only_source_ids is not None:
             wanted = set(only_source_ids)
             ordered = [sid for sid in ordered if sid in wanted]
-        lessons: list[tuple[str, str]] = []  # (source_id, whole content)
-        separate: list[tuple[str, str]] = []  # isolated book/media chunks
+        lessons: list[_ExtractionBlock] = []  # batched lesson content
+        separate: list[_ExtractionBlock] = []  # isolated book/media chunks
         for source_id in ordered:
             if source_id in extracted_source_ids:
                 continue
-            blocks, isolate = self._source_text_blocks(source_id, max_content_chars=content_cap)
+            blocks, isolate = self._source_text_chunks(source_id, max_content_chars=content_cap)
             target = separate if isolate else lessons
-            for text in blocks:
-                if len(text) >= 40:
-                    target.append((source_id, text))
+            for block in blocks:
+                if len(block.text) >= 40:
+                    target.append(block)
         if not lessons and not separate:
             self._emit("extract", 1, 1, "Sources already extracted")
             return []
@@ -785,16 +901,19 @@ class LessonExtractor:
         # produced anything at all (see the PermanentError below).
         failures: list[Exception] = []
 
-        def extract_lesson(source_id: str, text: str) -> None:
+        def extract_lesson(block: _ExtractionBlock) -> None:
             """Per-lesson fallback: extract one lesson or log and skip it."""
+            source_id = block.source_id
             try:
                 extracted.extend(
                     self._extract_one_lesson(
                         source_id,
-                        text,
+                        block.text,
                         subject=subject,
                         max_content_chars=content_cap,
                         max_research_terms=research_cap,
+                        page_start=block.page_start,
+                        page_end=block.page_end,
                     )
                 )
             except (ConfigError, BuildCancelled):
@@ -819,26 +938,26 @@ class LessonExtractor:
         # oversized single lesson goes to the per-lesson path (which splits
         # it into sequential blocks). Previously anything over the cap fell
         # back to one call per lesson (80 calls for an 80-video course).
-        chunks: list[list[tuple[str, str]]] = []
-        pending: list[tuple[str, str]] = []
+        chunks: list[list[_ExtractionBlock]] = []
+        pending: list[_ExtractionBlock] = []
         pending_size = 0
-        oversized: list[tuple[str, str]] = []
-        for source_id, text in lessons:
-            if len(text) > batch_cap:
-                oversized.append((source_id, text))
+        oversized: list[_ExtractionBlock] = []
+        for block in lessons:
+            if len(block.text) > batch_cap:
+                oversized.append(block)
                 continue
-            if pending and pending_size + len(text) > batch_cap:
+            if pending and pending_size + len(block.text) > batch_cap:
                 chunks.append(pending)
                 pending, pending_size = [], 0
-            pending.append((source_id, text))
-            pending_size += len(text)
+            pending.append(block)
+            pending_size += len(block.text)
         if pending:
             chunks.append(pending)
         if len(chunks) > 1:
             logger.info(
                 "batch split into %d combined extraction call(s) (%d chars total)",
                 len(chunks),
-                sum(len(text) for _sid, text in lessons),
+                sum(len(block.text) for block in lessons),
             )
 
         def batch_builder(
@@ -856,16 +975,16 @@ class LessonExtractor:
 
             return build
 
-        def batch_task(chunk: list[tuple[str, str]]) -> Callable[[], Any]:
+        def batch_task(chunk: list[_ExtractionBlock]) -> Callable[[], Any]:
             """Bind one combined extraction chunk to a worker-thread task."""
 
             def run() -> tuple[ContentTopicsSchema | None, Exception | None]:
                 try:
                     return (
                         self._complete_extraction(
-                            batch_builder([text for _sid, text in chunk]),
+                            batch_builder([block.text for block in chunk]),
                             subject,
-                            " ".join(text for _sid, text in chunk),
+                            " ".join(block.text for block in chunk),
                             max_research_terms=research_cap,
                         ),
                         None,
@@ -877,18 +996,20 @@ class LessonExtractor:
 
             return self._wrap_task(run)
 
-        def lesson_task(source_id: str, text: str) -> Callable[[], Any]:
+        def lesson_task(block: _ExtractionBlock) -> Callable[[], Any]:
             """Bind one per-lesson extraction call to a worker-thread task."""
 
             def run() -> tuple[list[ExtractedTopic] | None, Exception | None]:
                 try:
                     return (
                         self._extract_one_lesson(
-                            source_id,
-                            text,
+                            block.source_id,
+                            block.text,
                             subject=subject,
                             max_content_chars=content_cap,
                             max_research_terms=research_cap,
+                            page_start=block.page_start,
+                            page_end=block.page_end,
                         ),
                         None,
                     )
@@ -904,9 +1025,9 @@ class LessonExtractor:
         for chunk in chunks:
             units.append(("batch", chunk))
             tasks.append(batch_task(chunk))
-        for source_id, text in (*oversized, *separate):
-            units.append(("lesson", (source_id, text)))
-            tasks.append(lesson_task(source_id, text))
+        for block in (*oversized, *separate):
+            units.append(("lesson", block))
+            tasks.append(lesson_task(block))
 
         total_units = max(1, len(units))
         unit_done = 0
@@ -923,7 +1044,7 @@ class LessonExtractor:
             self._check_cancelled()
             kind, payload = units[index]
             if kind == "batch":
-                chunk: list[tuple[str, str]] = payload
+                chunk: list[_ExtractionBlock] = payload
                 result, error = outcome
                 batch_topics: list[ExtractedTopic] = []
                 if error is not None:
@@ -942,13 +1063,14 @@ class LessonExtractor:
                 self._check_cancelled()
                 if batch_topics:
                     extracted.extend(batch_topics)
-                    self._unsaved_source_ids.extend(source_id for source_id, _text in chunk)
+                    self._unsaved_source_ids.extend(block.source_id for block in chunk)
                 else:
-                    for source_id, text in chunk:
+                    for block in chunk:
                         self._check_cancelled()
-                        extract_lesson(source_id, text)
+                        extract_lesson(block)
             else:
-                source_id, text = payload
+                block = payload
+                source_id = block.source_id
                 _topics, error = outcome
                 if error is not None:
                     failures.append(error)
@@ -987,6 +1109,8 @@ class LessonExtractor:
                 source_id=topic.source_id,
                 subtopics=topic.subtopics,
                 excerpt=topic.excerpt,
+                learning_objectives=topic.learning_objectives,
+                prerequisites=topic.prerequisites,
             )
             for index, topic in enumerate(extracted, start=1)
         ]

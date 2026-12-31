@@ -136,7 +136,9 @@ describe("NoteProse tables", () => {
     expect(document.body.style.overflow).not.toBe("hidden");
 
     fireEvent.click(screen.getByRole("button", { name: "Expand table" }));
-    fireEvent.click(screen.getByRole("button", { name: "Close expanded table" }));
+    const close = screen.getByRole("button", { name: "Close expanded table" });
+    expect(close).toHaveAttribute("title", "Close");
+    fireEvent.click(close);
     expect(screen.queryByRole("dialog", { name: "Table" })).not.toBeInTheDocument();
   });
 

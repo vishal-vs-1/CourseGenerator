@@ -303,7 +303,7 @@ function MermaidZoomModal({
             className="btn-ghost min-h-9 !px-2 !py-1 text-xs"
             onClick={() => setZoom((value) => clampZoom(value / ZOOM_STEP))}
             aria-label="Zoom out"
-            title="Zoom out (-)"
+            title="Zoom out"
           >
             −
           </button>
@@ -318,7 +318,7 @@ function MermaidZoomModal({
             className="btn-ghost min-h-9 !px-2 !py-1 text-xs"
             onClick={() => setZoom((value) => clampZoom(value * ZOOM_STEP))}
             aria-label="Zoom in"
-            title="Zoom in (+)"
+            title="Zoom in"
           >
             +
           </button>
@@ -327,7 +327,7 @@ function MermaidZoomModal({
             className="btn-quiet min-h-9 text-xs"
             onClick={() => setZoom(1)}
             aria-label="Reset zoom"
-            title="Reset zoom (0)"
+            title="Reset zoom"
           >
             Reset
           </button>
@@ -362,7 +362,7 @@ function MermaidZoomModal({
             className="btn-ghost min-h-9 !px-2.5 !py-1 text-xs"
             onClick={onClose}
             aria-label="Close zoom view"
-            title="Close (Esc)"
+            title="Close zoom view"
           >
             Close
           </button>
@@ -379,9 +379,6 @@ function MermaidZoomModal({
           dangerouslySetInnerHTML={{ __html: svg }}
         />
       </div>
-      <p className="text-muted px-4 pb-2 text-center text-xs">
-        Ctrl/Cmd + scroll or pinch to zoom · +/- keys · double-click to toggle · Esc to close
-      </p>
     </div>,
     document.body,
   );

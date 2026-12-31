@@ -18,10 +18,11 @@ import pytest
 from course_generator.config import Settings
 from course_generator.courses.build import BuildReport, CourseBuilder
 from course_generator.domain.enums import SegmentKind, SourceKind
-from course_generator.domain.errors import BuildCancelled
+from course_generator.domain.errors import BuildCancelled, ConfigError
 from course_generator.domain.models import Locator, Note, Segment, Subtopic
 from course_generator.llm.prompts import PROMPT_VERSION
 from course_generator.llm.schemas import ContentTopicsSchema
+from course_generator.settings_store import save_stored_llm
 from course_generator.storage.db import Database
 from course_generator.storage.repos.build_runs import BuildRunRepository
 from course_generator.storage.repos.gateway_models import GatewayModelRepository
@@ -47,9 +48,11 @@ class _BlockingBuilder:
         *,
         error: BaseException | None = None,
         honor_cancel: bool = False,
+        failures: tuple[str, ...] = (),
     ) -> None:
         self.error = error
         self.honor_cancel = honor_cancel
+        self.failures = failures
         self.started = threading.Event()
         self.release = threading.Event()
 
@@ -60,7 +63,9 @@ class _BlockingBuilder:
             raise BuildCancelled("build cancelled by user")
         if self.error is not None:
             raise self.error
-        return BuildReport(topics=1, notes=1, questions=1)
+        return BuildReport(
+            topics=1, notes=1 if not self.failures else 0, questions=1, failures=self.failures
+        )
 
     def build(self, course_id: str, progress: Any = None, cancelled: Any = None) -> BuildReport:
         return self._finish(cancelled)
@@ -253,6 +258,42 @@ def test_production_callbacks_no_99_jump_after_extraction_and_real_percent_after
     assert done["percent"] == 100
 
 
+def test_completed_quiz_stage_does_not_hide_running_notes_stage(
+    tmp_path: Path, db: Database
+) -> None:
+    """Quiz 31/31 finishing must not report 'working on quiz' while notes still run."""
+    builder = _BlockingBuilder()
+    manager = _make_manager(tmp_path, db, builder)
+    course = CourseRepository(db).create("Notes still running")
+    _start_blocking(manager, builder, course.id)
+    try:
+        manager._record_build_progress(course.id, "notes", 0, 31, "Writing notes (0/31)")
+        manager._record_build_progress(course.id, "quiz", 31, 31, "Writing quiz questions (31/31)")
+        snapshot = manager.snapshot(course.id)
+        assert snapshot is not None
+        assert snapshot["current_stage"] == "notes"
+        assert snapshot["message"] == "Writing notes (0/31)"
+        states = {step["key"]: step["state"] for step in snapshot["steps"]}
+        notes_step = next(step for step in snapshot["steps"] if step["key"] == "notes")
+        quiz_step = next(step for step in snapshot["steps"] if step["key"] == "quiz")
+        assert notes_step["state"] == "running"
+        assert notes_step["done"] == 0
+        assert notes_step["total"] == 31
+        assert quiz_step["state"] == "complete"
+        assert states["quiz"] == "complete"
+
+        # Once notes advances it stays the active stage until it finishes.
+        manager._record_build_progress(course.id, "notes", 4, 31, "Writing notes (4/31)")
+        advanced = manager.snapshot(course.id)
+        assert advanced is not None
+        assert advanced["current_stage"] == "notes"
+        assert advanced["message"] == "Writing notes (4/31)"
+        assert advanced["work_done"] == 35
+    finally:
+        builder.release.set()
+        manager.wait_for_build(course.id, timeout=5)
+
+
 def test_unknown_or_zero_totals_report_indeterminate(tmp_path: Path, db: Database) -> None:
     """Missing or zero stage totals mean unknown total work, not a fake percent."""
     builder = _BlockingBuilder()
@@ -370,6 +411,26 @@ def test_request_cancel_publishes_progress_snapshot_over_events(
     assert done is not None
     assert done["status"] == "cancelled"
     assert all(step["state"] != "running" for step in done["steps"])
+
+
+def test_complete_build_message_surfaces_failed_topic_reasons(tmp_path: Path, db: Database) -> None:
+    """Per-topic failures keep status complete and show title plus cause."""
+    failure = 'notes "Bad Topic": summary contains a known placeholder artifact'
+    builder = _BlockingBuilder(failures=(failure,))
+    manager = _make_manager(tmp_path, db, builder)
+    course = CourseRepository(db).create("Failed topics")
+    _start_blocking(manager, builder, course.id)
+    try:
+        builder.release.set()
+        manager.wait_for_build(course.id, timeout=5)
+    finally:
+        manager.wait_for_build(course.id, timeout=5)
+
+    snapshot = manager.snapshot(course.id)
+    assert snapshot is not None
+    assert snapshot["status"] == "complete"
+    assert "Failed topics:" in snapshot["message"]
+    assert 'notes "Bad Topic": summary contains a known placeholder artifact' in snapshot["message"]
 
 
 def test_failed_build_marks_active_sibling_stages_failed_not_running(
@@ -522,3 +583,152 @@ def test_snapshot_reports_real_failed_and_skipped_item_counts(tmp_path: Path, db
     assert snapshot["status"] == "complete"
     assert snapshot["failed_items"] == 1
     assert snapshot["skipped_items"] == 1
+
+
+def test_review_stages_and_work_units_appear_only_when_review_enabled(
+    tmp_path: Path, db: Database
+) -> None:
+    """Review builds add review/repair steps; disabled builds keep the 5 stages."""
+    builder = _BlockingBuilder()
+    manager = _make_manager(tmp_path, db, builder)
+    course = CourseRepository(db).create("Review stages")
+    _start_blocking(manager, builder, course.id)
+    try:
+        default_steps = manager.snapshot(course.id)
+        assert default_steps is not None
+        assert [step["key"] for step in default_steps["steps"]] == [
+            "extract",
+            "merge",
+            "outline",
+            "notes",
+            "quiz",
+        ]
+    finally:
+        builder.release.set()
+        manager.wait_for_build(course.id, timeout=5)
+
+    reviewed_builder = _BlockingBuilder()
+    reviewed_manager = _make_manager(tmp_path, db, reviewed_builder)
+    assert (
+        reviewed_manager.start_build(course.id, model="test-model", review_mode="standard") is True
+    )
+    assert reviewed_builder.started.wait(timeout=3)
+    try:
+        for stage, total in (
+            ("extract", 1),
+            ("merge", 1),
+            ("outline", 1),
+            ("notes", 2),
+            ("quiz", 2),
+            ("review", 2),
+            ("repair", 1),
+        ):
+            reviewed_manager._record_build_progress(course.id, stage, 0, total, stage)
+        snapshot = reviewed_manager.snapshot(course.id)
+        assert snapshot is not None
+        assert [step["key"] for step in snapshot["steps"]] == [
+            "extract",
+            "merge",
+            "outline",
+            "notes",
+            "quiz",
+            "review",
+            "repair",
+        ]
+        labels = {step["key"]: step["label"] for step in snapshot["steps"]}
+        assert labels["review"] == "Reviewing content"
+        assert labels["repair"] == "Applying corrections"
+        # Review/repair work units participate in the overall percentage.
+        assert snapshot["work_total"] == 10
+        reviewed_manager._record_build_progress(
+            course.id, "review", 2, 2, "Reviewing content (2/2)"
+        )
+        reviewed_manager._record_build_progress(
+            course.id, "repair", 1, 1, "Applying corrections (1/1)"
+        )
+        complete_progress = reviewed_manager.snapshot(course.id)
+        assert complete_progress is not None
+        assert complete_progress["work_done"] == 3
+        assert complete_progress["percent"] == 30
+        for stage, total in (
+            ("extract", 1),
+            ("merge", 1),
+            ("outline", 1),
+            ("notes", 2),
+            ("quiz", 2),
+            ("review", 2),
+            ("repair", 1),
+        ):
+            reviewed_manager._record_build_progress(course.id, stage, total, total, stage)
+        ready = reviewed_manager.snapshot(course.id)
+        assert ready is not None
+        assert ready["work_done"] == 10
+        assert ready["percent"] == 99
+    finally:
+        reviewed_builder.release.set()
+        reviewed_manager.wait_for_build(course.id, timeout=5)
+    done = reviewed_manager.snapshot(course.id)
+    assert done is not None
+    assert done["percent"] == 100
+    assert all(step["state"] == "complete" for step in done["steps"])
+
+
+def test_regenerate_with_review_exposes_review_and_repair_steps(
+    tmp_path: Path, db: Database
+) -> None:
+    """Regenerate + review keeps only notes/quiz/review/repair stages."""
+    builder = _BlockingBuilder()
+    manager = _make_manager(tmp_path, db, builder)
+    course = CourseRepository(db).create("Regenerate review stages")
+    assert (
+        manager.start_build(
+            course.id,
+            model="test-model",
+            mode="regenerate",
+            review_mode="thorough",
+        )
+        is True
+    )
+    assert builder.started.wait(timeout=3)
+    try:
+        manager._record_build_progress(course.id, "extract", 1, 1, "ignored")
+        manager._record_build_progress(course.id, "notes", 1, 1, "Rewriting notes")
+        manager._record_build_progress(course.id, "quiz", 1, 1, "Rewriting quiz")
+        manager._record_build_progress(course.id, "review", 1, 1, "Reviewing content (1/1)")
+        manager._record_build_progress(course.id, "repair", 1, 1, "Applying corrections (1/1)")
+        snapshot = manager.snapshot(course.id)
+        assert snapshot is not None
+        assert [step["key"] for step in snapshot["steps"]] == [
+            "notes",
+            "quiz",
+            "review",
+            "repair",
+        ]
+        labels = {step["key"]: step["label"] for step in snapshot["steps"]}
+        assert labels["notes"] == "Rewriting notes"
+        assert labels["quiz"] == "Rewriting quiz"
+        assert labels["review"] == "Reviewing content"
+        assert labels["repair"] == "Applying corrections"
+    finally:
+        builder.release.set()
+        manager.wait_for_build(course.id, timeout=5)
+
+
+def test_stored_review_mode_applies_when_request_omits_it_and_invalid_is_rejected(
+    tmp_path: Path, db: Database
+) -> None:
+    """Stored review mode enables review; explicit invalid modes fail before start."""
+    builder = _BlockingBuilder()
+    manager = _make_manager(tmp_path, db, builder)
+    course = CourseRepository(db).create("Stored review mode")
+    with pytest.raises(ConfigError):
+        manager.start_build(course.id, model="test-model", review_mode="extreme")
+    save_stored_llm(tmp_path, None, None, review_mode="standard")
+    _start_blocking(manager, builder, course.id)
+    try:
+        snapshot = manager.snapshot(course.id)
+        assert snapshot is not None
+        assert [step["key"] for step in snapshot["steps"]][-2:] == ["review", "repair"]
+    finally:
+        builder.release.set()
+        manager.wait_for_build(course.id, timeout=5)

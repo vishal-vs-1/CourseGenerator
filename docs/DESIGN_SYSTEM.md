@@ -14,8 +14,10 @@ in [`LLD.md`](LLD.md), and engineering rules in [`AGENTS.md`](../AGENTS.md).
 | Framer Motion primitives and easing constants | `webui/src/components/motion.tsx` |
 | Reusable presentational primitives | `webui/src/components/ui.tsx` |
 | Anchored menu placement | `webui/src/hooks/useViewportPlacement.ts`, `Select.tsx`, `ModelCombobox.tsx` |
+| Responsive/mobile behavior | `webui/src/hooks/useMediaQuery.ts`, `mobileContract.test.ts`, `components/mobileSheets.test.tsx`, `index.css` |
 | Dark Glass pointer flow | `webui/src/hooks/glassPointer.ts`, `webui/src/index.css` |
 | Reader note proximity glow | `webui/src/components/course/noteProximity.ts`, `webui/src/index.css` |
+| Structured diagram viewer geometry/rendering | `webui/src/components/StructuredDiagram.tsx`, `structuredDiagramModel.ts`, `structuredDiagramLayout.ts`, `structuredDiagramTrace.ts`, `webui/src/index.css` |
 | Contrast/style contracts | `webui/src/theme.test.ts` |
 
 Everything visual is CSS-first (Tailwind v4 `@theme` plus `@layer components`);
@@ -36,6 +38,11 @@ shared token remains the baseline.
 - **Themes are switches, not forks:** Light / Dark / System keep original solid
   surfaces; **Dark Glass** toggles transparent glass styling through
   `html[data-glass="true"]`.
+- **Studio and hosted share one learner UI:** the hosted SPA reuses the studio's
+  shared components, tokens, responsive rules, toast/selection/highlight/sticky
+  decisions, and mobile bottom-sheet behavior; hosted only removes studio-only
+  generation/materials/sources/curation features and adds auth/admin screens.
+  It is a feature-light variant, not a visual fork.
 
 ## 3. Themes and color tokens
 
@@ -51,10 +58,23 @@ shared token remains the baseline.
   startup and follows OS `prefers-color-scheme` while in System mode.
 - Settings → Appearance offers **System / Light / Dark / Dark Glass**.
 - Reader width: `cg-reader-width` (`normal`/`wide`) + `html[data-reader-width]`.
-  Reduce motion: `cg-reduce-motion` + `html[data-reduce-motion]`. Reader text
-  prefs: `cg-reader-prefs` JSON `{ size: "sm" | "md" | "lg", font: "sans" | "serif" }`.
+  Reader text prefs: `cg-reader-prefs` JSON `{ size: "sm" | "md" | "lg", font: "sans" | "serif" }`.
+  Motion has no in-app preference or stored key; it follows OS
+  `prefers-reduced-motion` only.
+- Saved text highlights use `--highlight-yellow` / `--highlight-green` /
+  `--highlight-blue` / `--highlight-pink` / `--highlight-purple` translucent
+  fills (light and dark tuned) painted via CSS Custom Highlight
+  `::highlight(note-highlight-<color>)`; DOM text stays untouched.
+- Sticky notes are visually separate from highlight colors: the marker is a bare
+  StickyNote glyph with no surrounding square/background — black outline
+  (`--ink`) in light mode with transparent fill, and yellow/amber fill
+  (`--amber-ink`) with warm-white outline (`--ink`) in dark mode
+  (`sticky-note-marker` + child `svg` fill rules) — while the expanded editor uses
+  subtle amber accents (`border-amberline`, amber icon chip); it adds no color
+  highlight to the quoted text.
 - Contrast is enforced by `theme.test.ts`: text/semantic inks ≥ 4.5:1 on
-  canvas/surface/surface-2, and button text ≥ 4.5:1 on accent fills.
+  canvas/surface/surface-2, button text ≥ 4.5:1 on accent fills, and every
+  paired `--diagram-*` ink/surface combination ≥ 4.5:1.
 
 ### 3.2 Surface and ink tokens
 
@@ -113,6 +133,82 @@ active accent selection. Code syntax colors stay fixed in both themes (keyword
 `#c4b5fd`, string `#86efac`, comment `#94a3b8` italic, number `#fdba74`,
 title `#7dd3fc`, type `#fde68a`).
 
+### 3.4 Diagram tokens (HTML/CSS visuals and standalone export)
+
+Opaque paired tokens for sandboxed visual fragments; replicated in
+`render/diagram.py` and `webui/src/components/diagramVisual.ts`. Pair each
+surface with its own ink/line token; `--diagram-accent-ink` is reserved for
+text/icons on `--diagram-accent` fills (never use `--accent-ink` on accent
+fills). All values are six-digit hex so iframe/export fallbacks stay opaque.
+
+| Token | Light | Dark |
+|---|---|---|
+| `--diagram-surface` / `-surface-2` | `#ffffff` / `#f0f2f5` | `#1c1c1c` / `#252525` |
+| `--diagram-ink` / `-ink-2` | `#171a20` / `#2b303a` | `#f4f2ee` / `#b8b5af` |
+| `--diagram-muted` / `-line` | `#586170` / `#cdd2da` | `#969696` / `#4a4a4a` |
+| `--diagram-accent` / `-accent-ink` | `#285ab5` / `#ffffff` | `#f4ba65` / `#121212` |
+| `--diagram-emphasis-surface/-ink/-line` | `#eaf0fb` / `#1f4692` / `#c5d6f2` | `#2a2f36` / `#92b7f5` / `#4b5a6e` |
+| `--diagram-warning-surface/-ink/-line` | `#fdf5e8` / `#7a4a08` / `#eed8b0` | `#362f25` / `#f4ba65` / `#6b5524` |
+| `--diagram-failure-surface/-ink/-line` | `#fdf0f0` / `#b22d2d` / `#f1cccc` | `#352828` / `#f08080` / `#7a3a3a` |
+| `--diagram-success-surface/-ink/-line` | `#edf7f1` / `#18754a` / `#c9e4d5` | `#25322c` / `#67d6a0` / `#2e5e43` |
+
+Shared low-specificity helper classes live in the iframe/export diagram base
+stylesheet: `.diagram-node` plus `--emphasis`/`--warning`/`--failure`/`--success`
+modifiers, `.diagram-connector`, `.diagram-label`, `.diagram-muted`,
+`.diagram-caption`. SVG defaults: `svg { max-width:100%; height:auto }` and
+`svg text:not([fill]) { fill: currentColor }` so older inline SVGs pick up the
+active ink token; generated visuals must also apply paired tokens to SVG text,
+fills, strokes, and markers.
+
+Structured diagrams (`StructuredDiagram.tsx`/`structuredDiagramModel.ts`,
+`structuredDiagramLayout.ts`/`structuredDiagramTrace.ts` and the mirrored
+`render/structured_diagram.py`) support four validated kinds — `flow`,
+`sequence`, `step_trace`, and `ring` — and use only these opaque paired tokens.
+All kinds render inside `.structured-diagram-visual` with a responsive
+`.structured-diagram-scroll` wrapper (readable SVG minimum widths with contained
+horizontal scrolling on narrow/mobile viewports) and keep accessible
+`role="img"`/`aria-label`/`<title>` text derived from the same data.
+
+- **Flow**: connected inline SVG (`.structured-flow-svg`) with deterministic
+  layered layout (`structuredDiagramLayout.ts` mirrors the server layout),
+  rounded node cards (`.structured-flow-node-box`), wrapped labels/descriptions,
+  optional group frames (`.structured-group-box`/label), directed edges as paths
+  with arrow markers (`marker-end`), and pill-backed edge labels. Node fill/ink/
+  line default to `--diagram-surface-2`/`--diagram-ink`/`--diagram-line`;
+  connectors/markers use `--diagram-accent`.
+- **Sequence**: inline SVG (`.structured-sequence-svg`) with participant headers,
+  dashed lifelines, numbered message arrows in order, dashed `response` arrows,
+  wrapped labels, and arrow markers colored by semantic tone.
+- **Step trace**: timeline with initial/final state cards, per-event rows showing
+  the previous state → new state, a bounded state dot meter and delta arrow when
+  numeric state text parses, and an outcome badge whose tone is inferred from
+  success/failure wording.
+- **Ring**: interactive inline SVG plus legend using the **original** server/key
+  labels where they fit (and original labels/ids in the legend), direction arcs
+  for clockwise/counterclockwise, selectable keys (click or Enter/Space with
+  visible focus; first key selected by default) highlighting the owner server
+  and ownership arc, unavailable server styled with dashed
+  `--diagram-failure-surface/-line/-ink` + slash/"unavailable" annotation,
+  before/after ownership annotations when a key moves off an unavailable server,
+  and radial label offsets when marker angles are close.
+
+Semantic tones use `.tone-active` (`--diagram-emphasis-*`/accent),
+`.tone-success` (`--diagram-success-*`), `.tone-failure`
+(`--diagram-failure-*`), `.tone-warning` (`--diagram-warning-*`), and
+`.tone-alternative`/`.tone-inactive` (muted neutral, dashed for inactive);
+normal nodes/messages stay neutral. Ring available servers use
+`--diagram-emphasis-*`, key markers use `--diagram-accent`/`--diagram-accent-ink`,
+and tracks/labels use `--diagram-line`/`--diagram-muted`. Flow/sequence/trace/
+ring CSS lives in the structured-diagram section of `index.css` and in the shared
+`DIAGRAM_BASE_CSS` (`render/diagram.py`) for standalone exports, so light, dark,
+and Dark Glass themes all resolve through the same tokens.
+
+The component wrapper mirrors `.note-visual` figure chrome (`rounded-xl border
+bg-surface`) and uses the shared caption style; structured data is preferred
+over legacy visual HTML, with custom `HtmlVisual` (sandboxed iframe with paired
+tokens) as the fallback for concepts structured kinds cannot express, and legacy
+Mermaid for old notes.
+
 ### 3.4 Course identity colors
 
 Course icons/palettes use `coverSolidFor(title, cover_color)` / `coverPaletteFor`
@@ -164,8 +260,10 @@ Note prose: color `--ink-2`, line-height `1.75`, paragraph margin `0.9em 0`,
 inline code `0.86em` mono with surface-2 pill, blockquote accent-line left
 border, callout radius `.75rem` with `3px` left tint, KaTeX `1.08em`. Heading
 sizes in `.note-prose`: h1 `1.4em`, h2 `1.25em`, h3 `1.125em`, h4 `1.02em`,
-h5/h6 `0.95em`. NoteBody section headings are `1.25em`; summary is
-`1.0625em` with `accent` left border.
+h5/h6 `0.95em`. NoteBody section headings are `1.25em`; each new-format section
+adds a muted `.eyebrow` subtopic label at `0.6875em` with `mb-1.5` above its
+heading; summary is `1.0625em` with `accent` left border and is rendered first
+even though the model writes it last.
 
 ## 5. Shape, elevation, and layout conventions
 
@@ -205,12 +303,24 @@ modal headers `px-5 py-4 sm:px-6`; buttons `px-4 py-2.5`; compact buttons
 - Z-index ladder: sticky reader quick bar `z-20`; dropdowns `z-30` (course header
   `z-40`); `.app-header` `z-40`; build dock `z-50`; InfoHint tooltip `z-50`;
   SlideOver `z-[60]`; AnimatedModal `z-[65]`; Curation/Ask drawers + toasts
-  `z-[70]`; CommandPalette `z-[80]`; ModelCombobox inline `80`; Select inline
-  `100`; Mermaid lightbox `z-80`.
+  `z-[70]`; sticky-note marker `z-[75]`; SelectionPopover `z-[80]`;
+  CommandPalette `z-[80]`; ModelCombobox inline `80`; sticky-note editor
+  `z-[85]`; sticky-note quote tooltip `z-[90]`; Select inline `100`; Mermaid
+  lightbox `z-80`.
 - Coarse pointers: `@media (pointer: coarse)` enforces `min-height: 2.5rem`
   (40px) on buttons/tabs/menus/options/`.touch-target` (quiz pagination dots
   excluded via aria-label prefix). Touch targets use `.touch-target`
   (`touch-action: manipulation`).
+- Mobile shell (`viewport-fit=cover`): safe-area helpers `.pb-safe`/`.pt-safe`/
+  `.px-safe`/`.bottom-safe`; sticky app header adds
+  `pt-[env(safe-area-inset-top)]`; main content uses
+  `pb-[max(2rem,env(safe-area-inset-bottom))]`; sheets/drawers/composers use
+  `max(...)` bottom insets. Below `sm`, dialogs and the table-expand modal
+  become full-width bottom sheets capped at `85dvh` with `rounded-t-2xl`;
+  `useMediaQuery("(max-width: 639px)")` switches AskDrawer to a vertical
+  bottom-sheet transition. Mobile form controls (`<=639px`) render at `16px`
+  to prevent iOS focus zoom; horizontal action/tab strips use `.no-scrollbar`
+  overflow scrolling with safe-area-aware modal footers.
 
 ## 6. Motion system
 
@@ -266,7 +376,7 @@ modal headers `px-5 py-4 sm:px-6`; buttons `px-4 py-2.5`; compact buttons
 | `StaggerGrid` | `motion.div`; `staggerDelay=0.035`, `delayChildren 0.02` | children stagger | — | `initial=false`, stagger/delay `0` |
 | `StaggerItem` | `y: 6→0`, opacity `0→1` | `0.24s EASE_OUT_EXPO` | — | static opacity `1` |
 | `SlideOver` | portal; overlay `z-[60]`; backdrop `bg-black/35 backdrop-blur-[2px]`; panel `bg-surface shadow-pop` | right `x:104%→0` or bottom `y:104%→0`, panel `0.2s EASE_OUT_EXPO`; backdrop `0.15s` | reverse | panel `initial=false`, duration `0`; exit opacity |
-| `AnimatedModal` | portal; overlay `z-[65]`; backdrop `bg-black/40 backdrop-blur-[2px]`; dialog `bg-surface w-fit shadow-pop` | opacity `0→1`, `scale .96→1` via `panelTransition`; backdrop `0.15s` | reverse | `initial=false`, exit fade duration `0` |
+| `AnimatedModal` | portal; overlay `z-[65]`; backdrop `bg-black/40 backdrop-blur-[2px]`; dialog `bg-surface w-fit shadow-pop`; below `sm` full-width bottom sheet (`items-end`, `max-sm:!w-[100%] max-sm:!max-h-[85dvh] max-sm:!rounded-t-2xl`); optional `ariaRole="dialog"` default or `"alertdialog"` for destructive confirms | opacity `0→1`, `scale .96→1` via `panelTransition`; backdrop `0.15s` | reverse | `initial=false`, exit fade duration `0` |
 | `DropdownPanel` | `AnimatePresence`; `placement: "bottom" | "top"`; opacity + y + clipPath; removes roles while exiting | enter `0.3s EASE_OUT_SOFT`: bottom `y -12`, clip `inset(0 0 100% 0)`; top `y +10`, clip `inset(100% 0 0 0)` → open `y 0`, clip `inset(0 0 0% 0)` | `0.22s EASE_IN_FAST` reverse | `initial=false`, duration `0`, exit opacity |
 | `Collapse` | `overflow-hidden` height auto | `0.24s EASE_OUT_EXPO` height `0→auto`, opacity `0→1` | `0.15s EASE_OUT_EXPO` height `auto→0`, opacity `0` | duration `0` |
 | `CountUp` | rAF number counter, `aria-hidden` rolling + sr-only final | default `600ms`, quartic ease-out `1-(1-p)^4` | — | instant snap |
@@ -283,13 +393,15 @@ dropping focus. `Select` and `ModelCombobox` also measure before setting
 
 ### 6.5 Reduced motion
 
-Three layers protect accessibility:
+Two layers protect accessibility:
 
-1. Framer `<MotionConfig reducedMotion={reduceMotion ? "always" : "user"}>` in
-   `App.tsx`; primitives also branch on `useReducedMotion()`.
-2. In-app preference `html[data-reduce-motion="true"]` and OS
-   `@media (prefers-reduced-motion: reduce)` mirror the same rules in `index.css`.
-3. CSS: all transitions/animations collapse to `0.01ms`, iteration count `1`;
+1. Framer `<MotionConfig reducedMotion="user">` in `App.tsx`; primitives also
+   branch on `useReducedMotion()`.
+2. CSS: OS `@media (prefers-reduced-motion: reduce)` mirrors the same rules in
+   `index.css`. There is no in-app toggle, stored key, or data-attribute
+   override.
+
+The CSS rules: all transitions/animations collapse to `0.01ms`, iteration count `1`;
    named animations are set to `none`; hover/press transforms removed; `.skeleton`
    becomes static; `.tooltip::after` pinned; confetti hidden; `.sources-chevron`
    loses its transition.
@@ -309,7 +421,7 @@ Three layers protect accessibility:
 | `.btn-danger-ghost` | `rounded-lg px-3 py-1.5 text-xs font-semibold`, transparent, line border, ink-0 | hover rose-line/rose-ink/rose-bg |
 | `.btn-danger` | `rounded-lg px-4 py-2.5 text-sm font-semibold`, danger bg/contrast; disabled same as primary | hover danger-hover |
 | `.chip` | pill, border line, surface-2, ink-0, `px-2.5 py-0.5 text-xs font-medium` | combine with `.tint-*` |
-| `.kbd` | mono 10px, min-w-5, border line, surface bg, ink-0, bottom `0 1px 0 line` | — |
+| `.kbd` | mono 10px, min-w-5, border line, surface bg, ink-0, bottom `0 1px 0 line`; only rendered inside `ShortcutHelp` reference | - |
 | `.progress-fill` | width transition | `300ms var(--ease-out)` |
 | `.tooltip` | `::after` tooltip: `0.3rem 0.5rem` padding, radius `.375rem`, surface-elevated, ink-2, `shadow-panel`, 11px/500 | opacity/transform `120ms ease` |
 | `.touch-target` | `touch-action: manipulation` | coarse pointers 40px min-height |
@@ -332,8 +444,8 @@ armed, and shows a spinner during async confirmation.
 | `EmptyState` | dashed `rounded-xl border-line bg-surface px-8 py-12 text-center`; title `text-base font-semibold`; hint `max-w-md text-sm muted`; action row gap-2 | none |
 | `ProgressBar` | track `h-1.5 rounded-full bg-track`; fill `bg-accent`; ARIA progressbar 0..100 | width `300ms` |
 | `MetricProgress` | labelled 12px header + value; bar `h-1.5`; reading/coverage fill `bg-accent`, accuracy/mastery `bg-greenink` | width `300ms` |
-| `InfoHint` | trigger `h-5 w-5 rounded-full`; tooltip `w-56 rounded-lg border bg-surface p-2.5 text-xs shadow-lg z-50`; hover/focus + click pin, outside/Escape dismiss | none |
-| `SettingRow` | `border-b py-3` last border none; label `text-sm font-medium`, hint `text-xs muted`; control right `shrink-0` | none |
+| `InfoHint` | trigger `h-5 w-5 rounded-full`; tooltip `w-56 max-w-[calc(100vw-1rem)] rounded-lg border bg-surface p-2.5 text-xs shadow-lg z-50`; hover/focus + click pin, outside/Escape dismiss | none |
+| `SettingRow` | `border-b py-3` last border none; label container `min-w-0 flex-1 basis-48`, `text-sm font-medium`, optional `info` `InfoHint` icon beside label (section-level info preferred); control right `flex max-w-full min-w-0 flex-wrap ... sm:shrink-0 sm:flex-nowrap` | none |
 | `CheckboxRow` | native `h-4 w-4 accent-accent`; label `text-sm`, description `text-xs muted` | `check-pop 160ms`, press `.9` |
 | `ConfirmButton` | arm/confirm/cancel flow; default `btn-danger-ghost`, armed rose tint | Spinner + press |
 | `CollapsibleSection` | trigger `hover:bg-hover rounded-lg px-1 py-1.5`, chevron `h-4 w-4`, title `text-sm font-medium`, muted summary; body via `Collapse` | height `0.24s/0.15s` |
@@ -370,42 +482,54 @@ armed, and shows a spinner during async confirmation.
   when `spaceBelow < 230 && spaceAbove > spaceBelow`; max height
   `max(140, chosen space)`; list max height `max(96, available-64)`; z-index `80`.
 - Search input `.input !py-1.5 text-xs`; filter matches ID + label lowercase;
-  clear row; empty message; option buttons `rounded-md px-2.5 py-2 text-xs`,
-  active `bg-hover`, selected `text-accentink font-semibold`, model IDs mono
-  truncated. ArrowUp/Down, Enter, Escape; query/active reset on open; focus
-  search next tick; outside mousedown closes; resize/scroll reposition.
+  the empty placeholder row renders only when no value is set (a selected value
+  shows a bottom `Clear selection` row instead); the selected option is
+  highlighted and is the initial active option; empty message; option buttons
+  `rounded-md px-2.5 py-2 text-xs` active `bg-hover`, selected
+  `text-accentink font-semibold`, model IDs mono truncated. ArrowUp/Down,
+  Enter, Escape; query/active reset on open; focus search next tick; outside
+  mousedown closes; resize/scroll reposition. Studio and hosted use the same
+  selection/clear behavior.
 - Measures before opening (`updateMenuPosition`) and inherits `DropdownPanel`
   upward/downward unfold.
 
 ### 9.3 `CommandPalette`
 
-- Overlay `fixed inset-0 z-[80] bg-black/45 p-4 pt-[10vh] backdrop-blur-sm
-  sm:pt-[12vh]`; fade `0.15s`.
-- Panel `.panel max-h-[min(34rem,calc(100vh-6rem))] w-full max-w-xl flex-col
-  overflow-hidden`; enter `opacity 0, scale .97, y -4` → `1,1,0` `0.24s expo`.
+- Overlay `fixed inset-0 z-[80] bg-black/45 p-2 pt-[max(0.75rem,env(safe-area-inset-top))]
+  backdrop-blur-sm sm:p-4 sm:pt-[10vh]`; fade `0.15s`.
+- Panel `.panel max-h-[calc(100dvh-1.5rem)] w-full max-w-xl flex-col
+  overflow-hidden sm:max-h-[min(34rem,calc(100dvh-6rem))]`; enter
+  `opacity 0, scale .97, y -4` → `1,1,0` `0.24s expo`.
 - Header `border-b px-3.5 py-3`, search icon `h-4 w-4 muted`, input `text-sm`
-  transparent, loading Spinner, clear X, `kbd Esc` hidden below sm.
+  transparent, loading Spinner, 32px clear X, and a mobile-only 32px Close
+  button (`sm:hidden`); no inline `Esc` keycap.
 - States: loading `role=status`; error `tint-rose` with underline Retry; no
   matches status; grouped listbox rows `rounded-lg px-2.5 py-2`, selected
   `bg-accentsoft text-accentink`, idle `hover:bg-hover text-ink`; icon tile
   `h-7 w-7 rounded-md border`, selected accentline/surface/accentink else
   line/surface2/muted; FTS `<mark>` `bg-amberbg text-amberink`.
-- Footer `border-t bg-surface2/60 px-3.5 py-2 text-xs` with `.kbd` hints.
-- Keyboard: Ctrl/Cmd+K toggles; Arrow wrap; Enter run; Tab trap; 200ms debounce;
-  direct non-ref-counted body scroll lock.
+- No footer or inline shortcut hint strip; the scrollable list owns the
+  remaining height. Shortcut reference lives in `ShortcutHelp` via the header
+  help button.
+- Keyboard: Ctrl/Cmd+K toggles; Arrow wrap; Enter run; Escape close; Tab trap;
+  200ms debounce; direct non-ref-counted body scroll lock.
 
 ### 9.4 `ToastProvider`
 
-- Viewport: `fixed top-4 right-4 z-[70] w-[min(24rem,calc(100vw-2rem))] gap-2`;
-  max 3 toasts; defaults duration `4000ms` info, `6000ms` with action, `7000ms`
-  error, `<=0` persistent.
+- Viewport: mobile `fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))]
+  z-[70] flex-col gap-2`; desktop `sm:inset-x-auto sm:top-4 sm:right-4
+  sm:w-[min(24rem,calc(100vw-2rem))]`; max 3 toasts; defaults duration `1000ms`
+  for plain success/info confirmations, `2000ms` with an action or error,
+  `<=0` persistent.
 - Card `.panel px-3.5 py-3 text-sm shadow-lg` + tone border
-  (`greenline`/`roseline`/`line`), dot `h-1.5 w-1.5`, message `text-xs`, action
-  `text-accentink`, dismiss `✕`; bottom countdown bar `h-0.5` (`bg-greenink` /
-  `bg-roseink` / `bg-accentink`).
+  (`greenline`/`roseline`/`line`), dot `h-1.5 w-1.5`, message `text-xs`, optional
+  action `text-accentink`; no close/dismiss button (toasts disappear on their
+  own); bottom countdown bar `h-0.5` (`bg-greenink` / `bg-roseink` /
+  `bg-accentink`).
 - Motion: initial `{ opacity: 0, x: 24, scale: .98 }` → `1,0,1`, `0.24s expo`;
   exit reverse `0.15s expo`; `layout="position"`; reduced instant + no bar.
-  Hover/focus pauses timer/countdown via rAF scaleX.
+  Only actionable toasts pause timer/countdown on hover/focus; plain/error
+  toasts keep counting down regardless of pointer position.
 
 ### 9.5 `AnimatedDetails`
 
@@ -423,12 +547,16 @@ armed, and shows a spinner during async confirmation.
   `clip inset(100% 0 0 0)`); both settle to `clip inset(0 0 0% 0)`.
   Inner surface keyed by `placement` so first measurement flip animates
   correctly from the measured edge; exit reverses with `EASE_IN_FAST 0.22s`.
-- `useViewportPlacement`: gap `8px`; `needed = min(panel.scrollHeight || 320, vh-16)`;
-  chooses down when `spaceBelow >= needed || spaceBelow >= spaceAbove`, else up;
-  measures on open and window resize. Used by `CourseMenu` (`w-64`, max-height
-  `min(34rem, calc(100vh - 5rem))`).
-- Menu surfaces generally use `border-line bg-surface` or `.panel`, radius
-  `rounded-lg`, `shadow-xl`/`shadow-pop`, `p-1`/`p-1.5`, item rows
+- `useViewportPlacement`: gap/margin `8px`; returns `{placement, maxHeight}`.
+  A side is chosen only when it fully fits (`panel.scrollHeight <= side
+  space`); if neither fits, the side with more room (ties keep the preferred
+  side) wins and `maxHeight` caps the panel so it scrolls internally instead of
+  overflowing the viewport. Measures on open, resize, captured scroll,
+  `ResizeObserver`, and a sub-view content key. Used by `CourseMenu`
+  (`w-[min(16rem,calc(100vw-1rem))]`, `maxHeight: min(available, 34rem)`).
+- Menu surfaces use opaque `border-line bg-surface` (never the Dark Glass
+  `.panel` / `.liquid-glass` translucent styling), radius `rounded-lg`/`xl`,
+  `shadow-xl`/`shadow-pop`, `p-1`/`p-1.5`, item rows
   `rounded-md`/`rounded-lg px-2.5 py-1.5–2 text-xs`.
 
 ## 10. Build feedback components
@@ -468,6 +596,12 @@ armed, and shows a spinner during async confirmation.
 - Footer links `View details` accentink, Settings on failure, dismiss `✕`;
   `AnimatePresence initial={false} mode="popLayout"` + `layout="position"`.
 
+- Complete build/regenerate messages may append `Failed topics: <stage> "<title>":
+  <reason>...` (first 5 then `(+N more)`) when per-topic generation failed; the
+  existing wrap-safe message paragraph (`text-xs leading-relaxed break-words`)
+  renders it and the timing row/dock still shows the failed count. No new
+  component, layout, or token is introduced.
+
 ## 11. Library and dashboard components
 
 ### 11.1 `CourseCard`
@@ -484,46 +618,64 @@ armed, and shows a spinner during async confirmation.
 - Attention chips `chip !px-2 !py-0 text-xs`: Processing neutral with spinning
   `LoaderCircle`, `N failed` rose, `Unfinished quiz` amber.
 - Bottom progress block is pinned after `min-h-3 flex-1` spacer: `No topics yet`
-  muted xs; `Ready to start` `text-ink2 text-xs font-medium`; otherwise
-  `ProgressBar` + `N of M topics read` muted xs.
-- Footer `border-t pt-3`: `Start`/`Continue` `.btn-primary !h-8 flex-1 text-xs`;
-  `Practice` `.btn-ghost !h-8 !px-3 text-xs`.
+  muted xs; `Ready to start` `text-ink2 text-xs font-medium` only for untouched
+  courses (`topic_count > 0` with no status/read/draft/quiz/last-studied
+  activity); otherwise `ProgressBar` + `N of M topics read` muted xs (started
+  zero-read courses show `0 of M topics read`).
+- Footer `border-t pt-3`: `Start` for untouched courses / `Continue` for any
+  started course `.btn-primary !h-8 flex-1 text-xs`; `Practice`
+  `.btn-ghost !h-8 !px-3 text-xs`.
 
 ### 11.2 `ContinueCard`
 
 - Root `.panel liquid-glass overflow-hidden` with active slide cover tint;
   header `border-b px-4 py-2.5`, title `text-sm font-semibold`, counter
-  `text-xs tabular-nums`, prev/next square buttons `h-7 w-7 rounded-md border`.
-- Slider track `transition-transform duration-300 ease-out`; slide grid
-  `auto minmax(0,1fr) [auto]` with `px-4 py-3 gap-x-3 gap-y-2`; icon `h-8 w-8
-  rounded-lg`; title `text-sm font-semibold`; subtitle `text-xs muted`;
-  CTA reading `.btn-primary`/quiz `.btn-ghost`, `!h-8 text-xs`.
-- Dots `h-1.5 w-1.5 rounded-full`, active `bg-accent`, idle `bg-line
-  hover:bg-muted`. Inactive slides `aria-hidden` + `inert`.
+  `text-xs tabular-nums`, prev/next square buttons `h-10 w-10 rounded-md border
+  sm:h-7 sm:w-7`.
+- Slider track `touch-pan-y overflow-hidden transition-transform duration-300
+  ease-out` with horizontal touch swipe navigation (threshold `40px`, ignored
+  when mostly vertical); slide grid `auto minmax(0,1fr) [auto]` with
+  `px-4 py-3 gap-x-3 gap-y-2`; icon `h-8 w-8 rounded-lg`; title
+  `text-sm font-semibold`; subtitle `text-xs muted`; CTA reading
+  `.btn-primary`/quiz `.btn-ghost`, `!h-8 text-xs`.
+- Dots are 40px hit-area buttons on mobile (`h-10 w-10`, `sm:h-6 sm:w-6`)
+  containing an `h-1.5 w-1.5 rounded-full` dot (active `bg-accent`, idle
+  `bg-line hover:bg-muted`). Inactive slides `aria-hidden` + `inert`.
 
 ### 11.3 `CompactCourseRow` and library toolbar
 
 - Row `.panel panel-hover course-card flex flex-wrap items-center gap-x-3
   px-3.5 py-2.5`; icon `h-8 w-8 rounded-lg`; title `text-sm font-semibold`;
-  meta/read label `text-xs muted`; inline progress `w-28 hidden sm:block`;
-  actions `!h-8 text-xs`; failure 3px rose left border.
+  meta/read label `text-xs muted` (same activity-aware Ready to start vs
+  `N of M topics read` wording as cards); inline progress `w-28 hidden sm:block`
+  shown once started; actions `!h-8 text-xs`; failure 3px rose left border.
 - Toolbar tabs `rounded-lg px-2.5 py-1.5 text-xs font-medium`, active
-  `bg-accentsoft text-accentink`, idle muted hover; folder chips pill with
-  active `.tint-indigo`; search `.input !h-9 !pl-9` with `Search h-4 w-4`;
-  view toggle track `bg-surface2 border rounded-lg p-0.5`, active button
-  `bg-surface shadow-sm text-ink`; refresh `btn-ghost !h-9 !w-9 !p-0`.
+  `bg-accentsoft text-accentink`, idle muted hover; tab/folder rows use
+  `.no-scrollbar` horizontal overflow below `sm` and wrap from `sm`; tabs are
+  All courses / In progress / Completed plus Processing/Failed only while
+  relevant (no Archived tab); **In progress = `status != complete` and
+  `librarySignals.courseHasStarted(course)`** in both apps (same decision as
+  cards/rows); folder chips pill with active `.tint-indigo`; search `.input !h-9 !pl-9`
+  with `Search h-4 w-4`; view toggle track `bg-surface2 border rounded-lg p-0.5`,
+  active button `bg-surface shadow-sm text-ink`; refresh `btn-ghost !h-9 !w-9 !p-0`.
 
 ### 11.4 `CourseMenu`, `CreateCourseModal`
 
-- `CourseMenu`: trigger `btn-ghost h-8 w-8`; panel `.panel absolute right-0
-  z-30 w-64 p-1.5 shadow-pop`, placement classes `top-full mt-1.5
-  origin-top-right` / `bottom-full mb-1.5 origin-bottom-right`, max-height
-  `min(34rem, calc(100vh - 5rem))` scroll; items `rounded-lg px-2.5 py-2
-  text-xs font-medium`; subviews inline forms/confirms; cover swatches `h-5
-  w-5 rounded-full border`, selected `border-accent ring-2 ring-accent
-  ring-offset-1`, hover `scale-110`; delete rose hover.
-- `CreateCourseModal`: `AnimatedModal` → `.panel max-h-[min(92vh,52rem)]
-  max-w-2xl overflow-hidden`; header `border-b px-5 py-4 sm:px-6` title
+- `CourseMenu`: trigger `btn-ghost touch-target !h-10 !w-10 !p-0 sm:!h-8
+  sm:!w-8`; opaque panel `border-line
+  bg-surface absolute right-0 z-30 w-[min(16rem,calc(100vw-1rem))]
+  rounded-xl border p-1.5 shadow-pop`, placement classes `top-full mt-2
+  origin-top-right` / `bottom-full mb-2 origin-bottom-right`, max-height capped
+  to viewport space (`min(available, 34rem)`) with internal scroll; items
+  `rounded-lg px-2.5 py-2 text-xs font-medium`; menu actions are Flashcards,
+  JSON backup export, Favorite/Unfavorite, Pin/Unpin, Rename, Move to folder,
+  cover-color swatches, and Delete (no Archive/Unarchive action); rename/move-folder
+  subviews stay inline forms; Delete opens an opaque `AnimatedModal` `alertdialog`
+  (`w-[min(calc(100vw-2rem),26rem)] rounded-2xl border p-5 sm:p-6`, rose icon
+  badge, Cancel `.btn-ghost` focused first, destructive `.btn-danger` confirm,
+  disabled while deleting); cover swatches `h-5 w-5 rounded-full border`,
+  selected `border-accent ring-2 ring-accent ring-offset-1`, hover `scale-110`.
+- `CreateCourseModal`: `AnimatedModal` class `.panel flex max-h-[min(92vh,52rem)] !w-[min(94vw,42rem)] flex-col overflow-hidden` (fixed responsive width so uploads never resize it); header `border-b px-5 py-4 sm:px-6` title
   `text-xl font-semibold tracking-tight`; scroll body `space-y-5 px-5 py-4`;
   type tabs `grid-cols-3 sm:grid-cols-6`, material rows `border-line bg-surface
   rounded-lg border px-3 py-2`, status colors neutral/accent/green/rose;
@@ -536,10 +688,14 @@ armed, and shows a spinner during async confirmation.
 
 ### 12.1 `CourseHeader`, tabs, and sidebar
 
-- Header breadcrumb `text-muted text-sm`; monogram `h-7 w-7 rounded-md
-  text-[10px]`; title `text-xl sm:text-2xl font-semibold tracking-tight`;
-  actions button `btn-ghost !h-8 !w-8 !p-0`; menu panel `bg-surface border-line
-  rounded-lg p-1 w-52 shadow-xl`.
+- Header breadcrumb `text-muted text-sm` with `touch-target` Library link,
+  container `gap-2 sm:gap-3`; monogram `h-7 w-7 rounded-md text-[10px]`; title
+  `text-lg sm:text-2xl font-semibold tracking-tight`; actions button
+  `btn-ghost touch-target !h-10 !w-10 !p-0 sm:!h-8 sm:!w-8`; menu panel
+  `bg-surface border-line rounded-lg p-1 w-[min(13rem,calc(100vw-1rem))]
+  max-w-[calc(100vw-1rem)] shadow-xl`; studio menu actions Edit course, Generation settings,
+  Edit content, Coverage, Build history, Export, Backup, and Refresh (no
+  Archive action).
 - Tabs use `SlidingUnderline` (`Learn / Practice / Materials`); right reading
   progress `h-1.5 w-24 rounded-full bg-track` + accent fill and `text-xs
   tabular-nums`.
@@ -548,16 +704,21 @@ armed, and shows a spinner during async confirmation.
   topic rows `rounded-lg px-2.5 py-2`, active `bg-accentsoft` with accentink
   semibold; status dots `h-5 w-5 rounded-full` (read greenbg/greenink, active
   accent, reading bordered, unread `Circle h-3.5`); long courses grouped in
-  `.rounded-lg border-line` cards with `Collapse`; no mastery pills.
+  `.rounded-lg border-line` cards with `Collapse`; no mastery pills and no
+  keyboard-shortcut hint footer under the rail.
 
 ### 12.2 `TopicReader`
 
 - Root `.reader-paper animate-rise min-w-0 overflow-hidden transition-colors
-  duration-200`; Dark Glass adds transparent glass via `html[data-glass=true]
-  .reader-paper` (32% surface, blur 18px/saturate 150%/brightness 1.04).
-- Toolbar `border-b px-4 py-2 sm:px-7` right-aligned: Bookmark/Ask/ReaderControls
-  Aa/More `.btn-quiet min-h-8 text-xs`; Aa panel `w-56 rounded-xl border
-  p-3 shadow-pop`; More panel `w-52`.
+  duration-200 pb-[env(safe-area-inset-bottom)]`; Dark Glass adds transparent
+  glass via `html[data-glass=true] .reader-paper` (32% surface, blur
+  18px/saturate 150%/brightness 1.04).
+- Toolbar `border-b px-3 py-2 sm:px-7`; right-side action strip `no-scrollbar
+  ml-auto inline-flex min-w-0 flex-nowrap items-center justify-end gap-1
+  overflow-x-auto`; Bookmark/Ask `btn-quiet min-h-8 shrink-0 text-xs`, Aa
+  ReaderControls `touch-target` trigger (panel `w-[min(14rem,calc(100vw-1rem))]
+  max-w-[calc(100vw-1rem)] rounded-xl border p-3 shadow-pop`), More wrapper
+  `shrink-0` (panel `w-[min(13rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)]`).
 - Content column `max-w-[46rem]` normal / `max-w-[58rem]` wide, `px-4 py-5
   sm:px-8 sm:py-7`; lesson h2 `.reader-title text-2xl sm:text-[1.75rem]
   leading-tight font-semibold tracking-tight`; `N min read` `text-xs muted`.
@@ -569,18 +730,135 @@ armed, and shows a spinner during async confirmation.
   (`greenline/greenbg` read); Quiz/Generate accent-soft; Next `.btn-primary
   ml-auto min-h-9`.
 - Long lesson sticky quick bar (portal to body, `>2 sections` or `>700 words`,
-  hidden while footer visible): `.liquid-glass.liquid-glass-clear fixed bottom-3
-  left-1/2 z-20 -translate-x-1/2 rounded-full px-2.5 py-2 gap-1.5
-  motion-safe:animate-pop`; buttons `min-h-9 rounded-full px-3 py-1.5 text-xs
-  font-semibold` (read toggle green when read; quiz accent-soft; Next primary).
+  hidden while footer visible): `.liquid-glass.liquid-glass-clear fixed
+  bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 z-20
+  -translate-x-1/2 rounded-full px-2.5 py-2 gap-1.5 motion-safe:animate-pop`;
+  buttons `min-h-9 rounded-full px-3 py-1.5 text-xs font-semibold` (read toggle
+  green when read; quiz accent-soft; Next primary); footer adds
+  `pb-[max(0.5rem,env(safe-area-inset-bottom))]`.
 - Note proximity glow (Dark Glass only): CSS Custom Highlight
   `::highlight(note-proximity)` uses color `#fff4dc` + `text-shadow 0 0 4px
   rgb(255 244 220/.85), 0 0 14px rgb(244 186 101/.7)`, radius `72px`, no
   background box; rAF-throttled, touch skipped, clears on leave/exit.
+- Saved highlights: CSS Custom Highlight names `note-highlight-yellow/green/
+  blue/pink/purple` paint `background-color: var(--highlight-*)` (translucent
+  theme-tuned fills) over matched note ranges; create/recolor/delete repaints
+  the inline text and the saved-highlights list below offers only color swatches,
+  delete, and Ask (no note field/editor).
+- Selection toolbar (`SelectionPopover`): popover `max-h-[calc(100dvh-1rem)]
+  touch-manipulation overflow-y-auto overscroll-contain`; close and six swatch
+  buttons `h-10 w-10 sm:h-9 sm:w-9` (40px touch targets on mobile); five color
+  swatches (`aria-label="Highlight <Color>"`) apply the chosen highlight
+  immediately on click/tap (no separate Highlight button) and replace
+  overlapping highlight ranges instead of stacking colors; a transparent swatch (`bg-transparent`, hairline border + rose slash,
+  `aria-label="Remove highlight"`) posts `highlight_ids` of rendered highlights
+  intersecting the selection range to `POST /api/courses/{id}/highlights/remove`
+  to erase highlights over the selected range (exact/covered rows deleted,
+  overlapping rows split/trimmed, any-length edge overlap trimmed for targeted
+  ids) and refreshes the note paint; the right-side
+  indicator shows `Highlight` or `Saving…`. Below are
+  touch-friendly `min-h-9` action buttons Note, Ask, and Card. Note expands an
+  inline `border-amberline bg-amberbg rounded-lg p-2.5` form with eyebrow `New
+  sticky note`, textarea, Cancel, and `Save note`. Copy and Explain/Simplify
+  actions are absent.
+- Sticky notes (`StickyNoteAnchors`): a portal renders a bare `h-3 w-3`
+  `sticky-note-marker absolute z-[75]` superscript button (no surrounding square,
+  background, border, or shadow) containing an `h-3 w-3` StickyNote glyph tucked
+  above the end of each matched quote; the glyph outline uses `--ink` (black in
+  light mode, warm white in dark mode), its child `svg` fill is transparent in
+  light mode and yellow/amber (`--amber-ink`) in dark mode.
+  Document-coordinate placement (`left = quote end + scrollX - 2px`, `top = line
+  top + scrollY - 3px`) keeps the marker glued to its text during fast scrolling
+  natively (no per-scroll JS), re-measured on resize, ResizeObserver, and note
+  mutations without mutating the note DOM (`aria-label="Open sticky note for
+  ..."`, `aria-expanded`, hover scale). Opening a marker renders
+  `role="dialog" aria-label="Sticky note"` fixed
+  `z-[85]` `border-line bg-surface shadow-pop w-[min(19rem,calc(100vw-1rem))]
+  rounded-xl border p-2.5`: the header holds an amber `h-5 w-5 rounded-md`
+  StickyNote icon chip, `Sticky note` title, a `btn-quiet h-6 w-6` info button
+  (`aria-label="Show quoted passage"`) whose `role="tooltip"` panel
+  (`bg-surface2 border-line z-[90] w-60`) reveals the quoted passage on
+  hover/focus-within instead of showing a quote line, and a `h-6 w-6` Close
+  button. The form has an sr-only `Sticky note` label, `input bg-surface2/50
+  min-h-20 resize-y !px-2.5 !py-2 text-sm` textarea, inline `tint-rose` error
+  alert, and a compact footer with icon-only Delete `btn-danger-ghost h-7 w-7
+  !p-0` (`aria-label="Delete"`, title `Delete sticky note`) and compact Save
+  `btn-primary h-7 !gap-1.5 !px-2.5 !py-0 text-xs` (`aria-label="Save note"`,
+  visible `Save` + Check/Spinner). Escape or outside pointer press closes it.
 - ReaderPanels (`Personal notes`, `Highlights`, `Sources & references`) use
   `AnimatedDetails border-t py-2`, summary `text-sm font-medium`, lazy mount.
+- Per-subtopic sections (`NoteBody`): summary first, then each `#note-section-{i}`
+  (plus a zero-height stable `#note-section-<id>` anchor and data attribute
+  when the section has a persisted id; permalink uses the stable anchor) with
+  optional `.eyebrow` subtopic label above the numbered/secondary heading.
+  New notes render ordered `blocks` in model-chosen order (`mb-4`/`space-y-4`
+  stack); legacy sections without blocks keep the prior order (body Markdown →
+  per-section `HtmlVisual` in `mt-5` `.note-visual border-line bg-surface
+  overflow-hidden rounded-xl border` with sandboxed iframe `block w-full
+  border-0 bg-transparent`, auto height (load/resize/font-ready/theme switch),
+  opaque light/dark fallback tokens plus live app/diagram CSS variables
+  (`--accent-contrast` included, color-scheme resolved from active
+  `data-theme`), shared diagram base classes, caption
+  `border-line text-muted border-t px-4 py-2 text-xs leading-relaxed` with
+  literal `\uXXXX` caption arrows decoded for display → legacy
+  `MermaidDiagram` → inline example cards). `HtmlVisual` normalizes a display
+  copy of stored fragments without mutating stored HTML: accent-background rules
+  use `--diagram-accent-ink`, known light-only literals map to paired
+  emphasis/warning/failure/success tokens, SVG fill/stroke/font-size and CSS
+  font sizes below 12px/low opacity are repaired, and code/pre/style text escapes
+  stay unchanged. Unsafe non-empty HTML renders a figure with its decoded caption
+  or `Visual unavailable.` (no iframe); empty HTML omits the wrapper. The
+  standalone HTML export mirrors these tokens/normalizations with a
+  light/dark/print palette and per-visual `#note-visual-N` CSS scoping. Block
+  presentation:
+  - paragraph → `NoteProse`; code → `NoteProse` with a markdown fence whose
+    backtick run cannot collide with the code; output → bordered card
+    `border-line bg-surface2/50 rounded-lg` with `Output` header
+    (`border-b px-3.5 py-1.5 text-xs font-semibold`) and `pre` monospace body.
+  - callout → `aside.note-callout.note-callout-<tone>` with variant label
+    (definition/analogy→important, observation/note→note, common_mistake→warning,
+    counterexample→caution, tip→tip), optional semibold title, and Markdown body.
+  - table → optional semibold caption + `.note-table-wrap` semantic table
+    (`role="region"`, keyboard focus, horizontal scroll).
+  - example → shared worked-example card with optional outlined variant pill
+    (`border-line text-muted ml-auto rounded-full border px-2 py-0.5
+    text-[0.6875em]`), numbering restarts per section (`aria-label="Examples for
+    <heading>"`).
+  - visual → `HtmlVisual` only when `visual_html` is non-empty; a missing visual
+    omits the wrapper entirely (no empty spacer). Captions and fallback figures
+    use the same muted small type; unsafe non-empty diagrams keep the caption or
+    equivalent fallback text instead of an iframe.
+  - self_check → native `<details>` card (`border-line bg-surface2/40
+    rounded-lg border`) with summary accent `?` badge, question, muted `Reveal`
+    hint when an answer exists, and `Answer` eyebrow + Markdown body in the
+    opened panel.
+  Structured visual blocks (`diagram`) render through `StructuredDiagram`
+  (connected flow/sequence SVG, step-trace timeline, and interactive ring with
+  original labels, semantic tones, keyboard-selectable keys, accessible
+  `role="img"`/`aria-label`, and horizontal scroll on mobile; preferred over
+  legacy `HtmlVisual`; malformed structured data falls back to legacy HTML or
+  the caption/`Visual unavailable.` fallback). Any legacy section `diagram` renders
+  after blocks; legacy note-level examples
+  render in the `mt-11` `#note-examples` fallback section and legacy top-level
+  diagrams at the end only when present. `HtmlVisual` rejects unsafe/external/
+  oversized HTML on the client as defense in depth; the iframe uses
+  `sandbox="allow-same-origin"` (no scripts) only so the parent can measure
+  content height, and re-renders its theme variables when `data-theme`/
+  `data-glass`, `cg-theme-change`, or OS `prefers-color-scheme` changes. Hosted
+  readers carry the same shell and normalization module.
 - Example cards `rounded-lg border bg-surface2/40`, header `bg-surface px-4
   py-2.5`; key takeaways `bg-accentsoft rounded-xl px-5 py-5`.
+- Quiz feedback presentation (`SessionPage`/`ResultsPage`): with instant feedback
+  or review, each revealed option shows its `option_feedback` text as a muted
+  `mt-0.5 text-xs leading-relaxed font-normal` line under the option label; the
+  results review keeps the correct-answer check/wrong-answer marker beside it.
+  `Open notes` links append `#note-section-<section_id>` when the question or
+  historical snapshot carries a validated section id (otherwise the topic link
+  remains the textual/legacy fallback).
+  Rubric-graded short answers show a bordered `border-line bg-surface2/50
+  rounded-lg border p-3` card with `Model answer` and `Rubric` eyebrows, the
+  model answer in `text-ink2 text-sm whitespace-pre-line`, and rubric points as
+  a compact `text-xs` bullet list instead of a word diff.
 
 ### 12.3 `ReaderControls`
 
@@ -592,14 +870,24 @@ armed, and shows a spinner during async confirmation.
 
 ### 12.4 `BuildCard`, `GenerateDialog`, `EditCourseDialog`
 
-- `GenerateDialog`: `AnimatedModal` → `.panel max-h-[90vh] w-[min(94vw,36rem)]
-  overflow-y-auto p-5`; title `text-lg font-semibold`; while building it hides
-  VisualCard/advanced/summary and shows only disabled `Working…` primary button
-  with Spinner + Cancel (or `Cancelling…`); detailed progress lives in BuildDock.
+- `GenerateDialog`: `AnimatedModal` ? `.panel max-h-[90vh] w-[min(94vw,36rem)]
+  overflow-y-auto p-5`; title `text-lg font-semibold`. The parent closes it
+  automatically as soon as a build starts (progress lives in BuildDock);
+  reopening it while a build runs hides VisualCard/advanced/summary and shows
+  only a disabled `Working?` primary button with Spinner + Cancel (or
+  `Cancelling?`).
 - Idle `BuildCard`: `Generate course` `text-base font-semibold`; model+thinking
-  grid `sm:grid-cols-[minmax(0,1fr)_10rem]`; action row `.btn-primary !py-2`
-  Generate; `Advanced options` quiet toggle; advanced border panel with Save as
-  default/Use default/Regenerate; warnings amber/rose border panels.
+  grid `sm:grid-cols-[minmax(0,1fr)_10rem]`; compact **Content review** panel
+  below it with a `Review generated content` checkbox, and when enabled a
+  responsive row with Mode (`Standard`/`Thorough`), Reviewer model
+  `ModelCombobox` (placeholder `Same as build model`), and Reviewer thinking
+  select (`Off`/`Low`/`Medium`/`High`/`Max`) plus one `InfoHint`; toggling off
+  stores `off`, toggling on restores the last enabled mode, review controls are
+  disabled/hidden while a build is progressing, and changes persist
+  best-effort through `POST /api/settings` while also being sent in the build
+  request. Action row `.btn-primary !py-2` Generate; `Advanced options` quiet
+  toggle; advanced border panel with Save as default/Use default/Regenerate;
+  warnings amber/rose border panels.
 - Regenerate confirmation: `AnimatedModal` + `.panel w-[min(94vw,28rem)]
   space-y-4 p-5`; title `text-base font-semibold`, muted copy, Cancel autoFocus
   + Regenerate primary; escape closes capture-phase first.
@@ -622,7 +910,11 @@ armed, and shows a spinner during async confirmation.
 - Cards `border-line bg-surface rounded-xl border p-4`; inline confirmations
   use amber/rose tint boxes; Regenerate preview side-by-side Current/Proposed
   `rounded-xl border p-3.5 bg-surface`; accept bar `border-line bg-surface
-  rounded-xl border px-4 py-3`.
+  rounded-xl border px-4 py-3`. Question cards edit prompt/options/answer/
+  explanation and flag/save/delete; arbitrary difficulty selectors are removed
+  from the editor (existing stored/API difficulty values stay compatible and
+  unchanged on save). Note editing passes persisted section `id`s so heading
+  edits/reordering keep stable section anchors.
 
 ### 13.2 `CoveragePanel`, `BuildHistoryPanel`, `AskDrawer`
 
@@ -635,23 +927,52 @@ armed, and shows a spinner during async confirmation.
 - `BuildHistoryPanel`: `.panel overflow-hidden`; header `px-4 py-3 sm:px-5`;
   status/mode/count chips; run rows `px-4 py-3 sm:px-5`, model mono `break-all`,
   times `text-faint text-xs`, steps colored failed rose/complete green/running
-  accent/pending faint.
-- `AskDrawer`: right drawer max-w-md, backdrop `bg-black/40`, spring
-  `320/34/0.9`; header `text-base font-semibold` + muted grounded subtitle;
+  accent/pending faint. Runs with a review report (mode not `off`) show a
+  compact summary line (`Review complete` / reviewed topics / issues corrected /
+  require attention, plus skipped manually edited count when positive) and an
+  `aria-expanded` disclosure (`Review remaining issues`/`View review report`)
+  opening a compact unresolved-issue list: severity chips (critical rose, major
+  amber, minor neutral), category with underscores shown as spaces, topic title,
+  problem, observed/expected, logical `issue_id` (when present) plus compact
+  structured `Targets:` refs (`section/block`, `key_point:N`, question id, or
+  `summary`) or legacy section/block/question refs when `targets` is absent,
+  review note (e.g. verification/repair limitation), suggested action,
+  blocked-topic warning, or `No unresolved review issues.` when clean; legacy
+  runs and `mode: "off"` omit the review block.
+- `AskDrawer`: desktop right drawer `h-full max-w-md border-l`, backdrop
+  `bg-black/40`, spring `320/34/0.9`; below `sm` (`useMediaQuery`) becomes a
+  bottom sheet `max-h-[85dvh] rounded-t-2xl border-t` with `x`→`y` vertical
+  motion; header `text-base font-semibold` + muted grounded subtitle;
   bubbles `rounded-2xl px-3.5 py-2.5 text-sm`, user `bg-accentsoft
   border-accentline rounded-br-md`, assistant `border-line bg-surface2
-  rounded-bl-md`; citations `rounded-lg border bg-surface px-2.5 py-1.5`;
-  composer border-t with `.input` textarea + primary `Send` button.
+  rounded-bl-md`; citations `rounded-lg border bg-surface px-2.5 py-1.5`
+  (studio clickable, hosted read-only); composer border-t with safe-area bottom
+  padding `.input` textarea + primary `Send` button.
 
 ### 13.3 Settings
 
-- Centered `max-w-3xl space-y-5`; title `text-3xl font-semibold
+- Centered `max-w-3xl space-y-5`; title `text-2xl sm:text-3xl font-semibold
   tracking-tight`; sections `.panel px-4 py-2 sm:px-6`, headings `text-base
-  font-semibold`.
-- `SettingRow` label `text-sm font-medium` + hint `text-xs muted` on left,
-  control right; select controls `.input !w-auto !py-1.5 text-sm`; reset
-  `.btn-quiet text-xs`; Storage path rows use `min-w-0 flex-1 break-all` so long
-  Windows paths wrap without horizontal overflow.
+  font-semibold`; shared Appearance/AI markup is identical in studio and hosted
+  (studio appends Speech/Storage/System, hosted stays Appearance + AI).
+- `SettingRow` label `text-sm font-medium` on left, control right; no inline
+  helper paragraphs in Settings sections. Each card has one section-level
+  `InfoHint` beside its heading: `About Appearance` (reading-preference notes
+  only — theme modes are self-explanatory) and `About AI configuration`
+  (environment-key precedence when `env_key` plus the Thinking reasoning note);
+  obvious rows/actions such as Save carry no info icon. AI configuration puts
+  Model and Thinking side by side in a
+  responsive grid (`sm:grid-cols-[minmax(0,1fr)_11rem]`, aligned `h-7` label
+  rows, ModelCombobox width flexible, Thinking select `w-full !py-2`); the same
+  card includes a compact **Content review** block (checkbox `Review generated
+  content` with `InfoHint`, Mode select `Off`/`Standard`/`Thorough`, Reviewer
+  model `ModelCombobox` with placeholder `Same as build model`/clear, Reviewer
+  thinking select `Off`/`Low`/`Medium`/`High`/`Max`; reviewer controls disabled
+  when off, toggling on restores the last enabled mode, all fields participate
+  in dirty tracking and Save). Select
+  controls `.input !w-auto !py-1.5 text-sm`; reset `.btn-quiet text-xs`;
+  Storage path rows use `min-w-0 flex-1 break-all` so long Windows paths wrap
+  without horizontal overflow.
 
 ## 14. Dark Glass and glass surface details
 
@@ -684,10 +1005,21 @@ armed, and shows a spinner during async confirmation.
 - Every interactive control has an accessible name (`aria-label` or visible
   label); icon-only buttons include `title`/`aria-label`; menus use
   `role=menu`/`menuitem`, listboxes `role=listbox`/`option` with
-  `aria-activedescendant` where applicable.
+  `aria-activedescendant` where applicable. Structured diagram rings expose
+  keyboard-focusable key controls (Enter/Space select) with `focus-visible`
+  styling; the build-history review disclosure uses `aria-expanded`/`aria-controls`.
+- Shortcut presentation is centralized: the header HelpButton (`HelpCircle`,
+  right of Settings/nav) opens `ShortcutHelp`, the only surface containing
+  `.kbd` keycaps and shortcut lists. Inline shortcut hints and key-suffix
+  tooltips (`Close (Esc)`, `Clear search (Esc)`, `Zoom out (-)`, `Search course
+  content (Ctrl+K)`, quiz/flashcard/command hint strips, sidebar hints, and
+  lightbox gesture copy) are omitted; keyboard handlers remain active and
+  tooltips describe actions only.
 - Focus is always visible and trapped in modals/drawers/command palette; focus
   restores to trigger after close; Escape closes top-level overlays, with
-  nested confirms handling capture-phase first.
+  nested confirms handling capture-phase first. Destructive Library deletion
+  uses an `alertdialog` with the least-destructive Cancel action focused first
+  and the danger confirm disabled while in flight.
 - Body scroll locks use ref-counted helper in `motion.tsx` for SlideOver/Modal;
   Curation/Ask custom drawers and CommandPalette use their own lock.
 - Reduced motion preference is stored and mirrored to CSS; motion components

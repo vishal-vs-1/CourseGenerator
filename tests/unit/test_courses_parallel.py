@@ -69,3 +69,46 @@ def test_ordered_parallel_propagates_task_errors() -> None:
             on_result=lambda _index, result: committed.append(result),
         )
     assert committed == []
+
+
+def test_unordered_parallel_delivers_each_result_as_soon_as_it_finishes() -> None:
+    """preserve_order=False commits fast later tasks without waiting for earlier ones."""
+    release = [threading.Event() for _ in range(3)]
+    arrived = [threading.Event() for _ in range(3)]
+    committed: list[tuple[int, str]] = []
+
+    def make_task(index: int):
+        def run() -> str:
+            assert release[index].wait(timeout=5)
+            return f"item-{index}"
+
+        return run
+
+    errors: list[BaseException] = []
+
+    def controller() -> None:
+        try:
+            for index in (2, 1, 0):
+                release[index].set()
+                assert arrived[index].wait(timeout=5)
+        except BaseException as exc:  # pragma: no cover - surfaced by assertion
+            errors.append(exc)
+
+    def on_result(index: int, result: str) -> None:
+        committed.append((index, result))
+        arrived[index].set()
+
+    thread = threading.Thread(target=controller)
+    thread.start()
+    try:
+        run_ordered_parallel(
+            [make_task(index) for index in range(3)],
+            max_workers=3,
+            on_result=on_result,
+            preserve_order=False,
+        )
+    finally:
+        thread.join(timeout=5)
+
+    assert not errors
+    assert committed == [(2, "item-2"), (1, "item-1"), (0, "item-0")]

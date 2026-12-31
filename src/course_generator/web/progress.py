@@ -25,6 +25,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from ..domain.enums import JobState
+from ..domain.note_blocks import section_plain_text
 from ..llm.prompts import PROMPT_VERSION
 from .deps import AppContainer
 from .serializers import _answers_match
@@ -779,11 +780,22 @@ def _session_analytics(
 
 
 def _note_word_count(note: Any) -> int:
-    """Count words across a note's summary, sections, examples, and key points."""
+    """Count words across a note's summary, sections/blocks, examples, key points."""
     parts: list[str] = [str(note.summary)]
     for section in note.sections:
+        if getattr(section, "blocks", ()):
+            # Block text/captions only; raw visual HTML/CSS never counts.
+            parts.append(section_plain_text(section))
+            continue
         parts.append(str(section.heading))
+        parts.append(str(getattr(section, "subtopic", "")))
         parts.append(str(section.body))
+        for example in getattr(section, "examples", ()) or ():
+            parts.append(str(example.title))
+            parts.append(str(example.body))
+        diagram = getattr(section, "diagram", None)
+        if isinstance(diagram, dict):
+            parts.append(str(diagram.get("caption", "")))
     for example in note.examples:
         parts.append(str(example.title))
         parts.append(str(example.body))

@@ -98,42 +98,97 @@ function singular(word: string): string {
   return word.slice(0, -1);
 }
 
+/** Edge punctuation stripped before HTTP status-code comparison. */
+const ANSWER_EDGE = /^[ .!?,;:"'`]+|[ .!?,;:"'`]+$/g;
+
+/** Match a bare status code, "HTTP 429", or "429 Too Many Requests". */
+const HTTP_STATUS = /^(?:http\s+)?([1-5]\d{2})(?:\s+.*)?$/;
+
+/** Extract a three-digit HTTP status code from an answer phrase, if any. */
+function statusCode(value: string): string | null {
+  const clean = value
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .join(" ")
+    .replace(ANSWER_EDGE, "");
+  const match = HTTP_STATUS.exec(clean);
+  return match ? match[1] : null;
+}
+
+/** Return every textual variant accepted for one short answer. */
+function acceptedAnswerForms(
+  expected: string,
+  acceptedAnswers: readonly string[] = [],
+): string[] {
+  const forms: string[] = [];
+  for (const raw of [expected, ...(acceptedAnswers ?? [])]) {
+    const value = String(raw ?? "").trim();
+    if (!value) continue;
+    forms.push(value);
+    // The space before "(" keeps "O(n)" and "f(x)" whole.
+    const alias = /^(.+\S)\s+\(([^()]+)\)$/.exec(value);
+    if (alias) forms.push(alias[1], alias[2]);
+  }
+  return [...new Set(forms)];
+}
+
 /**
- * Compare a typed answer with the expected one, accepting either half of
- * "Long name (ABBR)". Mirrors `short_answer_matches` in `domain/answers.py`.
+ * Compare a typed answer with the expected one and any accepted alternatives,
+ * accepting either half of "Long name (ABBR)" and HTTP status-code wording
+ * ("HTTP 429" / "429" / "429 Too Many Requests"). Mirrors
+ * `short_answer_matches` in `domain/answers.py`.
  *
  * Args:
  *   expected: Answer stored with the question.
  *   chosen: What the learner typed.
+ *   acceptedAnswers: Optional accepted alternative answers.
  *
  * Returns:
  *   True when both mean the same.
  */
-export function shortAnswerMatches(expected: string, chosen: string): boolean {
+export function shortAnswerMatches(
+  expected: string,
+  chosen: string,
+  acceptedAnswers: readonly string[] = [],
+): boolean {
   const given = normalizeShortAnswer(chosen);
   if (!given) return false;
-  // The space before "(" keeps "O(n)" and "f(x)" whole.
-  const alias = /^(.+\S)\s+\(([^()]+)\)$/.exec(expected.trim());
-  const accepted = alias ? [expected, alias[1], alias[2]] : [expected];
-  return accepted.some((item) => normalizeShortAnswer(item) === given);
+  const forms = acceptedAnswerForms(expected, acceptedAnswers);
+  if (forms.some((item) => normalizeShortAnswer(item) === given)) return true;
+  const expectedCode = statusCode(expected);
+  if (expectedCode !== null) {
+    // Accept the bare code or status line whenever the expected answer is an
+    // HTTP status code.
+    return statusCode(chosen) === expectedCode;
+  }
+  return false;
 }
 
 /**
- * Grade one answer locally with the same rules as backend `_answers_match`.
+ * Grade one answer locally with the same rules as backend `_answers_match`:
+ * typed answers use accepted alternatives and HTTP status equivalence, while
+ * rubric/descriptive short answers are never auto-accepted by the short-text
+ * matcher (results show the model answer and rubric instead).
  *
  * Args:
- *   question: Question metadata (`type` and expected `answer`).
+ *   question: Question metadata (`type`, `answer`, and optional assessment fields).
  *   chosen: Answer the learner picked or typed.
  *
  * Returns:
  *   True when the chosen answer matches the expected answer.
  */
 export function answersMatch(
-  question: Pick<Question, "type" | "answer">,
+  question: Pick<Question, "type" | "answer" | "accepted_answers" | "grading">,
   chosen: string,
 ): boolean {
   if (question.type === "short") {
-    return shortAnswerMatches(String(question.answer), chosen);
+    if (question.grading === "rubric") return false;
+    return shortAnswerMatches(
+      String(question.answer),
+      chosen,
+      question.accepted_answers ?? [],
+    );
   }
   return chosen === question.answer;
 }

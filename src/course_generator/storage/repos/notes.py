@@ -6,8 +6,64 @@ import json
 import sqlite3
 
 from ...domain.models import Note, NoteExample, NoteSection
+from ...domain.note_blocks import block_from_dict, block_to_dict
 from ..db import Database
 from .common import new_id, utcnow
+
+
+def _section_to_dict(section: NoteSection) -> dict[str, object]:
+    """Serialize a section, adding new fields only when present.
+
+    Conditional keys keep legacy rows byte-compatible while persisting ordered
+    blocks and the legacy per-subtopic fields for older readers.
+    """
+    payload: dict[str, object] = {"heading": section.heading, "body": section.body}
+    if section.id:
+        payload["id"] = section.id
+    if section.blocks:
+        payload["blocks"] = [block_to_dict(block) for block in section.blocks]
+    if section.subtopic:
+        payload["subtopic"] = section.subtopic
+    if section.examples:
+        payload["examples"] = [
+            {"title": example.title, "body": example.body} for example in section.examples
+        ]
+    if section.diagram:
+        payload["diagram"] = section.diagram
+    if section.visual_html:
+        payload["visual_html"] = section.visual_html
+    if section.visual_caption:
+        payload["visual_caption"] = section.visual_caption
+    return payload
+
+
+def _section_from_dict(item: dict[str, object]) -> NoteSection:
+    """Deserialize one section dict, defaulting absent new fields safely."""
+    raw_examples = item.get("examples")
+    examples = tuple(
+        NoteExample(title=str(example.get("title", "")), body=str(example.get("body", "")))
+        for example in (raw_examples if isinstance(raw_examples, list) else [])
+        if isinstance(example, dict)
+    )
+    raw_diagram = item.get("diagram")
+    diagram = raw_diagram if isinstance(raw_diagram, dict) else None
+    raw_blocks = item.get("blocks")
+    blocks = tuple(
+        block_from_dict(entry)
+        for entry in (raw_blocks if isinstance(raw_blocks, list) else [])
+        if isinstance(entry, dict)
+    )
+    return NoteSection(
+        heading=str(item.get("heading", "")),
+        body=str(item.get("body", "")),
+        id=str(item.get("id", "")),
+        subtopic=str(item.get("subtopic", "")),
+        examples=examples,
+        diagram=diagram,
+        visual_html=str(item.get("visual_html", "")),
+        visual_caption=str(item.get("visual_caption", "")),
+        blocks=blocks,
+    )
 
 
 class NotesRepository:
@@ -52,12 +108,7 @@ class NotesRepository:
                 json.dumps(note.diagram) if note.diagram else None,
                 json.dumps(note.gaps),
                 json.dumps(list(note.timestamps)),
-                json.dumps(
-                    [
-                        {"heading": section.heading, "body": section.body}
-                        for section in note.sections
-                    ]
-                ),
+                json.dumps([_section_to_dict(section) for section in note.sections]),
                 json.dumps(
                     [{"title": example.title, "body": example.body} for example in note.examples]
                 ),
@@ -96,6 +147,20 @@ class NotesRepository:
         )
         return {row["topic_id"]: self._note_from_row(row) for row in rows}
 
+    def delete(self, topic_id: str) -> bool:
+        """Remove the stored note for one topic.
+
+        Used by review rollback paths that discard a note they just built.
+
+        Args:
+            topic_id: Topic whose note row should be removed.
+
+        Returns:
+            True when a note row was removed, False when none existed.
+        """
+        cursor = self._db.execute("DELETE FROM notes WHERE topic_id = ?", (topic_id,))
+        return bool(cursor.rowcount)
+
     @staticmethod
     def _note_from_row(row: sqlite3.Row) -> Note:
         sections_raw = json.loads(row["sections_json"]) if row["sections_json"] else []
@@ -109,9 +174,7 @@ class NotesRepository:
             timestamps=tuple(json.loads(row["timestamps_json"])),
             prompt_version=row["prompt_version"],
             sections=tuple(
-                NoteSection(heading=str(item.get("heading", "")), body=str(item.get("body", "")))
-                for item in sections_raw
-                if isinstance(item, dict)
+                _section_from_dict(item) for item in sections_raw if isinstance(item, dict)
             ),
             examples=tuple(
                 NoteExample(title=str(item.get("title", "")), body=str(item.get("body", "")))

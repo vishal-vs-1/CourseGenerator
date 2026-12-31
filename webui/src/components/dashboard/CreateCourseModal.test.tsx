@@ -243,8 +243,6 @@ describe("CreateCourseModal", () => {
     fireEvent.change(screen.getByLabelText("Choose PDF file"), {
       target: { files: [pdfFile] },
     });
-    fireEvent.change(screen.getByLabelText(/From page/i), { target: { value: "2" } });
-    fireEvent.change(screen.getByLabelText(/To page/i), { target: { value: "5" } });
     fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
 
     fireEvent.click(screen.getByRole("tab", { name: "Website" }));
@@ -263,7 +261,6 @@ describe("CreateCourseModal", () => {
     expect(screen.getByText("(4)")).toBeInTheDocument();
     expect(screen.getByText("https://www.youtube.com/watch?v=abc123XYZ00")).toBeInTheDocument();
     expect(screen.getByText("operating-systems.pdf")).toBeInTheDocument();
-    expect(screen.getByText(/pages 2–5/)).toBeInTheDocument();
     expect(screen.getByText("https://example.com/blog/rust-ownership")).toBeInTheDocument();
     expect(screen.getByText("lecture-notes.md")).toBeInTheDocument();
 
@@ -276,7 +273,7 @@ describe("CreateCourseModal", () => {
       "new-1",
       "https://www.youtube.com/watch?v=abc123XYZ00",
     );
-    expect(api.uploadPdf).toHaveBeenCalledWith("new-1", pdfFile, 2, 5);
+    expect(api.uploadPdf).toHaveBeenCalledWith("new-1", pdfFile);
     expect(api.addArticle).toHaveBeenCalledWith(
       "new-1",
       "https://example.com/blog/rust-ownership",
@@ -529,11 +526,45 @@ describe("CreateCourseModal", () => {
     await screen.findByRole("dialog", { name: "New course" });
     // Last used source type is restored.
     expect(screen.getByRole("tab", { name: "PDF" })).toHaveAttribute("aria-selected", "true");
+    // PDF-only drafts hide the video-only OCR timing/quality advanced section.
+    expect(screen.queryByRole("button", { name: /Advanced options/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /Extract slide text/i })).toBeChecked();
+    // Switching to a video material brings back the restored video OCR prefs.
+    fireEvent.click(screen.getByRole("tab", { name: "YouTube" }));
     fireEvent.click(screen.getByRole("button", { name: /Advanced options/i }));
     fireEvent.click(screen.getByText("OCR details"));
-    expect(screen.getByRole("checkbox", { name: /Extract slide text/i })).toBeChecked();
     expect(screen.getByLabelText("OCR timing")).toHaveValue("during");
     expect(screen.getByLabelText("OCR video height")).toHaveValue("720");
+  });
+
+  it("uses a fixed dialog width and hides video-only OCR controls for PDF drafts", async () => {
+    renderHarness();
+    const dialog = await screen.findByRole("dialog", { name: "New course" });
+    expect(dialog.className).toContain("!w-[min(94vw,42rem)]");
+
+    const visualCheckbox = screen.getByRole("checkbox", { name: /Extract slide text/i });
+    fireEvent.click(visualCheckbox);
+    fireEvent.click(screen.getByRole("button", { name: /Advanced options/i }));
+    fireEvent.click(screen.getByText("OCR details"));
+    expect(screen.getByLabelText("OCR timing")).toBeInTheDocument();
+    expect(screen.getByLabelText("OCR video height")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "PDF" }));
+    expect(screen.queryByRole("button", { name: /Advanced options/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("OCR timing")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("OCR video height")).not.toBeInTheDocument();
+
+    // Staging a PDF keeps the video-only OCR details hidden.
+    const pdfFile = new File(["%PDF-1.4"], "guide.pdf", { type: "application/pdf" });
+    fireEvent.change(screen.getByLabelText("Choose PDF file"), {
+      target: { files: [pdfFile] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
+    expect(screen.queryByRole("button", { name: /Advanced options/i })).not.toBeInTheDocument();
+
+    // Adding a video material makes the video OCR details relevant again.
+    fireEvent.click(screen.getByRole("tab", { name: "Video" }));
+    expect(screen.getByRole("button", { name: /Advanced options/i })).toBeInTheDocument();
   });
 
   it("prefills Visual OCR from defaultVisualEnabled when no prefs are stored", async () => {
@@ -590,7 +621,7 @@ describe("CreateCourseModal", () => {
     expect(screen.getByText("dropped-guide.pdf")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Add another material" }));
-    expect(screen.getByText(/· whole book/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/From page/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove dropped-guide.pdf" }));
     expect(screen.queryByText(/No materials staged yet/i)).not.toBeInTheDocument();
 

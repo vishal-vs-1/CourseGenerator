@@ -3,7 +3,8 @@
  * opened item first. */
 
 import { BookOpen, ChevronLeft, ChevronRight, ClipboardList } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { TouchEvent as ReactTouchEvent } from "react";
 import { Link } from "react-router-dom";
 
 import { monogram, recordLastVisited } from "../../courseTheme";
@@ -129,9 +130,32 @@ export function ContinueCard({ reading = null, drafts = [] }: ContinueCardProps)
     });
 
   const [active, setActive] = useState(0);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   useEffect(() => {
     setActive((current) => Math.min(current, Math.max(0, ordered.length - 1)));
   }, [ordered.length]);
+
+  /** Record the start of a horizontal swipe over the active slide. */
+  function onTouchStart(event: ReactTouchEvent<HTMLDivElement>) {
+    const touch = event.touches[0];
+    if (touch) touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  }
+
+  /** Advance/retreat one slide when a clear horizontal swipe ends. */
+  function onTouchEnd(event: ReactTouchEvent<HTMLDivElement>) {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    const touch = event.changedTouches[0];
+    if (!start || !touch || ordered.length < 2) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) < 40 || Math.abs(dx) <= Math.abs(dy)) return;
+    setActive((current) =>
+      dx < 0
+        ? Math.min(ordered.length - 1, current + 1)
+        : Math.max(0, current - 1),
+    );
+  }
 
   const activeIndex = Math.min(active, ordered.length - 1);
   const activeSlide = ordered[activeIndex]?.slide;
@@ -156,7 +180,7 @@ export function ContinueCard({ reading = null, drafts = [] }: ContinueCardProps)
             </span>
             <button
               type="button"
-              className="border-line text-muted hover:bg-hover hover:text-ink inline-flex h-7 w-7 items-center justify-center rounded-md border disabled:opacity-40"
+              className="border-line text-muted hover:bg-hover hover:text-ink touch-target inline-flex h-10 w-10 items-center justify-center rounded-md border disabled:opacity-40 sm:h-7 sm:w-7"
               aria-label="Previous continue item"
               disabled={active === 0}
               onClick={() => setActive((current) => Math.max(0, current - 1))}
@@ -165,7 +189,7 @@ export function ContinueCard({ reading = null, drafts = [] }: ContinueCardProps)
             </button>
             <button
               type="button"
-              className="border-line text-muted hover:bg-hover hover:text-ink inline-flex h-7 w-7 items-center justify-center rounded-md border disabled:opacity-40"
+              className="border-line text-muted hover:bg-hover hover:text-ink touch-target inline-flex h-10 w-10 items-center justify-center rounded-md border disabled:opacity-40 sm:h-7 sm:w-7"
               aria-label="Next continue item"
               disabled={active >= ordered.length - 1}
               onClick={() => setActive((current) => Math.min(ordered.length - 1, current + 1))}
@@ -176,7 +200,11 @@ export function ContinueCard({ reading = null, drafts = [] }: ContinueCardProps)
         ) : null}
       </div>
 
-      <div className="overflow-hidden">
+      <div
+        className="touch-pan-y overflow-hidden"
+        onTouchStart={onTouchStart}
+        onTouchEnd={onTouchEnd}
+      >
         <div
           className="flex transition-transform duration-300 ease-out"
           style={{ transform: `translateX(-${activeIndex * 100}%)` }}
@@ -265,20 +293,25 @@ export function ContinueCard({ reading = null, drafts = [] }: ContinueCardProps)
       </div>
 
       {ordered.length > 1 ? (
-        <div className="flex justify-center gap-1.5 pb-2.5">
+        <div className="flex items-center justify-center gap-0 pb-1.5 sm:gap-1.5 sm:pb-2.5">
           {ordered.map(({ key }, index) => {
             const isActive = index === active;
             return (
               <button
                 key={key}
                 type="button"
-                className={`h-1.5 w-1.5 rounded-full transition-colors ${
-                  isActive ? "bg-accent" : "bg-line hover:bg-muted"
-                }`}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full sm:h-6 sm:w-6"
                 aria-label={`Show continue item ${index + 1}`}
                 aria-current={isActive ? "true" : undefined}
                 onClick={() => setActive(index)}
-              />
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full transition-colors ${
+                    isActive ? "bg-accent" : "bg-line hover:bg-muted"
+                  }`}
+                />
+              </button>
             );
           })}
         </div>

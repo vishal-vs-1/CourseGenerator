@@ -55,7 +55,6 @@ export interface CourseSummary extends CourseLearningStats {
   completed_topics: number;
   favorite: boolean;
   pinned: boolean;
-  archived: boolean;
   folder: string | null;
   cover_color: string | null;
 }
@@ -92,9 +91,10 @@ export interface PlaylistBatchProgress {
   running: number;
 }
 
-export interface NoteSection {
-  heading: string;
-  body: string;
+export interface NoteDiagram {
+  kind: string;
+  mermaid: string;
+  caption: string;
 }
 
 export interface NoteExample {
@@ -102,13 +102,165 @@ export interface NoteExample {
   body: string;
 }
 
+/** Canonical instructional block kinds emitted by new note generation. */
+export type NoteBlockType =
+  | "paragraph"
+  | "code"
+  | "output"
+  | "callout"
+  | "table"
+  | "example"
+  | "visual"
+  | "self_check";
+
+/** Semantic visual tone for structured diagram nodes/messages. */
+export type StructuredTone =
+  | "normal"
+  | "active"
+  | "success"
+  | "failure"
+  | "warning"
+  | "alternative"
+  | "inactive";
+
+/** One node in a structured flow/architecture diagram. */
+export interface StructuredFlowNode {
+  id: string;
+  label: string;
+  group?: string;
+  description?: string;
+  tone?: StructuredTone;
+}
+
+/** One directed edge between structured flow nodes. */
+export interface StructuredFlowEdge {
+  from: string;
+  to: string;
+  label?: string;
+}
+
+/** Optional named group for structured flow nodes. */
+export interface StructuredFlowGroup {
+  id: string;
+  label: string;
+}
+
+/** One participant in a structured sequence diagram. */
+export interface StructuredSequenceParticipant {
+  id: string;
+  label: string;
+}
+
+/** One ordered message between participants in a sequence diagram. */
+export interface StructuredSequenceMessage {
+  from: string;
+  to: string;
+  label: string;
+  kind?: "request" | "response";
+  tone?: StructuredTone;
+}
+
+/** One ordered state change in a structured step trace. */
+export interface StructuredStepTraceEvent {
+  label: string;
+  state: string;
+}
+
+/** One server position (0-359 degrees clockwise) on a structured ring. */
+export interface StructuredRingServer {
+  id: string;
+  label: string;
+  position: number;
+}
+
+/** One key position and derived owner on a structured ring. */
+export interface StructuredRingKey {
+  id: string;
+  label: string;
+  position: number;
+  owner: string;
+}
+
+/** Versioned structured visual diagram payload (flow, sequence, step_trace, or ring). */
+export type StructuredDiagram =
+  | {
+      version: 1;
+      kind: "flow";
+      nodes: StructuredFlowNode[];
+      edges: StructuredFlowEdge[];
+      groups?: StructuredFlowGroup[];
+    }
+  | {
+      version: 1;
+      kind: "sequence";
+      participants: StructuredSequenceParticipant[];
+      messages: StructuredSequenceMessage[];
+    }
+  | {
+      version: 1;
+      kind: "step_trace";
+      initial_state: string;
+      events: StructuredStepTraceEvent[];
+      resulting_state: string;
+      outcome: string;
+    }
+  | {
+      version: 1;
+      kind: "ring";
+      direction: "clockwise" | "counterclockwise";
+      servers: StructuredRingServer[];
+      keys: StructuredRingKey[];
+      unavailable?: string;
+    };
+
+/** One ordered instructional block inside a note section (empty fields omitted). */
+export interface NoteBlock {
+  /** Stable block identifier within its section, surviving manual edits. */
+  id?: string;
+  type: NoteBlockType;
+  text?: string;
+  title?: string;
+  variant?: string;
+  language?: string;
+  code?: string;
+  headers?: string[];
+  rows?: string[][];
+  visual_html?: string;
+  visual_caption?: string;
+  /** Validated structured diagram; when present readers show it instead of visual_html. */
+  diagram?: StructuredDiagram | null;
+  question?: string;
+  answer?: string;
+}
+
+export interface NoteSection {
+  heading: string;
+  body: string;
+  /** Stable section identifier surviving heading edits/reordering. */
+  id?: string;
+  /** Exact outline subtopic this section covers (new per-subtopic notes). */
+  subtopic?: string;
+  /** Self-contained HTML/CSS visual rendered in a sandboxed iframe. */
+  visual_html?: string;
+  /** One-sentence caption under the section visual. */
+  visual_caption?: string;
+  /** Worked examples rendered inline between sections. */
+  examples?: NoteExample[];
+  /** Legacy Mermaid diagram fallback for older saved notes. */
+  diagram?: NoteDiagram | null;
+  /** Ordered content blocks for new notes; absent on legacy sections. */
+  blocks?: NoteBlock[];
+}
+
 export interface Note {
   topic_id: string;
   summary: string;
   sections: NoteSection[];
+  /** Legacy note-level examples fallback; new notes embed examples per section. */
   examples: NoteExample[];
   key_points: string[];
-  diagram: { kind: string; mermaid: string; caption: string } | null;
+  /** Legacy note-level diagram fallback; new notes embed diagrams per section. */
+  diagram: NoteDiagram | null;
   prompt_version: string;
   gaps?: Record<string, string[]>;
   timestamps?: Record<string, string>[];
@@ -250,7 +402,6 @@ export interface CourseDetail extends CourseLearningStats {
   playlist_batches: PlaylistBatchProgress[];
   favorite: boolean;
   pinned: boolean;
-  archived: boolean;
   folder: string | null;
   cover_color: string | null;
 }
@@ -303,6 +454,19 @@ export interface Question {
   difficulty: number;
   flagged?: boolean;
   edited?: boolean;
+  /** Assessment metadata; optional for legacy rows. */
+  category?: string;
+  objective?: string;
+  /** Stable objective id validated against the finished lesson. */
+  objective_id?: string;
+  section?: string;
+  /** Stable section id validated against the finished lesson. */
+  section_id?: string;
+  accepted_answers?: string[];
+  grading?: "exact" | "rubric";
+  rubric?: string[];
+  /** Per-option feedback keyed by exact option text. */
+  option_feedback?: Record<string, string>;
 }
 
 export interface QuizTopic {
@@ -498,6 +662,62 @@ export interface SettingsStatus {
   model_catalog: ModelCatalogItem[];
   model_error: string;
   configured: boolean;
+  /** Content-review mode: off, standard (combined), or thorough. */
+  review_mode?: "off" | "standard" | "thorough";
+  /** Optional reviewer model override; empty means the build model. */
+  reviewer_model?: string | null;
+  /** Reviewer reasoning effort override. */
+  reviewer_thinking?: string;
+}
+
+/** One structured lesson target referenced by a logical review issue. */
+export interface ReviewTarget {
+  type: "block" | "question" | "summary" | "key_point";
+  section_id?: string;
+  id: string;
+}
+
+/** One logical issue produced by the AI content reviewer. */
+export interface ReviewIssue {
+  topic_id: string;
+  topic_title: string;
+  category: string;
+  severity: "critical" | "major" | "minor" | "suggestion";
+  problem: string;
+  observed?: string;
+  expected?: string;
+  /** Stable logical issue identifier within its topic, when provided. */
+  issue_id?: string;
+  /** Structured targets affected by this logical issue. */
+  targets?: ReviewTarget[];
+  /** Legacy single-target block ref retained for older review reports. */
+  section_id?: string;
+  block_id?: string;
+  question_id?: string;
+  confidence?: string;
+  suggested_action?: string;
+  /** Optional pipeline annotation about repair or verification. */
+  note?: string;
+  /** True when targeted repair verification failed for this issue. */
+  verification_failed?: boolean;
+}
+
+/** Persisted compact content-review report attached to one build run. */
+export interface ReviewReport {
+  mode: "off" | "standard" | "thorough";
+  reviewer_model: string;
+  reviewed_topics: number;
+  skipped_manual_topics: number;
+  issues_found: number;
+  issues_corrected: number;
+  unresolved_count: number;
+  unresolved: ReviewIssue[];
+  by_severity: Record<string, number>;
+  by_category: Record<string, number>;
+  review_calls: number;
+  repair_calls: number;
+  verification_calls: number;
+  blocked_topics: string[];
 }
 
 /* Phase 3/4 payloads */
@@ -521,6 +741,8 @@ export interface BuildRun {
   questions_count: number | null;
   started_at: string;
   finished_at: string | null;
+  /** Compact content-review report for runs with review enabled. */
+  review?: ReviewReport | null;
 }
 
 export interface BuildHistoryPayload {
@@ -602,9 +824,19 @@ export interface Highlight {
   topic_id: string;
   section_index: number;
   quote: string;
-  note_text: string;
   color: string;
   created_at: string;
+}
+
+export interface StickyNote {
+  id: string;
+  course_id: string;
+  topic_id: string;
+  section_index: number;
+  quote: string;
+  note_text: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface AskCitation {
@@ -734,15 +966,4 @@ export interface PlaylistCheckPayload {
   course: { id: string; title: string };
   playlists: PlaylistSyncItem[];
   count: number;
-}
-
-export interface PdfTocEntry {
-  level: number;
-  title: string;
-  page: number;
-}
-
-export interface PdfInspectPayload {
-  page_count: number;
-  toc: PdfTocEntry[];
 }

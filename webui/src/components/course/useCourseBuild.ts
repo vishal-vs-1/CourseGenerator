@@ -40,6 +40,19 @@ export function usableSavedModel(effective: string, options: readonly string[]):
   return options.length === 0 || options.includes(trimmed) ? trimmed : "";
 }
 
+/** Resolve persisted review controls with backend defaults for unset fields. */
+function reviewFromSettings(settings: SettingsStatus): {
+  mode: string;
+  model: string;
+  thinking: string;
+} {
+  return {
+    mode: settings.review_mode ?? "standard",
+    model: settings.reviewer_model ?? "",
+    thinking: settings.reviewer_thinking ?? "off",
+  };
+}
+
 export interface UseCourseBuildArgs {
   courseId: string;
   /** Latest polled course detail; drives lifecycle effects. */
@@ -75,6 +88,12 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
   const [savedThinking, setSavedThinking] = useState("off");
   const [buildModel, setBuildModel] = useState("");
   const [buildThinking, setBuildThinking] = useState("off");
+  const [savedReviewMode, setSavedReviewMode] = useState("standard");
+  const [savedReviewerModel, setSavedReviewerModel] = useState("");
+  const [savedReviewerThinking, setSavedReviewerThinking] = useState("off");
+  const [reviewMode, setReviewModeState] = useState("standard");
+  const [reviewerModel, setReviewerModelState] = useState("");
+  const [reviewerThinking, setReviewerThinkingState] = useState("off");
   const [savingDefault, setSavingDefault] = useState(false);
   const [saveDefaultNotice, setSaveDefaultNotice] = useState<string | null>(null);
   const [saveDefaultError, setSaveDefaultError] = useState<string | null>(null);
@@ -108,6 +127,13 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
         // offered by the fallback prompt because savedModel is already filtered.
         setBuildModel(saved);
         setBuildThinking(thinking);
+        const review = reviewFromSettings(s);
+        setSavedReviewMode(review.mode);
+        setSavedReviewerModel(review.model);
+        setSavedReviewerThinking(review.thinking);
+        setReviewModeState(review.mode);
+        setReviewerModelState(review.model);
+        setReviewerThinkingState(review.thinking);
         setDefaultsLoaded(true);
       })
       .catch(() => {
@@ -129,6 +155,13 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
       setBuildCatalog(s.model_catalog ?? []);
       setSavedModel(usableSavedModel(effective, options));
       setSavedThinking(s.thinking_mode ?? "off");
+      const review = reviewFromSettings(s);
+      setSavedReviewMode(review.mode);
+      setSavedReviewerModel(review.model);
+      setSavedReviewerThinking(review.thinking);
+      setReviewModeState(review.mode);
+      setReviewerModelState(review.model);
+      setReviewerThinkingState(review.thinking);
       // Keep a still-listed selection; clear one that expired instead of
       // substituting another model or falling back to the saved default.
       setBuildModel((prev) =>
@@ -189,6 +222,9 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
       Boolean(savedModel) && (buildModels.length === 0 || buildModels.includes(savedModel));
     setBuildModel(savedListed ? savedModel : "");
     setBuildThinking(savedThinking || "off");
+    setReviewModeState(savedReviewMode);
+    setReviewerModelState(savedReviewerModel);
+    setReviewerThinkingState(savedReviewerThinking);
     setBuildError(null);
     setFallbackPrompt(null);
   }
@@ -202,12 +238,20 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
     setSaveDefaultNotice(null);
     setSaveDefaultError(null);
     try {
-      const updated = await api.saveSettings("", buildModel, buildThinking || undefined);
+      const updated = await api.saveSettings("", buildModel, buildThinking || undefined, {
+        review_mode: reviewMode,
+        reviewer_model: reviewerModel,
+        reviewer_thinking: reviewerThinking,
+      });
       const options = listedModelIds(updated);
       setBuildModels(options);
       setBuildCatalog(updated.model_catalog ?? []);
       setSavedModel(usableSavedModel(updated.stored_model ?? updated.env_model ?? buildModel, options));
       setSavedThinking(updated.thinking_mode ?? buildThinking);
+      const savedReview = reviewFromSettings(updated);
+      setSavedReviewMode(savedReview.mode);
+      setSavedReviewerModel(savedReview.model);
+      setSavedReviewerThinking(savedReview.thinking);
       const label = `Saved ${buildModel}${
         buildThinking && buildThinking !== "off" ? ` (thinking ${buildThinking})` : ""
       } as the default model.`;
@@ -270,8 +314,13 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
     try {
       // The chosen model is always sent explicitly; the server never silently
       // falls back to the saved global default. Regenerate rewrites notes and
-      // quiz for existing topics without re-extracting sources.
-      await api.startBuild(courseId, model, thinking || "off", undefined, mode);
+      // quiz for existing topics without re-extracting sources. Review config
+      // is sent on every attempt (including fallback retries).
+      await api.startBuild(courseId, model, thinking || "off", undefined, mode, {
+        review_mode: reviewMode,
+        reviewer_model: reviewerModel,
+        reviewer_thinking: reviewerThinking,
+      });
       if (options?.fallback) {
         setBuildModel(model);
         void refreshBuildSettings();
@@ -364,6 +413,51 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
     setBuildError(null);
   }
 
+  /** Persist review controls in the background while keeping local values live. */
+  function persistReview(next: {
+    reviewMode: string;
+    reviewerModel: string;
+    reviewerThinking: string;
+  }) {
+    void api
+      .saveReviewSettings({
+        review_mode: next.reviewMode,
+        reviewer_model: next.reviewerModel,
+        reviewer_thinking: next.reviewerThinking,
+      })
+      .then((updated) => {
+        const saved = reviewFromSettings(updated);
+        setSavedReviewMode(saved.mode);
+        setSavedReviewerModel(saved.model);
+        setSavedReviewerThinking(saved.thinking);
+      })
+      .catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        notify(`Could not save review settings: ${message}`, "error");
+      });
+  }
+
+  /** Change the review mode, saving best-effort for future builds. */
+  function setReviewMode(next: string) {
+    if (next === reviewMode) return;
+    setReviewModeState(next);
+    persistReview({ reviewMode: next, reviewerModel, reviewerThinking });
+  }
+
+  /** Change the reviewer model override (empty means same as build model). */
+  function setReviewerModel(next: string) {
+    if (next === reviewerModel) return;
+    setReviewerModelState(next);
+    persistReview({ reviewMode, reviewerModel: next, reviewerThinking });
+  }
+
+  /** Change the reviewer reasoning effort, saving best-effort. */
+  function setReviewerThinking(next: string) {
+    if (next === reviewerThinking) return;
+    setReviewerThinkingState(next);
+    persistReview({ reviewMode, reviewerModel, reviewerThinking: next });
+  }
+
   /** Dismiss the fallback modal without retrying. */
   function onDismissFallback() {
     setFallbackPrompt(null);
@@ -382,6 +476,12 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
     buildThinking,
     buildModelValid,
     modelOptions,
+    reviewMode,
+    reviewerModel,
+    reviewerThinking,
+    savedReviewMode,
+    savedReviewerModel,
+    savedReviewerThinking,
     savingDefault,
     saveDefaultNotice,
     saveDefaultError,
@@ -392,6 +492,9 @@ export function useCourseBuild({ courseId, detail, load, setError, notify }: Use
     onToggleAutoBuild,
     onBuildModelChange,
     onThinkingChange: setBuildThinking,
+    setReviewMode,
+    setReviewerModel,
+    setReviewerThinking,
     onSaveAsDefault,
     onUseDefault,
     onBuildClick,

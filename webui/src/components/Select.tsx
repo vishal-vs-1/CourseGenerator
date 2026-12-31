@@ -325,7 +325,7 @@ export function Select({
         value={value}
         onChange={onChange}
         disabled={disabled}
-        className={`${className} cursor-pointer appearance-none pr-8`}
+        className={`${className} max-w-full cursor-pointer appearance-none pr-8`}
         onMouseDown={handleSelectMouseDown}
         onKeyDown={handleSelectKeyDown}
         aria-haspopup="listbox"

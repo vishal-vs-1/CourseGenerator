@@ -4,7 +4,7 @@
  * - Render material type tiles (YouTube, PDF, Video, Website, Audio, Text)
  *   with active state and arrow-key navigation.
  * - Render per-type inputs: URL fields for YouTube/website; file pickers,
- *   drag-and-drop with auto-detection, PDF page range fields, optional video
+ *   drag-and-drop with auto-detection, optional video
  *   captions, a paste-text textarea for text materials, and local object-URL
  *   previews for PDF/video files.
  * - Hand one validated draft candidate to `onStage` and clear the composer on
@@ -92,7 +92,7 @@ const FILE_CONFIG: Record<
     accept: "application/pdf,.pdf",
     inputLabel: "Choose PDF file",
     dropTitle: "Drop a PDF book or chapter here",
-    dropHint: "PDF files (.pdf). You can limit the upload to a page range below.",
+    dropHint: "PDF files (.pdf). The whole book is ingested.",
     browseLabel: "Choose PDF",
   },
   video: {
@@ -257,8 +257,6 @@ export function MaterialComposer({
   const [file, setFile] = useState<File | null>(null);
   const [pastedText, setPastedText] = useState("");
   const [captions, setCaptions] = useState<File | null>(null);
-  const [pageStart, setPageStart] = useState("");
-  const [pageEnd, setPageEnd] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -272,8 +270,6 @@ export function MaterialComposer({
     setFile(null);
     setPastedText("");
     setCaptions(null);
-    setPageStart("");
-    setPageEnd("");
     setPreviewOpen(false);
   }
 
@@ -331,8 +327,6 @@ export function MaterialComposer({
       setUrl("");
       setPastedText("");
       setCaptions(null);
-      setPageStart("");
-      setPageEnd("");
       setPreviewOpen(false);
     }
     setFile(next);
@@ -388,8 +382,6 @@ export function MaterialComposer({
       file: isUrlType ? null : file,
       captions: activeType === "video" ? captions : null,
       text: activeType === "text" ? pastedText : "",
-      pageStart: activeType === "pdf" ? pageStart : "",
-      pageEnd: activeType === "pdf" ? pageEnd : "",
     };
   }
 
@@ -402,7 +394,7 @@ export function MaterialComposer({
     onPendingChange?.(hasInput ? buildCandidate() : null);
     // buildCandidate only reads the fields listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeType, url, file, pastedText, captions, pageStart, pageEnd, onPendingChange]);
+  }, [activeType, url, file, pastedText, captions, onPendingChange]);
 
   /** Validate + stage the current fields; clears them on success. */
   function stageCurrent(focusInput = false): boolean {
@@ -617,63 +609,6 @@ export function MaterialComposer({
                   />
                   <p className="text-muted mt-1 text-xs leading-relaxed">
                     Pasted text is uploaded as a Markdown file.
-                  </p>
-                </div>
-              ) : null}
-
-              {activeType === "pdf" ? (
-                <div className="space-y-2">
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label
-                        htmlFor={`${baseId}-page-start`}
-                        className="text-ink block text-xs font-medium"
-                      >
-                        From page <span className="text-faint font-normal">(optional)</span>
-                      </label>
-                      <input
-                        id={`${baseId}-page-start`}
-                        type="number"
-                        min={1}
-                        step={1}
-                        inputMode="numeric"
-                        className="input mt-1 !py-1.5 text-xs"
-                        placeholder="e.g. 1"
-                        value={pageStart}
-                        disabled={disabled}
-                        onChange={(event) => {
-                          setPageStart(event.target.value);
-                          setError(null);
-                        }}
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor={`${baseId}-page-end`}
-                        className="text-ink block text-xs font-medium"
-                      >
-                        To page <span className="text-faint font-normal">(optional)</span>
-                      </label>
-                      <input
-                        id={`${baseId}-page-end`}
-                        type="number"
-                        min={1}
-                        step={1}
-                        inputMode="numeric"
-                        className="input mt-1 !py-1.5 text-xs"
-                        placeholder="e.g. 12"
-                        value={pageEnd}
-                        disabled={disabled}
-                        onChange={(event) => {
-                          setPageEnd(event.target.value);
-                          setError(null);
-                        }}
-                      />
-                    </div>
-                  </div>
-                  <p className="text-muted text-xs leading-relaxed">
-                    Leave both page fields blank for the whole book, or set a range to ingest just
-                    one chapter.
                   </p>
                 </div>
               ) : null}

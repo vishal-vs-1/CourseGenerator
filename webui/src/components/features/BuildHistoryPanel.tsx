@@ -19,7 +19,14 @@ import { Check, ChevronDown, CircleAlert, History, RefreshCw } from "lucide-reac
 import { api } from "../../api";
 import { Collapse } from "../motion";
 import { Spinner } from "../ui";
-import type { BuildHistoryPayload, BuildRun, BuildStep } from "../../types";
+import type {
+  BuildHistoryPayload,
+  BuildRun,
+  BuildStep,
+  ReviewIssue,
+  ReviewReport,
+  ReviewTarget,
+} from "../../types";
 
 /** Props for {@link BuildHistoryPanel}. */
 export interface BuildHistoryPanelProps {
@@ -104,6 +111,200 @@ function BuildRunError({ text }: { text: string }) {
         >
           {expanded ? "Show less" : "Show full error"}
         </button>
+      ) : null}
+    </div>
+  );
+}
+
+const SEVERITY_CHIPS: Record<ReviewIssue["severity"], string> = {
+  critical: "tint-rose",
+  major: "tint-amber",
+  minor: "tint-neutral",
+  suggestion: "tint-neutral",
+};
+
+/** Resolve the compact chip tint for a review issue severity. */
+function severityChip(severity: string): string {
+  return SEVERITY_CHIPS[severity as ReviewIssue["severity"]] ?? "tint-neutral";
+}
+
+/** Format one structured review target as a compact mono reference. */
+function formatReviewTarget(target: ReviewTarget): string {
+  const id = target.id ?? "";
+  switch (target.type) {
+    case "key_point":
+      // Backend ids are usually bare key-point indices; keep already-prefixed ids stable.
+      return id.startsWith("key_point") ? id : `key_point:${id}`;
+    case "block":
+      // Block ids are only stable within a section, so include the section when known.
+      return target.section_id && id ? `${target.section_id}/${id}` : id;
+    case "summary":
+      return id || "summary";
+    default:
+      return id;
+  }
+}
+
+/** One unresolved review issue inside the expandable history report. */
+function ReviewIssueRow({ issue }: { issue: ReviewIssue }) {
+  const targets = Array.isArray(issue.targets) && issue.targets.length > 0 ? issue.targets : [];
+  const hasLegacyRefs = Boolean(issue.section_id || issue.block_id || issue.question_id);
+  const hasMeta = Boolean(issue.issue_id || targets.length > 0 || hasLegacyRefs);
+  return (
+    <li className="border-line bg-surface rounded-md border px-2.5 py-2 text-xs">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className={`chip !px-2 !py-0.5 !text-[11px] ${severityChip(issue.severity)}`}>
+          {issue.severity}
+        </span>
+        <span className="chip tint-neutral !px-2 !py-0.5 !text-[11px]">
+          {issue.category.replace(/_/g, " ")}
+        </span>
+        {issue.topic_title ? (
+          <span className="text-ink2 min-w-0 font-medium break-words">{issue.topic_title}</span>
+        ) : null}
+        {issue.confidence ? (
+          <span className="text-faint ml-auto shrink-0 whitespace-nowrap">
+            confidence {issue.confidence}
+          </span>
+        ) : null}
+      </div>
+      <p className="text-ink mt-1.5 leading-relaxed break-words">{issue.problem}</p>
+      {issue.observed || issue.expected ? (
+        <dl className="text-muted mt-1 space-y-0.5 leading-relaxed">
+          {issue.observed ? (
+            <div>
+              <dt className="inline font-medium">Observed: </dt>
+              <dd className="inline break-words">{issue.observed}</dd>
+            </div>
+          ) : null}
+          {issue.expected ? (
+            <div>
+              <dt className="inline font-medium">Expected: </dt>
+              <dd className="inline break-words">{issue.expected}</dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : null}
+      {hasMeta ? (
+        <p className="text-muted mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          {issue.issue_id ? (
+            <span>
+              issue <code className="text-ink2 font-mono break-all">{issue.issue_id}</code>
+            </span>
+          ) : null}
+          {targets.length > 0 ? (
+            <span>
+              Targets:{" "}
+              {targets.map((target, index) => (
+                <span key={`${target.type}-${target.section_id ?? ""}-${target.id}-${index}`}>
+                  {index > 0 ? ", " : null}
+                  <code className="text-ink2 font-mono break-all">
+                    {formatReviewTarget(target)}
+                  </code>
+                </span>
+              ))}
+            </span>
+          ) : (
+            <>
+              {issue.section_id ? (
+                <span>
+                  section{" "}
+                  <code className="text-ink2 font-mono break-all">{issue.section_id}</code>
+                </span>
+              ) : null}
+              {issue.block_id ? (
+                <span>
+                  block <code className="text-ink2 font-mono break-all">{issue.block_id}</code>
+                </span>
+              ) : null}
+              {issue.question_id ? (
+                <span>
+                  question{" "}
+                  <code className="text-ink2 font-mono break-all">{issue.question_id}</code>
+                </span>
+              ) : null}
+            </>
+          )}
+        </p>
+      ) : null}
+      {issue.suggested_action ? (
+        <p className="text-muted mt-1 leading-relaxed break-words">
+          Suggested action: {issue.suggested_action}
+        </p>
+      ) : null}
+      {issue.note ? (
+        <p className="text-muted mt-1 leading-relaxed break-words">
+          Review note: {issue.note}
+        </p>
+      ) : null}
+    </li>
+  );
+}
+
+/** Compact expandable content-review report attached to one build run. */
+function BuildReviewReport({ report }: { report: ReviewReport }) {
+  const [expanded, setExpanded] = useState(false);
+  const bodyId = useId();
+  const unresolved = Array.isArray(report.unresolved) ? report.unresolved : [];
+  const attentionCount = Math.max(report.unresolved_count ?? 0, unresolved.length);
+  const summary = [
+    `${report.reviewed_topics} ${report.reviewed_topics === 1 ? "topic" : "topics"} reviewed`,
+    `${report.issues_corrected} corrected`,
+    attentionCount === 0
+      ? "no remaining issues"
+      : `${attentionCount} ${attentionCount === 1 ? "requires" : "require"} attention`,
+  ];
+  if (report.skipped_manual_topics > 0) {
+    summary.push(`${report.skipped_manual_topics} manually edited skipped`);
+  }
+  const blockedTopics = Array.isArray(report.blocked_topics) ? report.blocked_topics : [];
+  const toggleLabel = expanded
+    ? "Hide review report"
+    : attentionCount > 0
+      ? "Review remaining issues"
+      : "View review report";
+
+  return (
+    <div className="border-line bg-surface2/40 mt-2 rounded-lg border px-3 py-2">
+      <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+        <p className="text-ink2 min-w-0 flex-1 text-xs leading-relaxed font-medium">
+          Review complete · {summary.join(" · ")}
+        </p>
+        <button
+          type="button"
+          className="text-accentink shrink-0 text-xs font-medium underline-offset-2 hover:underline"
+          aria-expanded={expanded}
+          aria-controls={bodyId}
+          onClick={() => setExpanded((prev) => !prev)}
+        >
+          {toggleLabel}
+        </button>
+      </div>
+      <p className="text-faint mt-0.5 text-[11px] leading-relaxed">
+        Reviewer:{" "}
+        <span className="text-ink2 font-mono break-all">{report.reviewer_model || "—"}</span> ·{" "}
+        {report.mode}
+      </p>
+      {blockedTopics.length > 0 ? (
+        <p className="tint-rose mt-1.5 rounded-md border px-2 py-1 text-xs leading-relaxed">
+          Publication blocked for: {blockedTopics.join(", ")}
+        </p>
+      ) : null}
+      {expanded ? (
+        <div id={bodyId} className="border-line mt-2 space-y-2 border-t pt-2">
+          {unresolved.length > 0 ? (
+            <ul className="space-y-2" aria-label="Unresolved review issues">
+              {unresolved.map((issue, index) => (
+                <ReviewIssueRow
+                  key={`${issue.topic_id}-${issue.category}-${index}`}
+                  issue={issue}
+                />
+              ))}
+            </ul>
+          ) : (
+            <p className="text-muted text-xs">No unresolved review issues.</p>
+          )}
+        </div>
       ) : null}
     </div>
   );
@@ -235,6 +436,10 @@ function BuildRunRow({ run }: { run: BuildRun }) {
             );
           })}
         </ol>
+      ) : null}
+
+      {run.review && run.review.mode !== "off" ? (
+        <BuildReviewReport report={run.review} />
       ) : null}
     </li>
   );

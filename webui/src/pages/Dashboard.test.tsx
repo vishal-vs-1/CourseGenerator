@@ -1,6 +1,7 @@
 /* Dashboard behavior tests: simplified Library header, compact course cards
- * with reading progress only, filters/archive menu, live build signals,
- * Continue row, Grid/List persistence, library import, and course menu actions. */
+ * with reading progress only, tabs and canonical course menu actions, live
+ * build signals, Continue row, Grid/List persistence, library import, and
+ * course menu actions. */
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -68,7 +69,6 @@ const BASE_COURSE: CourseSummary = {
   completed_topics: 12,
   favorite: false,
   pinned: false,
-  archived: false,
   folder: null,
   cover_color: null,
   question_count: 165,
@@ -101,6 +101,41 @@ const BASE_COURSE: CourseSummary = {
 
 function makeCourse(overrides: Partial<CourseSummary> = {}): CourseSummary {
   return { ...BASE_COURSE, ...overrides };
+}
+
+/** Build an untouched course with no reading or quiz activity. */
+function makeFreshCourse(overrides: Partial<CourseSummary> = {}): CourseSummary {
+  return makeCourse({
+    status: "not_started",
+    completed_topics: 0,
+    question_count: 3,
+    questions_mastered: 0,
+    questions_seen: 0,
+    questions_missed: 0,
+    mastery_pct: null,
+    read_topics: 0,
+    mastered_topics: 0,
+    reading_pct: 0,
+    coverage_pct: null,
+    accuracy_pct: null,
+    weak_topic_count: 0,
+    full_quiz_best_score: null,
+    full_quiz_latest_score: null,
+    full_quiz_count: 0,
+    mixed_sample_best_score: null,
+    mixed_sample_latest_score: null,
+    mixed_sample_avg_score: null,
+    mixed_sample_count: 0,
+    sessions_submitted: 0,
+    has_draft_session: false,
+    last_studied_at: null,
+    last_studied_topic_id: null,
+    last_studied_topic_title: null,
+    unassigned_questions: { total: 0, answered: 0, missed: 0 },
+    remaining_read_minutes: 0,
+    best_score: null,
+    ...overrides,
+  });
 }
 
 function makeSettings(configured = true): SettingsStatus {
@@ -289,7 +324,6 @@ beforeEach(() => {
         title: next.title,
         favorite: next.favorite,
         pinned: next.pinned,
-        archived: next.archived,
         folder: next.folder,
         cover_color: next.cover_color,
       },
@@ -319,22 +353,19 @@ describe("Dashboard", () => {
   it("shows simplified primary tabs plus attention tabs only when relevant", async () => {
     await renderCourses([
       makeCourse(),
-      makeCourse({ id: "c2", title: "Rust", status: "not_started", read_topics: 0 }),
+      makeFreshCourse({ id: "c2", title: "Rust" }),
       makeCourse({ id: "c3", title: "Go", folder: "Backend", status: "complete" }),
-      makeCourse({ id: "c4", title: "Archived Course", archived: true }),
     ]);
     expect(screen.getByRole("tab", { name: "All courses" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "In progress" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Completed" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Archived" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Archived" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Favorites" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Processing" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Failed" })).not.toBeInTheDocument();
-    // No secondary Active/Completed/Archived dropdown duplicates the tabs.
+    // No secondary Active/Completed dropdown duplicates the tabs.
     expect(screen.queryByLabelText("Filter library")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Archived" }));
-    expect(courseTitles()).toEqual(["Archived Course"]);
     fireEvent.click(screen.getByRole("tab", { name: "Completed" }));
     expect(courseTitles()).toEqual(["Go"]);
     fireEvent.click(screen.getByRole("tab", { name: "In progress" }));
@@ -358,7 +389,7 @@ describe("Dashboard", () => {
     expect(courseTitles()).toEqual(["Rust"]);
   });
 
-  it("filters by folder and course menu can favorite, pin, rename, archive, and change cover", async () => {
+  it("filters by folder and course menu can favorite, pin, rename, and change cover", async () => {
     await renderCourses([
       makeCourse({ folder: "Backend" }),
       makeCourse({ id: "c2", title: "Rust" }),
@@ -370,6 +401,7 @@ describe("Dashboard", () => {
     expect(courseTitles()).toEqual(["Java Fundamentals"]);
 
     const menu = await openCourseMenu("Java Fundamentals");
+    expect(within(menu).queryByRole("menuitem", { name: /Archive/i })).not.toBeInTheDocument();
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Favorite" }));
     await waitFor(() => expect(mockLibrary[0].favorite).toBe(true));
     await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
@@ -390,11 +422,38 @@ describe("Dashboard", () => {
     const coverMenu = await openCourseMenu("Java Core");
     fireEvent.click(within(coverMenu).getByLabelText("Cover color: Sage"));
     await waitFor(() => expect(mockLibrary[0].cover_color).toBe("emerald"));
+  });
 
-    const archiveMenu = await openCourseMenu("Java Core");
-    fireEvent.click(within(archiveMenu).getByRole("menuitem", { name: "Archive" }));
-    await waitFor(() => expect(mockLibrary[0].archived).toBe(true));
-    await waitFor(() => expect(screen.queryByText("Java Core")).not.toBeInTheDocument());
+  it("opens an opaque alert dialog for course deletion and closes the menu", async () => {
+    await renderCourses([makeCourse()]);
+    fireEvent.click(screen.getByRole("button", { name: "Course actions for Java Fundamentals" }));
+    const menu = await screen.findByRole("menu");
+    expect(menu).toHaveClass("bg-surface");
+    expect(menu).not.toHaveClass("panel");
+
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Delete course" }));
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete Java Fundamentals?",
+    });
+    expect(dialog).toHaveTextContent("Delete this course?");
+    expect(api.deleteCourse).not.toHaveBeenCalled();
+
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel).toHaveFocus());
+    fireEvent.click(cancel);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "Course actions for Java Fundamentals" }));
+    fireEvent.click(
+      within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Delete course" }),
+    );
+    const confirmDialog = await screen.findByRole("alertdialog", {
+      name: "Delete Java Fundamentals?",
+    });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete course" }));
+    await waitFor(() => expect(api.deleteCourse).toHaveBeenCalledWith("c1"));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
   });
 
   it("toggles favorite from the menu and updates the card marker", async () => {
@@ -415,12 +474,10 @@ describe("Dashboard", () => {
       read_topics: 18,
       topic_count: 55,
     });
-    const fresh = makeCourse({
+    const fresh = makeFreshCourse({
       id: "c2",
       title: "Python Basics",
-      read_topics: 0,
       topic_count: 12,
-      status: "not_started",
     });
     await renderCourses([started, fresh]);
     const startedCard = findCard("c1");
@@ -449,6 +506,52 @@ describe("Dashboard", () => {
     expect(within(freshCard).getByText("12 topics")).toBeInTheDocument();
     expect(within(freshCard).queryByText(/0 of 12/)).not.toBeInTheDocument();
     expect(within(freshCard).queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("shows progress and Continue instead of Ready to start once a course has activity", async () => {
+    const viewed = makeFreshCourse({
+      id: "c2",
+      title: "Viewed Course",
+      status: "not_started",
+      topic_count: 20,
+      last_studied_at: new Date().toISOString(),
+      last_studied_topic_id: "t1",
+      last_studied_topic_title: "Intro",
+    });
+    const draft = makeFreshCourse({
+      id: "c3",
+      title: "Draft Course",
+      topic_count: 10,
+      has_draft_session: true,
+    });
+    await renderCourses([viewed, draft]);
+
+    const viewedCard = findCard("c2");
+    expect(within(viewedCard).queryByText("Ready to start")).not.toBeInTheDocument();
+    expect(within(viewedCard).getByText("0 of 20 topics read")).toBeInTheDocument();
+    expect(within(viewedCard).getByRole("progressbar")).toBeInTheDocument();
+    expect(within(viewedCard).getByRole("link", { name: "Continue" })).toBeInTheDocument();
+    expect(within(viewedCard).queryByRole("link", { name: "Start" })).not.toBeInTheDocument();
+
+    const draftCard = findCard("c3");
+    expect(within(draftCard).queryByText("Ready to start")).not.toBeInTheDocument();
+    expect(within(draftCard).getByText("Unfinished quiz")).toBeInTheDocument();
+    expect(within(draftCard).getByText("0 of 10 topics read")).toBeInTheDocument();
+    expect(within(draftCard).getByRole("link", { name: "Continue" })).toBeInTheDocument();
+
+    // The In progress tab follows the same started/readiness decision.
+    fireEvent.click(screen.getByRole("tab", { name: "In progress" }));
+    expect(findCard("c2")).toBeInTheDocument();
+    expect(findCard("c3")).toBeInTheDocument();
+
+    // Compact list rows use the same started/readiness decision.
+    fireEvent.click(screen.getByLabelText("List view"));
+    await waitFor(() => expect(allCards()[0]).toHaveAttribute("data-view", "list"));
+    expect(screen.queryByText("Ready to start")).not.toBeInTheDocument();
+    const viewedRow = findCard("c2");
+    expect(within(viewedRow).getByText(/0 of 20 topics read/)).toBeInTheDocument();
+    expect(within(viewedRow).getByRole("progressbar")).toBeInTheDocument();
+    expect(within(viewedRow).getByRole("link", { name: "Continue" })).toBeInTheDocument();
   });
 
   it("tints liquid-glass cards only around the pointer with the selected cover color", async () => {

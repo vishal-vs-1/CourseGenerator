@@ -24,6 +24,7 @@ from .domain.enums import (
 from .domain.models import (
     Locator,
     Note,
+    NoteBlock,
     NoteExample,
     NoteSection,
     Question,
@@ -31,8 +32,10 @@ from .domain.models import (
     SourceCitation,
     Subtopic,
 )
+from .domain.note_blocks import block_from_dict, block_to_dict
 from .learner_backup import dump_learner_data, import_learner_data
 from .llm.prompts import PROMPT_VERSION
+from .notes.visuals import visual_html_error
 from .storage.db import Database
 from .storage.repos.bookmarks import BookmarkRepository
 from .storage.repositories import (
@@ -63,6 +66,74 @@ def _citation_json(ref: SourceCitation | None) -> dict[str, Any] | None:
         "page": ref.page,
         "excerpt": ref.excerpt,
     }
+
+
+def _section_json(section: NoteSection) -> dict[str, Any]:
+    """Serialize one note section for the backup dump (new keys only if set)."""
+    payload: dict[str, Any] = {"heading": section.heading, "body": section.body}
+    if section.id:
+        payload["id"] = section.id
+    if section.blocks:
+        payload["blocks"] = [block_to_dict(block) for block in section.blocks]
+    if section.subtopic:
+        payload["subtopic"] = section.subtopic
+    if section.examples:
+        payload["examples"] = [
+            {"title": example.title, "body": example.body} for example in section.examples
+        ]
+    if section.diagram:
+        payload["diagram"] = section.diagram
+    if section.visual_html:
+        payload["visual_html"] = section.visual_html
+    if section.visual_caption:
+        payload["visual_caption"] = section.visual_caption
+    return payload
+
+
+def _section_from_json(item: dict[str, Any]) -> NoteSection:
+    """Parse one backup section, tolerating legacy sections without new fields."""
+    raw_examples = item.get("examples")
+    examples = tuple(
+        NoteExample(title=str(example.get("title") or ""), body=str(example.get("body") or ""))
+        for example in (raw_examples if isinstance(raw_examples, list) else [])
+        if isinstance(example, dict)
+    )
+    raw_diagram = item.get("diagram")
+    raw_visual = str(item.get("visual_html") or "")
+    visual_html = (
+        raw_visual.strip() if raw_visual.strip() and visual_html_error(raw_visual) is None else ""
+    )
+    visual_caption = str(item.get("visual_caption") or "") if visual_html else ""
+    raw_blocks = item.get("blocks")
+    blocks: list[NoteBlock] = []
+    if isinstance(raw_blocks, list):
+        for entry in raw_blocks:
+            if not isinstance(entry, dict):
+                continue
+            block = block_from_dict(entry, validate_visual=True)
+            # Unsafe/empty visual content must drop the whole visual block, not
+            # leave a visible empty placeholder in the restored section.
+            if block.type == "visual" and not block.visual_html.strip() and block.diagram is None:
+                continue
+            blocks.append(block)
+    return NoteSection(
+        heading=str(item.get("heading") or ""),
+        body=str(item.get("body") or ""),
+        id=str(item.get("id") or ""),
+        subtopic=str(item.get("subtopic") or ""),
+        examples=examples,
+        diagram=raw_diagram if isinstance(raw_diagram, dict) else None,
+        visual_html=visual_html,
+        visual_caption=visual_caption,
+        blocks=tuple(blocks),
+    )
+
+
+def _string_list(value: Any) -> list[str]:
+    """Return non-empty string items from a dumped JSON list defensively."""
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value if str(item).strip()]
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -181,6 +252,15 @@ def dump_course(db: Database, course_id: str) -> dict[str, Any]:
                 "difficulty": question.difficulty,
                 "source_ref": _citation_json(question.source_ref),
                 "prompt_version": question_versions.get(question.id, PROMPT_VERSION),
+                "category": question.category,
+                "objective": question.objective,
+                "objective_id": question.objective_id,
+                "section": question.section,
+                "section_id": question.section_id,
+                "accepted_answers": list(question.accepted_answers),
+                "grading": question.grading,
+                "rubric": list(question.rubric),
+                "option_feedback": dict(question.option_feedback),
                 "stats": stats_payload,
             }
         )
@@ -194,6 +274,9 @@ def dump_course(db: Database, course_id: str) -> dict[str, Any]:
                 "title": topic.title,
                 "summary": topic.summary,
                 "position": topic.position,
+                "learning_objectives": list(topic.learning_objectives),
+                "learning_objective_ids": list(topic.learning_objective_ids),
+                "prerequisites": list(topic.prerequisites),
                 "subtopics": [
                     {
                         "text": subtopic.text,
@@ -205,10 +288,7 @@ def dump_course(db: Database, course_id: str) -> dict[str, Any]:
                 "note": (
                     {
                         "summary": note.summary,
-                        "sections": [
-                            {"heading": section.heading, "body": section.body}
-                            for section in note.sections
-                        ],
+                        "sections": [_section_json(section) for section in note.sections],
                         "examples": [
                             {"title": example.title, "body": example.body}
                             for example in note.examples
@@ -466,7 +546,17 @@ def _import_topics(
         if not old_id or not title:
             raise ValueError("course file topic is missing id or title")
         summary = str(raw.get("summary") or "")
-        new_topic_id = topics_repo.create_topic(course_id, title, summary)
+        raw_objective_ids = raw.get("learning_objective_ids")
+        new_topic_id = topics_repo.create_topic(
+            course_id,
+            title,
+            summary,
+            learning_objectives=_string_list(raw.get("learning_objectives")),
+            prerequisites=_string_list(raw.get("prerequisites")),
+            learning_objective_ids=(
+                _string_list(raw_objective_ids) if isinstance(raw_objective_ids, list) else None
+            ),
+        )
         topic_map[old_id] = new_topic_id
         subtopics: list[Subtopic] = []
         raw_subtopics = raw.get("subtopics")
@@ -540,12 +630,7 @@ def _import_topics(
                     ),
                     prompt_version=str(raw_note.get("prompt_version") or PROMPT_VERSION),
                     sections=tuple(
-                        NoteSection(
-                            heading=str(item.get("heading") or ""),
-                            body=str(item.get("body") or ""),
-                        )
-                        for item in raw_sections
-                        if isinstance(item, dict)
+                        _section_from_json(item) for item in raw_sections if isinstance(item, dict)
                     ),
                     examples=tuple(
                         NoteExample(
@@ -599,6 +684,19 @@ def _import_questions(
         options = tuple(str(item) for item in raw.get("options") or [] if str(item).strip())
         if qtype is QuestionType.MCQ and (len(options) < 2 or answer not in options):
             continue
+        raw_feedback = raw.get("option_feedback")
+        option_feedback = (
+            {str(key): str(value) for key, value in raw_feedback.items() if str(key).strip()}
+            if isinstance(raw_feedback, dict)
+            else {}
+        )
+        grading_raw = str(raw.get("grading") or "exact").strip().lower().replace("-", "_")
+        grading = (
+            "rubric"
+            if grading_raw
+            in {"rubric", "descriptive", "self_assess", "self_assessment", "self assessment"}
+            else "exact"
+        )
         new_question_id = new_id("q")
         try:
             question = Question(
@@ -613,6 +711,15 @@ def _import_questions(
                 explanation=explanation or "No explanation was stored.",
                 difficulty=max(1, min(3, int(raw.get("difficulty") or 2))),
                 source_ref=None,
+                category=str(raw.get("category") or ""),
+                objective=str(raw.get("objective") or ""),
+                objective_id=str(raw.get("objective_id") or ""),
+                section=str(raw.get("section") or ""),
+                section_id=str(raw.get("section_id") or ""),
+                accepted_answers=tuple(_string_list(raw.get("accepted_answers"))),
+                grading=grading,
+                rubric=tuple(_string_list(raw.get("rubric"))),
+                option_feedback=option_feedback,
             )
         except ValueError:
             continue

@@ -14,8 +14,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..domain.answers import short_answer_matches
+from ..domain.answers import is_rubric_answer, short_answer_matches
 from ..domain.enums import QuestionType
+from ..domain.note_blocks import block_to_dict
 from .deps import AppContainer
 from .media import source_file_url
 
@@ -101,7 +102,11 @@ def _source_payload(container: AppContainer, source: Any, job: Any = None) -> di
 
 
 def _question_json(question: Any) -> dict[str, Any]:
-    """Serialize a quiz Question for the API (no source references)."""
+    """Serialize a quiz Question for the API (no source references).
+
+    Assessment metadata is always emitted with safe legacy defaults so the SPA
+    has a stable contract for both new and old rows.
+    """
     return {
         "id": question.id,
         "course_id": question.course_id,
@@ -115,6 +120,15 @@ def _question_json(question: Any) -> dict[str, Any]:
         "difficulty": question.difficulty,
         "flagged": bool(getattr(question, "flagged", False)),
         "edited": bool(getattr(question, "edited_at", None)),
+        "category": str(getattr(question, "category", "") or ""),
+        "objective": str(getattr(question, "objective", "") or ""),
+        "objective_id": str(getattr(question, "objective_id", "") or ""),
+        "section": str(getattr(question, "section", "") or ""),
+        "section_id": str(getattr(question, "section_id", "") or ""),
+        "accepted_answers": list(getattr(question, "accepted_answers", ()) or ()),
+        "grading": str(getattr(question, "grading", "exact") or "exact"),
+        "rubric": list(getattr(question, "rubric", ()) or ()),
+        "option_feedback": dict(getattr(question, "option_feedback", {}) or {}),
     }
 
 
@@ -133,11 +147,19 @@ def _topic_json(topic: Any) -> dict[str, Any]:
 def _answers_match(question: Any, chosen: str) -> bool:
     """Grade one submitted answer.
 
-    MCQ/true-false compare exact option text. Typed answers use the forgiving
-    rules in ``domain/answers.py``.
+    MCQ/true-false compare exact option text. Exact-graded typed answers use
+    the forgiving rules in ``domain/answers.py`` including stored
+    ``accepted_answers``. Rubric-graded short answers are never auto-graded
+    through the string matcher.
     """
     if question.type is QuestionType.SHORT:
-        return short_answer_matches(str(question.answer), chosen)
+        if is_rubric_answer(getattr(question, "grading", "exact")):
+            return False
+        return short_answer_matches(
+            str(question.answer),
+            chosen,
+            accepted_answers=getattr(question, "accepted_answers", ()) or (),
+        )
     return bool(chosen == question.answer)
 
 
@@ -153,13 +175,38 @@ def _review_state_json(state: Any) -> dict[str, Any]:
 
 
 def _note_json(note: Any) -> dict[str, Any]:
-    """Serialize a generated Note for the API."""
+    """Serialize a generated Note for the API.
+
+    New optional section keys are included only when present so legacy notes
+    keep their existing API payload shape.
+    """
+    sections: list[dict[str, Any]] = []
+    for section in note.sections:
+        payload: dict[str, Any] = {"heading": section.heading, "body": section.body}
+        if getattr(section, "id", ""):
+            payload["id"] = section.id
+        if getattr(section, "subtopic", ""):
+            payload["subtopic"] = section.subtopic
+        examples = list(getattr(section, "examples", ()) or ())
+        if examples:
+            payload["examples"] = [
+                {"title": example.title, "body": example.body} for example in examples
+            ]
+        diagram = getattr(section, "diagram", None)
+        if diagram:
+            payload["diagram"] = diagram
+        if getattr(section, "visual_html", ""):
+            payload["visual_html"] = section.visual_html
+        if getattr(section, "visual_caption", ""):
+            payload["visual_caption"] = section.visual_caption
+        blocks = list(getattr(section, "blocks", ()) or ())
+        if blocks:
+            payload["blocks"] = [block_to_dict(block) for block in blocks]
+        sections.append(payload)
     return {
         "topic_id": note.topic_id,
         "summary": note.summary,
-        "sections": [
-            {"heading": section.heading, "body": section.body} for section in note.sections
-        ],
+        "sections": sections,
         "examples": [{"title": example.title, "body": example.body} for example in note.examples],
         "key_points": list(note.key_points),
         "diagram": note.diagram,

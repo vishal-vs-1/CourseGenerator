@@ -25,8 +25,10 @@ export interface NoteSelection {
   quote: string;
   /** Zero-based nearest note section index; falls back to 0. */
   sectionIndex: number;
-  /** Viewport anchor point (right/bottom of the selection range). */
+  /** Viewport anchor at the selection focus endpoint (last-line end / backward start). */
   position: { x: number; y: number };
+  /** Cloned DOM range snapshot used to find intersecting saved highlights. */
+  range: Range;
 }
 
 /**
@@ -38,6 +40,8 @@ export interface SelectionLike {
   rangeCount: number;
   anchorNode: Node | null;
   focusNode: Node | null;
+  /** Caret offset at the selection focus when available (direction detection). */
+  focusOffset?: number;
   toString(): string;
   getRangeAt(index: number): Range;
 }
@@ -145,16 +149,34 @@ export function captureSelection(
   // Selecting text inside a form control or dialog must never open the toolbar.
   if (isBlockedElement(anchorElement)) return null;
   const range = current.getRangeAt(0);
-  const rect = range.getBoundingClientRect();
+  const bounding = range.getBoundingClientRect();
+  const rects =
+    typeof range.getClientRects === "function"
+      ? Array.from(range.getClientRects()).filter((rect) => rect.width > 0 || rect.height > 0)
+      : [];
+  // Anchor at the actual focus end of the selection instead of the union
+  // bounding box: backward selections open near the first line and multiline
+  // forward selections open at the real last-line endpoint rather than the
+  // longest line's right edge.
+  const backward =
+    typeof current.focusOffset === "number" &&
+    current.focusNode === range.startContainer &&
+    current.focusOffset === range.startOffset &&
+    !(current.focusNode === range.endContainer && current.focusOffset === range.endOffset);
+  const firstRect = rects[0];
+  const lastRect = rects[rects.length - 1];
+  const anchor = backward
+    ? firstRect
+      ? { x: firstRect.left, y: firstRect.bottom }
+      : { x: bounding.left, y: bounding.top }
+    : lastRect
+      ? { x: lastRect.right, y: lastRect.bottom }
+      : { x: bounding.right || bounding.left, y: bounding.bottom };
   return {
     quote: quote.slice(0, MAX_QUOTE_LENGTH),
     sectionIndex: resolveSectionIndex(container, range.startContainer),
-    position: {
-      // Anchor under the right edge of the selection; the popover clamps
-      // itself to the viewport and flips above when space is tight.
-      x: rect.right || rect.left,
-      y: rect.bottom,
-    },
+    position: anchor,
+    range: range.cloneRange(),
   };
 }
 

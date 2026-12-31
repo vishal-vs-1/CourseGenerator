@@ -170,6 +170,13 @@ export default function CoursePage() {
     void refreshAll();
   }, [refreshAll]);
 
+  // A started build reports progress in the global BuildDock; close the setup
+  // dialog as soon as the server confirms it is running. Reopening while a
+  // build is running still shows the minimal Working/ Cancel state.
+  useEffect(() => {
+    if (detail?.building) setGenerateOpen(false);
+  }, [detail?.building]);
+
   // Reader link "Open Visual OCR settings" asks Materials to open Generate.
   useEffect(() => {
     function onOpenGenerate() {
@@ -178,25 +185,6 @@ export default function CoursePage() {
     window.addEventListener("cg:open-generate", onOpenGenerate);
     return () => window.removeEventListener("cg:open-generate", onOpenGenerate);
   }, []);
-
-  const onToggleArchive = useCallback(async () => {
-    if (!detail) return;
-    try {
-      await api.updateCourse(courseId, { archived: !detail.archived });
-      if (!detail.archived) {
-        pushToast({ message: "Course archived.", tone: "success" });
-        navigate("/");
-      } else {
-        await refreshAll();
-        pushToast({ message: "Course restored.", tone: "success" });
-      }
-    } catch (err) {
-      pushToast({
-        message: err instanceof Error ? err.message : String(err),
-        tone: "error",
-      });
-    }
-  }, [courseId, detail, navigate, pushToast, refreshAll]);
 
   // Load duplicate-topic suggestions lazily when Materials is opened (or while
   // the merge review dialog is open), keeping course-detail polling lightweight.
@@ -266,7 +254,6 @@ export default function CoursePage() {
           onOpenCoverage={() => setCoverageOpen(true)}
           onOpenHistory={() => setHistoryOpen(true)}
           onOpenExport={() => setExportOpen(true)}
-          onToggleArchive={onToggleArchive}
         />
       ) : null}
 
@@ -492,8 +479,14 @@ export default function CoursePage() {
           saveDefaultNotice: build.saveDefaultNotice,
           saveDefaultError: build.saveDefaultError,
           buildError: build.buildError,
+          reviewMode: build.reviewMode,
+          reviewerModel: build.reviewerModel,
+          reviewerThinking: build.reviewerThinking,
           onBuildModelChange: build.onBuildModelChange,
           onThinkingChange: build.onThinkingChange,
+          onReviewModeChange: build.setReviewMode,
+          onReviewerModelChange: build.setReviewerModel,
+          onReviewerThinkingChange: build.setReviewerThinking,
           onSaveAsDefault: build.onSaveAsDefault,
           onBuildClick: build.onBuildClick,
           onUseDefault: build.onUseDefault,
@@ -501,6 +494,9 @@ export default function CoursePage() {
         }}
         visual={{
           enabled: detail.visual_enabled,
+          hasVideo: detail.sources.some(
+            (source) => source.kind === "youtube_video" || source.kind === "local_video",
+          ),
           timing: detail.visual_timing,
           height: detail.visual_height,
           onToggle: materials.onToggleVisual,

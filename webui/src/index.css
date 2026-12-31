@@ -85,6 +85,38 @@
   --fuchsia-ink: #655075;
   --fuchsia-line: #e1d9e8;
 
+  /* Reader saved-highlight fills (CSS Custom Highlight API). */
+  --highlight-yellow: rgb(244 186 101 / 0.42);
+  --highlight-green: rgb(103 214 160 / 0.36);
+  --highlight-blue: rgb(146 183 245 / 0.42);
+  --highlight-pink: rgb(240 128 128 / 0.32);
+  --highlight-purple: rgb(182 160 245 / 0.42);
+
+  /* Opaque paired tokens for sandboxed HTML/CSS note visuals and standalone
+     exports. Always pair each surface with its ink/line token; accent-ink is
+     reserved for text/icons on accent fills. Mirrored in render/diagram.py,
+     diagramVisual.ts, and the hosted app. */
+  --diagram-surface: #ffffff;
+  --diagram-surface-2: #f0f2f5;
+  --diagram-ink: #171a20;
+  --diagram-ink-2: #2b303a;
+  --diagram-muted: #586170;
+  --diagram-line: #cdd2da;
+  --diagram-accent: #285ab5;
+  --diagram-accent-ink: #ffffff;
+  --diagram-emphasis-surface: #eaf0fb;
+  --diagram-emphasis-ink: #1f4692;
+  --diagram-emphasis-line: #c5d6f2;
+  --diagram-warning-surface: #fdf5e8;
+  --diagram-warning-ink: #7a4a08;
+  --diagram-warning-line: #eed8b0;
+  --diagram-failure-surface: #fdf0f0;
+  --diagram-failure-ink: #b22d2d;
+  --diagram-failure-line: #f1cccc;
+  --diagram-success-surface: #edf7f1;
+  --diagram-success-ink: #18754a;
+  --diagram-success-line: #c9e4d5;
+
   /* Elevation: a quiet slate shadow (contact + restrained ambient) plus a top
      specular hairline that reads subtly in both themes. */
   --shadow-panel:
@@ -170,6 +202,36 @@
   --fuchsia-bg: rgb(224 166 219 / 0.12);
   --fuchsia-ink: #e0a6db;
   --fuchsia-line: rgb(224 166 219 / 0.28);
+
+  /* Reader saved-highlight fills (CSS Custom Highlight API). */
+  --highlight-yellow: rgb(244 186 101 / 0.34);
+  --highlight-green: rgb(103 214 160 / 0.28);
+  --highlight-blue: rgb(146 183 245 / 0.32);
+  --highlight-pink: rgb(240 128 128 / 0.28);
+  --highlight-purple: rgb(182 160 245 / 0.34);
+
+  /* Opaque dark diagram tokens: semantic tint surfaces composited over the
+     dark canvas so diagrams never rely on translucent tints or inherited ink. */
+  --diagram-surface: #1c1c1c;
+  --diagram-surface-2: #252525;
+  --diagram-ink: #f4f2ee;
+  --diagram-ink-2: #b8b5af;
+  --diagram-muted: #969696;
+  --diagram-line: #4a4a4a;
+  --diagram-accent: #f4ba65;
+  --diagram-accent-ink: #121212;
+  --diagram-emphasis-surface: #2a2f36;
+  --diagram-emphasis-ink: #92b7f5;
+  --diagram-emphasis-line: #4b5a6e;
+  --diagram-warning-surface: #362f25;
+  --diagram-warning-ink: #f4ba65;
+  --diagram-warning-line: #6b5524;
+  --diagram-failure-surface: #352828;
+  --diagram-failure-ink: #f08080;
+  --diagram-failure-line: #7a3a3a;
+  --diagram-success-surface: #25322c;
+  --diagram-success-ink: #67d6a0;
+  --diagram-success-line: #2e5e43;
 
   --shadow-panel:
     0 1px 2px rgb(0 0 0 / 0.38),
@@ -1030,6 +1092,507 @@
     color: var(--rose-ink);
   }
 
+  /* Structured diagram renderer: uses only paired opaque --diagram-* tokens
+     so light/dark/glass themes keep readable labels and SVG contrast. */
+  .structured-diagram-visual {
+    --sd-surface: var(--diagram-surface);
+    --sd-surface-2: var(--diagram-surface-2);
+    --sd-ink: var(--diagram-ink);
+    --sd-ink-2: var(--diagram-ink-2);
+    --sd-line: var(--diagram-line);
+    --sd-accent: var(--diagram-accent);
+    color: var(--diagram-ink);
+    font-size: 0.875rem;
+    line-height: 1.45;
+  }
+  /* Semantic tone aliases feed surface/ink/line/stroke variables across SVG
+     shapes, labels, and HTML trace badges without hardcoded colors. */
+  .structured-diagram-visual .tone-active {
+    --sd-surface: var(--diagram-accent);
+    --sd-ink: var(--diagram-accent-ink);
+    --sd-ink-2: var(--diagram-accent-ink);
+    --sd-line: var(--diagram-accent);
+    --sd-accent: var(--diagram-accent);
+  }
+  .structured-diagram-visual .tone-success {
+    --sd-surface: var(--diagram-success-surface);
+    --sd-ink: var(--diagram-success-ink);
+    --sd-ink-2: var(--diagram-success-ink);
+    --sd-line: var(--diagram-success-line);
+    --sd-accent: var(--diagram-success-ink);
+  }
+  .structured-diagram-visual .tone-failure {
+    --sd-surface: var(--diagram-failure-surface);
+    --sd-ink: var(--diagram-failure-ink);
+    --sd-ink-2: var(--diagram-failure-ink);
+    --sd-line: var(--diagram-failure-line);
+    --sd-accent: var(--diagram-failure-ink);
+  }
+  .structured-diagram-visual .tone-warning {
+    --sd-surface: var(--diagram-warning-surface);
+    --sd-ink: var(--diagram-warning-ink);
+    --sd-ink-2: var(--diagram-warning-ink);
+    --sd-line: var(--diagram-warning-line);
+    --sd-accent: var(--diagram-warning-ink);
+  }
+  .structured-diagram-visual .tone-alternative,
+  .structured-diagram-visual .tone-inactive {
+    --sd-surface: var(--diagram-surface-2);
+    --sd-ink: var(--diagram-muted);
+    --sd-ink-2: var(--diagram-muted);
+    --sd-line: var(--diagram-line);
+    --sd-accent: var(--diagram-muted);
+  }
+  .structured-diagram-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    scrollbar-color: var(--diagram-line) transparent;
+  }
+  .structured-diagram-scroll:focus-visible {
+    outline: 2px solid var(--diagram-accent);
+    outline-offset: 2px;
+  }
+  .structured-diagram-visual [role="button"]:focus-visible {
+    outline: 2px solid var(--diagram-accent);
+    outline-offset: 2px;
+  }
+  .structured-flow-svg,
+  .structured-sequence-svg {
+    display: block;
+    width: 100%;
+    min-width: 560px;
+    height: auto;
+    margin-inline: auto;
+  }
+  .structured-arrow-marker {
+    fill: var(--sd-accent, var(--diagram-accent));
+  }
+  .structured-arrow-marker.is-muted {
+    fill: var(--diagram-muted);
+  }
+
+  /* Flow diagram SVG. */
+  .structured-group-box {
+    fill: var(--diagram-surface-2);
+    stroke: var(--diagram-line);
+    stroke-width: 1;
+    stroke-dasharray: 4 4;
+  }
+  .structured-group-label {
+    fill: var(--diagram-muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .structured-edge-line {
+    stroke: var(--sd-accent);
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .structured-edge.is-back-edge .structured-edge-line {
+    stroke-dasharray: 6 4;
+  }
+  .structured-edge-label-bg {
+    fill: var(--diagram-surface);
+    stroke: var(--diagram-line);
+    stroke-width: 1;
+  }
+  .structured-edge-label-text {
+    fill: var(--diagram-ink-2);
+    font-size: 11px;
+  }
+  .structured-flow-node-box {
+    fill: var(--sd-surface);
+    stroke: var(--sd-line);
+    stroke-width: 1.5;
+  }
+  .structured-node-label {
+    fill: var(--sd-ink);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .structured-node-detail {
+    fill: var(--sd-ink-2);
+    font-size: 11px;
+  }
+  .structured-flow-node.tone-alternative .structured-flow-node-box,
+  .structured-flow-node.tone-inactive .structured-flow-node-box {
+    stroke-dasharray: 6 4;
+  }
+
+  /* Sequence diagram SVG. */
+  .structured-participant-box {
+    fill: var(--diagram-surface-2);
+    stroke: var(--diagram-line);
+    stroke-width: 1.5;
+  }
+  .structured-participant-label {
+    fill: var(--diagram-ink);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .structured-lifeline {
+    stroke: var(--diagram-line);
+    stroke-width: 1.5;
+    stroke-dasharray: 4 4;
+  }
+  .structured-message-line {
+    stroke: var(--sd-accent);
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+  .structured-message.is-response .structured-message-line {
+    stroke-dasharray: 6 4;
+  }
+  .structured-message.tone-alternative .structured-message-line,
+  .structured-message.tone-inactive .structured-message-line {
+    stroke-dasharray: 6 4;
+  }
+  .structured-message-label-bg {
+    fill: var(--diagram-surface);
+    stroke: var(--diagram-line);
+    stroke-width: 1;
+  }
+  .structured-message-label-text {
+    fill: var(--diagram-ink);
+    font-size: 11.5px;
+  }
+  .structured-message-index-bg {
+    fill: var(--diagram-surface-2);
+    stroke: var(--diagram-line);
+    stroke-width: 1;
+  }
+  .structured-message-index-text {
+    fill: var(--diagram-ink-2);
+    font-size: 10px;
+    font-weight: 700;
+  }
+
+  /* Step trace timeline, dot meter, delta, and outcome badge. */
+  .structured-trace-flow {
+    display: grid;
+    gap: 0.75rem;
+    min-width: 0;
+  }
+  .structured-trace-card,
+  .structured-state-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.65rem 0.75rem;
+    border: 1px solid var(--diagram-line);
+    border-left: 3px solid var(--diagram-accent);
+    border-radius: 0.65rem;
+    background: var(--diagram-surface);
+    color: var(--diagram-ink);
+  }
+  .structured-state-label {
+    color: var(--diagram-ink);
+    font-weight: 600;
+  }
+  .structured-state-value {
+    color: var(--diagram-ink-2);
+    overflow-wrap: anywhere;
+  }
+  .structured-trace-events {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 0 1rem;
+    border-left: 2px solid var(--diagram-line);
+    display: grid;
+    gap: 0.6rem;
+  }
+  .structured-trace-event {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    min-width: 0;
+  }
+  .structured-event-step {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.55rem;
+    height: 1.55rem;
+    margin-left: -1.85rem;
+    border: 1px solid var(--diagram-emphasis-line);
+    border-radius: 999px;
+    background: var(--diagram-emphasis-surface);
+    color: var(--diagram-emphasis-ink);
+    font-size: 0.75rem;
+    font-weight: 700;
+  }
+  .structured-event-card {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: grid;
+    gap: 0.3rem;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid var(--diagram-line);
+    border-radius: 0.6rem;
+    background: var(--diagram-surface);
+  }
+  .structured-event-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .structured-event-label {
+    color: var(--diagram-ink);
+    font-weight: 600;
+  }
+  .structured-event-transition {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem;
+    font-size: 0.8125rem;
+    color: var(--diagram-muted);
+  }
+  .structured-event-prev {
+    color: var(--diagram-muted);
+  }
+  .structured-event-arrow {
+    color: var(--diagram-accent);
+    font-weight: 700;
+  }
+  .structured-event-state {
+    color: var(--diagram-ink);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .structured-meter {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem;
+  }
+  .structured-meter-dot {
+    display: inline-block;
+    width: 0.5rem;
+    height: 0.5rem;
+    border: 1px solid var(--diagram-line);
+    border-radius: 999px;
+    background: var(--diagram-surface-2);
+  }
+  .structured-meter-dot.is-filled {
+    border-color: var(--diagram-accent);
+    background: var(--diagram-accent);
+  }
+  .structured-delta {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.15rem;
+    padding: 0.05rem 0.35rem;
+    border: 1px solid var(--diagram-line);
+    border-radius: 999px;
+    background: var(--diagram-surface-2);
+    color: var(--diagram-ink-2);
+    font-size: 0.75rem;
+    font-weight: 700;
+  }
+  .structured-delta.is-up {
+    border-color: var(--diagram-success-line);
+    background: var(--diagram-success-surface);
+    color: var(--diagram-success-ink);
+  }
+  .structured-delta.is-down {
+    border-color: var(--diagram-warning-line);
+    background: var(--diagram-warning-surface);
+    color: var(--diagram-warning-ink);
+  }
+  .structured-delta.is-same {
+    color: var(--diagram-muted);
+  }
+  .structured-outcome-badge {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    margin: 0;
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--sd-line);
+    border-radius: 0.6rem;
+    background: var(--sd-surface);
+    color: var(--sd-ink);
+    font-weight: 600;
+  }
+  .structured-outcome-badge.tone-alternative,
+  .structured-outcome-badge.tone-inactive {
+    border-style: dashed;
+  }
+
+  /* Ring diagram SVG and interactive legend. */
+  .structured-ring-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    align-items: center;
+  }
+  .structured-ring-scroll {
+    flex: 1 1 280px;
+    min-width: 0;
+    display: flex;
+    justify-content: center;
+  }
+  .structured-ring {
+    width: 100%;
+    max-width: 340px;
+    min-width: 260px;
+    height: auto;
+    display: block;
+    margin: 0 auto;
+    overflow: visible;
+  }
+  .structured-ring-track {
+    fill: none;
+    stroke: var(--diagram-line);
+    stroke-width: 2;
+  }
+  .structured-ring-inner {
+    fill: none;
+    stroke: var(--diagram-line);
+    stroke-width: 1;
+    stroke-dasharray: 4 4;
+  }
+  .structured-ring-direction-arrow {
+    stroke: var(--diagram-muted);
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+  .structured-ring-ownership {
+    stroke: var(--diagram-accent);
+    stroke-width: 3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .structured-ring-label-leader {
+    stroke: var(--diagram-line);
+    stroke-width: 1;
+  }
+  .structured-ring-server circle {
+    fill: var(--diagram-emphasis-surface);
+    stroke: var(--diagram-emphasis-line);
+    stroke-width: 2;
+  }
+  .structured-ring-server text {
+    fill: var(--diagram-emphasis-ink);
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .structured-ring-server.is-offset text {
+    fill: var(--diagram-ink);
+  }
+  .structured-ring-server.is-owner circle {
+    fill: var(--diagram-accent);
+    stroke: var(--diagram-accent);
+    stroke-width: 3;
+  }
+  .structured-ring-server.is-owner text {
+    fill: var(--diagram-accent-ink);
+  }
+  .structured-ring-server.is-owner.is-offset text {
+    fill: var(--diagram-accent);
+  }
+  .structured-ring-server.is-unavailable circle {
+    fill: var(--diagram-failure-surface);
+    stroke: var(--diagram-failure-line);
+    stroke-dasharray: 4 3;
+  }
+  .structured-ring-server.is-unavailable text {
+    fill: var(--diagram-failure-ink);
+  }
+  .structured-ring-unavailable-slash {
+    stroke: var(--diagram-failure-ink);
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+  .structured-ring-server .structured-ring-unavailable-label {
+    fill: var(--diagram-failure-ink);
+    font-size: 10px;
+    font-weight: 600;
+  }
+  .structured-ring-key {
+    cursor: pointer;
+  }
+  .structured-ring-key circle {
+    fill: var(--diagram-surface-2);
+    stroke: var(--diagram-accent);
+    stroke-width: 2;
+  }
+  .structured-ring-key text {
+    fill: var(--diagram-ink);
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .structured-ring-key.is-offset text {
+    fill: var(--diagram-ink);
+  }
+  .structured-ring-key.is-selected circle {
+    fill: var(--diagram-accent);
+    stroke: var(--diagram-accent);
+    stroke-width: 2.5;
+  }
+  .structured-ring-key.is-selected text {
+    fill: var(--diagram-accent-ink);
+  }
+  .structured-ring-key.is-selected.is-offset text {
+    fill: var(--diagram-accent);
+  }
+  .structured-ring-key:hover circle,
+  .structured-ring-key:focus-visible circle {
+    stroke: var(--diagram-ink);
+    stroke-width: 3;
+  }
+  .structured-diagram-visual .structured-ring-key:focus-visible {
+    outline: none;
+  }
+  .structured-ring-direction {
+    fill: var(--diagram-muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .structured-ring-legend {
+    flex: 1 1 220px;
+    min-width: 0;
+    color: var(--diagram-ink-2);
+    font-size: 0.8125rem;
+  }
+  .structured-ring-legend p {
+    margin: 0.25rem 0;
+    color: var(--diagram-ink);
+  }
+  .structured-ring-legend ul {
+    margin: 0 0 0.5rem;
+    padding-left: 1.2em;
+  }
+  .structured-ring-legend li.is-selected {
+    color: var(--diagram-ink);
+    font-weight: 600;
+  }
+  .structured-ring-legend li.is-owner {
+    color: var(--diagram-accent);
+    font-weight: 600;
+  }
+  .structured-ring-legend li.is-unavailable {
+    color: var(--diagram-failure-ink);
+  }
+  .structured-ring-owner-change {
+    color: var(--diagram-warning-ink);
+    font-weight: 600;
+  }
+  .structured-ring-direction-legend {
+    color: var(--diagram-muted);
+  }
+
   /* KaTeX math sits inline with prose and scrolls horizontally when wide. */
   .note-prose .katex {
     font-size: 1.08em;
@@ -1233,6 +1796,22 @@
     touch-action: manipulation;
   }
 
+  /* Safe-area helpers for notched phones (paired with viewport-fit=cover).
+     Prefer the max(...) paddings at call sites when a base inset is needed. */
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .pt-safe {
+    padding-top: env(safe-area-inset-top);
+  }
+  .px-safe {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+  .bottom-safe {
+    bottom: env(safe-area-inset-bottom);
+  }
+
   /* Lightweight CSS-only tooltip for elements carrying `data-tooltip`; native
      `title` attributes remain the no-CSS fallback. The element needs
      `position: relative` (or this class). Pointer and keyboard users reveal
@@ -1289,6 +1868,17 @@
   .btn-danger,
   .btn-danger-ghost {
     min-height: 2.5rem;
+  }
+}
+
+/* iOS Safari zooms focused form controls below 16px; keep mobile inputs
+   readable and zoom-free while leaving desktop density untouched. Checkboxes
+   and radios keep their compact native sizing. */
+@media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  textarea,
+  select {
+    font-size: 16px !important;
   }
 }
 
@@ -1354,6 +1944,24 @@
     text-shadow:
       0 0 4px rgb(255 244 220 / 0.85),
       0 0 14px rgb(244 186 101 / 0.7);
+  }
+
+  /* Saved reader highlights paint the original text inline without wrapping
+     markdown nodes; noteHighlights.ts registers one Highlight per color. */
+  ::highlight(note-highlight-yellow) {
+    background-color: var(--highlight-yellow);
+  }
+  ::highlight(note-highlight-green) {
+    background-color: var(--highlight-green);
+  }
+  ::highlight(note-highlight-blue) {
+    background-color: var(--highlight-blue);
+  }
+  ::highlight(note-highlight-pink) {
+    background-color: var(--highlight-pink);
+  }
+  ::highlight(note-highlight-purple) {
+    background-color: var(--highlight-purple);
   }
 
   /* Right-rail scroll-spy TOC links: active section highlighted via aria-current. */
@@ -1533,66 +2141,6 @@
   }
 }
 
-/* In-app "Reduce motion" preference (html[data-reduce-motion="true"]):
-   mirror the OS media block so animations, transitions, and hover/press
-   transforms settle immediately without waiting for the OS setting. */
-html[data-reduce-motion="true"] {
-  scroll-behavior: auto;
-}
-html[data-reduce-motion="true"] *,
-html[data-reduce-motion="true"] *::before,
-html[data-reduce-motion="true"] *::after {
-  animation-duration: 0.01ms !important;
-  animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
-  scroll-behavior: auto !important;
-}
-html[data-reduce-motion="true"] .animate-rise,
-html[data-reduce-motion="true"] .animate-pop,
-html[data-reduce-motion="true"] .animate-nudge,
-html[data-reduce-motion="true"] .tick-draw,
-html[data-reduce-motion="true"] .animate-bar,
-html[data-reduce-motion="true"] .skeleton,
-html[data-reduce-motion="true"] .slideover-panel,
-html[data-reduce-motion="true"] input[type="checkbox"]:checked,
-html[data-reduce-motion="true"] input[type="radio"]:checked,
-html[data-reduce-motion="true"] .check-pop {
-  animation: none !important;
-}
-html[data-reduce-motion="true"] .skeleton {
-  background-position: 50% 0;
-}
-html[data-reduce-motion="true"] .panel-hover:hover,
-html[data-reduce-motion="true"] .course-card:hover,
-html[data-reduce-motion="true"] .btn-primary:hover:not(:disabled),
-html[data-reduce-motion="true"] .btn-primary:active:not(:disabled),
-html[data-reduce-motion="true"] .btn-ghost:active:not(:disabled),
-html[data-reduce-motion="true"] .btn-quiet:active:not(:disabled),
-html[data-reduce-motion="true"] .btn-danger:active:not(:disabled),
-html[data-reduce-motion="true"] .btn-danger-ghost:active:not(:disabled),
-html[data-reduce-motion="true"] button:active:not(:disabled),
-html[data-reduce-motion="true"] [role="button"]:active:not([aria-disabled="true"]),
-html[data-reduce-motion="true"] input[type="checkbox"]:active:not(:disabled),
-html[data-reduce-motion="true"] input[type="radio"]:active:not(:disabled),
-html[data-reduce-motion="true"] [class^="hover:-translate"]:hover,
-html[data-reduce-motion="true"] [class*=" hover:-translate"]:hover,
-html[data-reduce-motion="true"] [class^="hover:translate"]:hover,
-html[data-reduce-motion="true"] [class*=" hover:translate"]:hover,
-html[data-reduce-motion="true"] [class^="hover:scale"]:hover,
-html[data-reduce-motion="true"] [class*=" hover:scale"]:hover {
-  transform: none !important;
-}
-html[data-reduce-motion="true"] .tooltip::after {
-  transform: translate(-50%, 0) !important;
-  transition: none !important;
-}
-html[data-reduce-motion="true"] .cg-confetti-layer,
-html[data-reduce-motion="true"] .cg-confetti-piece {
-  display: none !important;
-  animation: none !important;
-}
-
-
 /* Collapsible Sources panel: keep the summary marker hidden and rotate the chevron. */
 summary.sources-toggle {
   list-style: none;
@@ -1611,6 +2159,15 @@ details.sources-panel[open] > summary .sources-chevron {
     transition: none;
   }
 }
-html[data-reduce-motion="true"] .sources-chevron {
-  transition: none;
+
+/* Sticky-note anchor: bare note glyph — black outline in light mode;
+   yellow-filled interior with warm-white (--ink) outline in dark mode. */
+.sticky-note-marker {
+  color: var(--ink);
+}
+.sticky-note-marker svg {
+  fill: transparent;
+}
+html[data-theme="dark"] .sticky-note-marker svg {
+  fill: var(--amber-ink);
 }

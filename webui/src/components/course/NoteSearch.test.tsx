@@ -66,11 +66,13 @@ describe("NoteSearch", () => {
     expect(screen.queryByText(/matches?$/)).not.toBeInTheDocument();
   });
 
-  it("clears the query via the clear button", () => {
+  it("clears the query via the clear button without a shortcut tooltip", () => {
     render(<NoteSearch note={makeNote()} />);
     const input = screen.getByRole("searchbox", { name: "Search in this note" });
     fireEvent.change(input, { target: { value: "balanced" } });
-    fireEvent.click(screen.getByRole("button", { name: "Clear note search" }));
+    const clear = screen.getByRole("button", { name: "Clear note search" });
+    expect(clear).toHaveAttribute("title", "Clear search");
+    fireEvent.click(clear);
     expect(input).toHaveValue("");
     expect(screen.queryByRole("list", { name: "Note search results" })).not.toBeInTheDocument();
   });

@@ -84,6 +84,10 @@ describe("SourcePlayer dock modes", () => {
     expect(frame).toHaveAttribute("src", "/files/s1.pdf#page=12");
     const openLink = screen.getByRole("link", { name: /Open in new tab/ });
     expect(openLink).toHaveAttribute("href", "/files/s1.pdf#page=12");
+    expect(screen.getByRole("button", { name: "Close source player" })).toHaveAttribute(
+      "title",
+      "Close",
+    );
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);

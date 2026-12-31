@@ -120,6 +120,20 @@ describe("AnimatedModal", () => {
     await waitFor(() => expect(dialog).toHaveFocus());
   });
 
+  it("supports alertdialog semantics for destructive confirmations", () => {
+    render(
+      <AnimatedModal
+        open
+        onClose={() => undefined}
+        ariaLabel="Delete course?"
+        ariaRole="alertdialog"
+      >
+        <button type="button">Cancel</button>
+      </AnimatedModal>,
+    );
+    expect(screen.getByRole("alertdialog", { name: "Delete course?" })).toBeInTheDocument();
+  });
+
   it("shrink-wraps the dialog shell to caller-sized content instead of w-full", () => {
     render(
       <AnimatedModal open onClose={() => undefined} ariaLabel="Narrow dialog">

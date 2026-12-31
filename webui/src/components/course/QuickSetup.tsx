@@ -218,7 +218,7 @@ export function QuickSetup({
               Drop a PDF book or video file here
             </p>
             <p className="text-muted mt-1 text-xs">
-              PDF page ranges, video captions, audio/text uploads, articles, and playlist sync
+              Video captions, audio/text uploads, articles, and playlist sync
               are available in the Materials tab.
             </p>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">

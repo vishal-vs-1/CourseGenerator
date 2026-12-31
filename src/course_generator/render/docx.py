@@ -8,11 +8,15 @@ simple heading/body styles.
 from __future__ import annotations
 
 import io
+import re
 import zipfile
 from collections.abc import Sequence
+from html import unescape
 from xml.sax.saxutils import escape
 
-from ..domain.models import CourseTopic, Note
+from ..domain.models import CourseTopic, Note, NoteBlock
+from ..notes.structured_diagram import structured_diagram_plain_text
+from .diagram import decode_visual_caption
 
 _CONTENT_TYPES = (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
@@ -71,6 +75,105 @@ def _paragraph(text: str, style: str | None = None, *, bold: bool = False) -> st
     return f"<w:p>{props}{''.join(runs)}</w:p>"
 
 
+_STYLE_BLOCK_RE = re.compile(r"<style\b[^>]*>.*?</style>", re.IGNORECASE | re.DOTALL)
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _plain_visual_text(visual_html: str) -> str:
+    """Reduce an HTML/CSS visual to readable plain text for DOCX fallback.
+
+    Args:
+        visual_html: Validated self-contained HTML/CSS visual fragment.
+
+    Returns:
+        Whitespace-collapsed text content with style/tag markup stripped.
+    """
+    without_css = _STYLE_BLOCK_RE.sub(" ", visual_html)
+    without_tags = _TAG_RE.sub(" ", without_css)
+    return " ".join(unescape(without_tags).split())
+
+
+def _callout_heading(block: NoteBlock) -> str:
+    """Build the callout label from variant and optional title."""
+    variant = block.variant.strip().replace("_", " ")
+    title = block.title.strip()
+    if variant and title:
+        return f"{variant.capitalize()}: {title}"
+    if variant:
+        return variant.capitalize()
+    return title
+
+
+def _docx_table_paragraphs(block: NoteBlock) -> list[str]:
+    """Render a table block as simple escaped Word paragraphs."""
+    headers = [str(cell) for cell in block.headers]
+    rows = [[str(cell) for cell in row] for row in block.rows]
+    if not headers and not rows:
+        return []
+    paragraphs: list[str] = []
+    if block.text.strip():
+        paragraphs.append(_paragraph(block.text.strip(), bold=True))
+    if headers:
+        paragraphs.append(_paragraph(" | ".join(headers), bold=True))
+    paragraphs.extend(_paragraph(" | ".join(row)) for row in rows)
+    return paragraphs
+
+
+def _docx_block_paragraphs(block: NoteBlock) -> list[str]:
+    """Render one ordered note block as WordprocessingML paragraphs."""
+    if block.type == "paragraph":
+        return [_paragraph(block.text)] if block.text.strip() else []
+    if block.type == "code":
+        code = block.code or block.text
+        return [_paragraph(code.rstrip("\n"), "Code")] if code.strip() else []
+    if block.type == "output":
+        text = block.text.rstrip("\n")
+        if not text.strip():
+            return []
+        return [_paragraph("Output", bold=True), _paragraph(text, "Code")]
+    if block.type == "callout":
+        text = block.text.strip()
+        if not text:
+            return []
+        paragraphs: list[str] = []
+        heading = _callout_heading(block)
+        if heading:
+            paragraphs.append(_paragraph(heading, bold=True))
+        paragraphs.append(_paragraph(text))
+        return paragraphs
+    if block.type == "table":
+        return _docx_table_paragraphs(block)
+    if block.type == "example":
+        text = block.text.strip()
+        if not text:
+            return []
+        title = block.title.strip() or "Example"
+        return [_paragraph(f"Example: {title}", bold=True), _paragraph(text, "Code")]
+    if block.type == "visual":
+        paragraphs = []
+        if block.visual_caption.strip():
+            caption = decode_visual_caption(block.visual_caption.strip())
+            paragraphs.append(_paragraph(f"Visual: {caption}", bold=True))
+        if block.diagram:
+            visual_text = structured_diagram_plain_text(block.diagram)
+        elif block.visual_html.strip():
+            visual_text = _plain_visual_text(block.visual_html)
+        else:
+            visual_text = ""
+        if visual_text:
+            paragraphs.append(_paragraph(visual_text))
+        return paragraphs
+    if block.type == "self_check":
+        question = (block.question or block.text).strip()
+        if not question:
+            return []
+        paragraphs = [_paragraph(f"Check your understanding: {question}", bold=True)]
+        if block.answer.strip():
+            paragraphs.append(_paragraph(f"Answer: {block.answer.strip()}", bold=True))
+        return paragraphs
+    return [_paragraph(block.text)] if block.text.strip() else []
+
+
 def render_docx(
     course_title: str,
     topics: Sequence[CourseTopic],
@@ -96,7 +199,30 @@ def render_docx(
         body.append(_paragraph(note.summary))
         for section in note.sections:
             body.append(_paragraph(section.heading, "Heading2"))
+            if section.subtopic:
+                body.append(_paragraph(f"Subtopic: {section.subtopic}", bold=True))
+            if section.blocks:
+                for block in section.blocks:
+                    body.extend(_docx_block_paragraphs(block))
+                if section.diagram and section.diagram.get("mermaid"):
+                    body.append(_paragraph("Diagram", bold=True))
+                    body.append(_paragraph(section.diagram["mermaid"], "Code"))
+                continue
             body.append(_paragraph(section.body))
+            if section.visual_html:
+                if section.visual_caption:
+                    caption = decode_visual_caption(section.visual_caption)
+                    body.append(_paragraph(f"Visual: {caption}", bold=True))
+                visual_text = _plain_visual_text(section.visual_html)
+                if visual_text:
+                    body.append(_paragraph(visual_text))
+            if section.diagram and section.diagram.get("mermaid"):
+                body.append(_paragraph("Diagram", bold=True))
+                body.append(_paragraph(section.diagram["mermaid"], "Code"))
+            for example in section.examples:
+                if example.title:
+                    body.append(_paragraph(f"Example: {example.title}", bold=True))
+                body.append(_paragraph(example.body, "Code"))
         if note.examples:
             body.append(_paragraph("Examples", "Heading2"))
             for example in note.examples:

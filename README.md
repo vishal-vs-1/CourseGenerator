@@ -15,17 +15,28 @@ using the API key you configure; local ASR and OCR stay on this machine.
 - **Sources**: YouTube video or playlist (pick videos on a selection screen with
   thumbnails, Shorts/long filters, range select, and saved-playlist sync checks
   for newly added videos), local video (+ optional sidecar VTT captions), local
-  audio (transcribed by local Parakeet ASR), PDF books (optional page range, TOC
-  chapter picker, scanned-page OCR when **Extract slide text** is enabled, and
+  audio (transcribed by local Parakeet ASR), PDF books (whole-book upload;
+  legacy page-range fields stay API-only, scanned-page OCR when **Extract slide
+  text** is enabled, and
   ~50-page chunks for long-book topic extraction, with same-title topics from
   different chunks merged into one topic using combined subtopics; notes/quizzes
   receive the full chunk or video transcript context), Markdown/text uploads,
   and public web articles (with an SSRF guard).
-- **Notes & reader**: deep, topic-segmented study notes with explained sections,
-  worked examples, key takeaways, and optional Mermaid diagrams. The reader
-  renders GitHub-flavored Markdown, LaTeX math (KaTeX), syntax-highlighted code
-  (long blocks collapse after 12 lines), callouts, and strict-mode Mermaid with
-  zoom, native fullscreen, reset, and SVG download using bundled offline fonts.
+- **Notes & reader**: deep, topic-segmented study notes with model-ordered
+  teaching blocks (paragraphs, code/output, callouts, tables, worked examples,
+  self-checks), key takeaways, and optional visuals. Structured diagrams
+  (`flow`, `sequence`, `step_trace`, `ring`) render as connected inline SVG
+  diagrams (layered flow with groups/edge labels, sequence lifelines with
+  request/response arrows, improved step trace with state meters/outcome badge,
+  and interactive ring keeping original labels with direction, owner highlight,
+  unavailable-server and before/after ownership cues), using shared light/dark/
+  Dark Glass tokens, semantic tones, accessible text equivalents, and mobile
+  horizontal scroll. Custom HTML/CSS visuals remain a sandboxed fallback for
+  concepts structured diagrams cannot express, and legacy Mermaid diagrams stay
+  read-only for old notes. The reader renders GitHub-flavored Markdown, LaTeX
+  math (KaTeX), syntax-highlighted code (long blocks collapse after 12 lines),
+  callouts, and strict-mode Mermaid with zoom, native fullscreen, reset, and SVG
+  download using bundled offline fonts.
   The calm reading layout keeps the lesson heading, "N min read" estimate,
   visible **Test yourself** / **Flashcards** actions and the previous topic quiz
   result (**Retry test** / **Practice again**) near the top, Bookmark, Ask, text
@@ -41,7 +52,16 @@ using the API key you configure; local ASR and OCR stay on this machine.
   animated check and rollback on failure. More opens in-note search, focus mode,
   personal notes, highlights, one lazily loaded **Sources & references**
   disclosure, and extension questions; the right rail is the only table of
-  contents. Reading position is stored as section + relative offset
+  contents. Selecting note text opens a compact toolbar whose five color
+  swatches apply a highlight immediately (no separate Highlight button), whose
+  transparent slashed swatch removes highlight paint over the selected range,
+  and whose Note, Ask, and Card buttons handle the other actions. Highlights
+  paint the quote in the chosen color and are listed under Highlights
+  (re-highlighting overlapping text replaces the overlapping range), while Note creates a
+  separate sticky note whose tiny
+  superscript marker above the end of the quoted text opens an
+  editable/deletable note card. Reading
+  position is stored as section + relative offset
   (whole-document ratio fallback; no anchor above the first section), so
   expanding content or changing fonts does not lose your place. **Mark as read**
   records reading completion independently of quiz mastery. Notes stay
@@ -85,7 +105,7 @@ using the API key you configure; local ASR and OCR stay on this machine.
   sections. **Flashcards** are part of Practice too (All cards / Needs review /
   Unseen with topic-scoped counts preserved across the Quiz/Flashcards toggle).
 - **Library, creation & design**: **Library** header with favorites, pins,
-  archive, folders, always-visible search/sort, Grid/List views, distinct muted
+  folders, always-visible search/sort, Grid/List views, distinct muted
   course identity palettes/cover presets, processing/failed signals only when
   attention is needed, and a minimal **Continue learning** LRU slider (liquid
   glass tinted by the active slide's course cover color) with one
@@ -105,27 +125,40 @@ using the API key you configure; local ASR and OCR stay on this machine.
   options, and YouTube playlist handoff to selection. Backup import lives in the
   Library actions menu. The course workspace uses **Learn / Practice /
   Materials** tabs with an overflow menu (Edit course, Generation settings, Edit
-  content, Coverage, Build history, Export, Backup, Archive). The light palette
+  content, Coverage, Build history, Export, Backup). The light palette
   is cool slate; the dark palette is warm charcoal (`#121212`/`#1c1c1c`/
   `#252525`/`#2b2b2b`/`#363636`) with a warm amber accent (`#f4ba65`) and dark
   button text; Inter drives the UI while Newsreader is reserved for reading
-  content. Motion is purposeful (button press, menus, progress fill, details,
-  check pop, course-card hover) with OS and in-app reduced-motion support and no
+  content. Studio and hosted share the same learner UI design system and
+  behavior (highlight/sticky-note/selection toolbar decisions, responsive
+  mobile bottom sheets with safe-area padding and 16px mobile inputs, 40px
+  touch targets, touch-swipe Continue slider, and shared toast/settings
+  styling); hosted only omits studio generation/materials/sources/curation
+  controls. Motion is purposeful (button press, menus, progress fill, details,
+  check pop, course-card hover) with OS `prefers-reduced-motion` support and no
   whole-page navigation animation. One global BuildDock (plus the Generate
   dialog's detailed progress) is the only AI-generation indicator. Settings is
   one screen: Appearance (System/Light/Dark/Dark Glass theme, reading
-  size/typeface/width, reduce motion), AI configuration (single form, model picker + manual Refresh
-  preserving pending edits, Save disabled until changed), Speech recognition,
+  size/typeface/width; one card-level hover info tooltip instead of inline
+  hints), AI configuration (single form, model picker + manual Refresh
+  preserving pending edits, Model and Thinking side-by-side, Save disabled until
+  changed; one card-level info tooltip only for useful API-key/thinking notes,
+  nothing extra on Save), Speech recognition,
   Storage (real runtime paths with copy/open, size breakdown, per-course usage,
   Manage storage cleanup confirmations), and System (missing tools shown
   prominently with healthy dependencies collapsed behind "All installed",
   Diagnostics details), with accurate local-storage vs external-processing
   wording; no misleading footer. The user-facing Usage section was removed
   (backend token tracking remains for diagnostics/build history).
-- **Personal layer**: SQLite bookmarks, five-color highlights with notes,
-  per-topic personal notes, grounded **Ask this course** chat with verified
-  citations, and global `Ctrl+K` full-text search across courses, topics/notes,
-  questions, and transcripts.
+- **Personal layer**: SQLite bookmarks, five-color quote highlights painted
+  inline on note text and listed under Highlights (color/delete/Ask only;
+  overlapping selections replace/trim earlier highlights instead of stacking,
+  and the selection toolbar's transparent swatch erases highlighted ranges),
+  separate sticky notes anchored to quoted passages (private note text stored
+  apart from highlights; tiny superscript marker above the quote end opens an
+  editable/deletable note card), per-topic personal notes, grounded **Ask this course** chat with
+  verified citations, and global `Ctrl+K` full-text search across courses,
+  topics/notes, questions, and transcripts.
 - **Curation & coverage**: compact coverage summary (topic/subtopic/supported/
   unsupported counts, unsupported-topic filter, per-topic rows) with an
   on-demand per-topic detailed matrix (windowed source columns inside a
@@ -152,37 +185,70 @@ using the API key you configure; local ASR and OCR stay on this machine.
   using the same picker as course creation; the source list is paginated with
   search/status filters, checkboxes for bulk delete, one controlled row menu at
   a time, Retry only on failed sources, and type icons. **Generate** opens a
-  compact dialog (Model, Thinking, Extract slide text, Generate, Advanced:
-  Regenerate with an overwrite/preserve confirmation dialog, Save as default, Use
-  default) with exact overwrite/preserve wording. Source readiness/recovery
-  stays separate from AI generation, and failures surface only when attention is
-  needed. Once a build starts the Generate dialog shows only Working… and
-  Cancel; the global BuildDock owns detailed progress.
-- **Builds & exports**: background builds stream SSE progress to the global dock
-  and course/dialog views, with fallback polling while disconnected, cancel,
-  persisted history, and token telemetry. Progress uses actual completed work
-  units per stage (`done`/`total`), stays monotonic, derives overall percent from
-  `work_done/work_total` once all stage totals are known, reserves 100% for a
-  confirmed complete status, shows an indeterminate indicator when any stage
-  total is unknown, computes current-stage ETA only after enough observations
-  (samples reset when a stage resumes), and shows tracked failed/skipped item
-  counts when positive (failed extraction lessons, failed per-topic notes,
-  skipped manually edited notes). Elapsed time ticks locally from `started_at`,
-  ETA is labeled as the current stage in short human wording, and completed
-  builds show an animated tick. JSON backup
+  compact dialog (Model, Thinking, compact Content review controls, Extract
+  slide text, Generate, Advanced: Regenerate with an overwrite/preserve
+  confirmation dialog, Save as default, Use default) with exact overwrite/
+  preserve wording. Content review settings stay minimal: a Review generated
+  content checkbox with Standard (combined lesson+quiz) / Thorough (separate
+  reviews + focused verification) mode, an optional reviewer model (defaults to
+  the build model), and reviewer thinking; the same controls live in Settings
+  and changes are sent with each build and persisted best-effort. Source
+  readiness/recovery stays separate from AI generation, and failures surface
+  only when attention is needed. Once a build starts the Generate dialog shows
+  only Working… and Cancel; the global BuildDock owns detailed progress
+  including Reviewing content / Applying corrections stages when review is on.
+- **Builds, review & exports**: background builds stream SSE progress to the
+  global dock and course/dialog views, with fallback polling while disconnected,
+  cancel, persisted history, and token telemetry. Progress uses actual completed
+  work units per stage (`done`/`total`; including review/repair when enabled),
+  stays monotonic, derives overall percent from `work_done/work_total` once all
+  stage totals are known, reserves 100% for a confirmed complete status, shows
+  an indeterminate indicator when any stage total is unknown, computes
+  current-stage ETA only after enough observations (samples reset when a stage
+  resumes), and shows tracked failed/skipped item counts when positive (failed
+  extraction lessons, failed per-topic notes, skipped manually edited notes).
+  Elapsed time ticks locally from `started_at`, ETA is labeled as the current
+  stage in short human wording, and completed builds show an animated tick.
+  Generated lessons/quizzes pass structural validation and an optional AI
+  content reviewer that reports one logical defect with a stable `issue_id`
+  and structured targets across affected blocks/key points/summary/questions
+  (with severities and source-error awareness: the reviewer independently
+  flags demonstrably wrong source math/facts as `source_error` instead of
+  copying them). It applies atomic multi-target repair patches (capped at 4
+  logical issues / 12 target patches per topic), verifies with explicit
+  per-issue verdicts (`resolved`/`partially_resolved`/`unresolved`/
+  `regression`/`inconclusive`) over the complete corrected lesson+quiz with one
+  bounded follow-up repair/verification round, reverts only failed issue
+  groups while keeping unrelated verified fixes, skips manually edited notes
+  and never alters manual/flagged/answered questions, and blocks a topic
+  (rolling back previous content with saved totals reported) when a critical
+  issue remains unresolved. Blocked/errored attempts are kept as unpublished
+  review drafts so review can be retried without regeneration; the completion
+  message reports rolled-back totals. Deterministic content checks were
+  intentionally removed — see `docs/DECISION_HISTORY.md` for the rationale and
+  tradeoff. Suggestions are ignored; the same reviewer prompt/schema is
+  versioned and exported lesson/quiz prompts moved subject-specific examples
+  into teaching strategies. Reviewer calls use a configurable separate
+  model/thinking via the gateway and record per-task token usage. Build history
+  shows a compact expandable review report (topics reviewed, issues corrected,
+  attention counts, unresolved logical issues with `issue_id`, structured
+  targets and severity, notes, and blocked topics). JSON backup
   (`course-generator-dump/2`) restores course content, bookmarks, session result
   snapshots, immutable question snapshots, exact created/submitted/interacted
   timestamps, navigator state, frozen session scope and timer deadline,
   persisted newly-mastered ids, and learner
-  data (highlights, personal notes, reading completions, first/last views, custom
-  flashcards, ratings, saved playlists, library settings),
+  data (highlights, sticky notes, personal notes, reading completions,
+  first/last views, custom flashcards, ratings, saved playlists, library
+  settings; legacy highlight notes convert to sticky notes on import),
   while `/1` backups remain importable (preserving remapped retry question ids
   and `__unassigned__` scope). It works alongside printable HTML, Word
   `.docx`, Anki TSV/CSV, Obsidian ZIP, and Markdown exports.
 - **LLM**: **OpenCode Zen is the only supported AI provider right now** — bring
   one OpenCode Zen API key and pick a model from its catalog. Direct OpenAI,
   Anthropic, Google, OpenRouter, or local-model keys are not supported. Calls go
-  live — there is no cached or offline fallback.
+  live — there is no cached or offline fallback. Content review is optional and
+  disabled for API callers that do not opt in; the Settings UI defaults it to
+  Standard while builds without an explicit/saved review mode stay off.
 
 ## Tech stack
 
@@ -331,8 +397,30 @@ src/course_generator/
   web/          # FastAPI app, routers, services, and built SPA host
 webui/          # React + Vite + Tailwind SPA source and frontend tests
 tests/          # offline unit/integration tests and Markdown golden files
-docs/           # HLD, LLD, and component design-system references
+docs/           # HLD, LLD, component design system, and decision history
 ```
+
+## Hosted learner project (`hosted/`)
+
+`hosted/` is a separate, standalone project for hosting the learner experience
+without the local ingestion/generation stack (no yt-dlp, ffmpeg, Tesseract, or
+Parakeet). The root app remains the offline studio that creates and exports
+courses as JSON; the hosted app lets admins import those JSON files and lets
+learners study them:
+
+- OAuth (OIDC) login, admin/member roles, per-course access grants with an Ask
+  mode permission, per-user study data, per-user star, admin-only course rename
+  and soft delete (removes grants/library associations, keeps rows hidden).
+- Reading notes, practice/quizzes, flashcards, mistakes, highlights, sticky
+  notes, personal notes, bookmarks, search, exports, and grounded Ask when
+  enabled, using the studio's shared learner UI design, responsive mobile
+  bottom-sheet/safe-area behavior, and highlight/sticky/selection decisions.
+- No course generation, curation, materials/sources UI/API, uploads, pin,
+  folders, or cover editing. Imported segment text stays internal only for
+  Ask grounding.
+
+It keeps SQLite (see `hosted/README.md` for why and how to run/deploy it) and
+has its own `pyproject.toml`, SPA build, and tests.
 
 ## Documentation
 
@@ -341,6 +429,9 @@ docs/           # HLD, LLD, and component design-system references
   testing strategy.
 - [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) — component design values,
   tokens, typography, motion, and interaction conventions.
+- [`docs/DECISION_HISTORY.md`](docs/DECISION_HISTORY.md) — local history of
+  developer-driven decisions, reversals, and removed approaches; required reading
+  while analyzing issues.
 - [`AGENTS.md`](AGENTS.md) — engineering rules for agents and humans working in
   this repository.
 

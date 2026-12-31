@@ -1,6 +1,6 @@
 /* Add-material modal for an existing course. Reuses the same MaterialComposer
  * picker as course creation (URL auto-detection, file drop type detection,
- * PDF page range, captions, audio/text/article support), validates duplicates
+ * captions, audio/text/article support), validates duplicates
  * across the staged list, adds sequentially, and routes YouTube playlists to
  * the selection screen. */
 

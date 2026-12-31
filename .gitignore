@@ -22,6 +22,9 @@ data/
 node_modules/
 src/course_generator/web/static/spa/
 
+# Separate hosted learner repository (CourseWeb)
+/hosted/
+
 # Editors / OS
 .idea/
 .vscode/

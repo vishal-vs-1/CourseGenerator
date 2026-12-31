@@ -2,9 +2,8 @@
  *
  * Responsibilities:
  * - Render an accessible dropdown with Flashcards, JSON backup export,
- *   Favorite/Unfavorite, Pin/Unpin, inline Rename, Move to folder, Archive/
- *   Unarchive, cover-color preset swatches (including Auto), and a two-step
- *   inline Delete confirmation.
+ *   Favorite/Unfavorite, Pin/Unpin, inline Rename, Move to folder, cover-color
+ *   preset swatches (including Auto), and a two-step inline Delete confirmation.
  * - Close on outside click, focus leaving the menu, or Escape; support
  *   Enter/Space (native button) plus arrow/Home/End navigation.
  * - Animate scale/fade open and close with Framer Motion while honoring
@@ -12,13 +11,12 @@
  *
  * Boundaries:
  * - No data fetching or cache updates: every mutation (including title,
- *   favorite, pinned, archived, folder, cover_color) is delegated to
+ *   favorite, pinned, folder, cover_color) is delegated to
  *   `onUpdate`, and deletion to `onDelete`.
  * - Never renders destructive or secondary actions inline on the card face.
  */
 
 import {
-  Archive,
   Check,
   Download,
   Ellipsis,
@@ -41,11 +39,11 @@ import { api } from "../../api";
 import type { CourseUpdateInput } from "../../api";
 import { recordLastVisited } from "../../courseTheme";
 import { useViewportPlacement } from "../../hooks/useViewportPlacement";
-import { DropdownPanel } from "../motion";
+import { AnimatedModal, DropdownPanel } from "../motion";
 import { COVER_PRESETS, getCoverPreset } from "./coverPresets";
 
 /** Internal sub-view shown inside the dropdown panel. */
-type MenuView = "main" | "rename" | "folder" | "confirm-delete";
+type MenuView = "main" | "rename" | "folder";
 
 /** Props for {@link CourseMenu}. */
 export interface CourseMenuProps {
@@ -57,8 +55,6 @@ export interface CourseMenuProps {
   favorite: boolean;
   /** Whether the course is currently pinned. */
   pinned: boolean;
-  /** Whether the course is currently archived. */
-  archived: boolean;
   /** Current folder name, or null when unfiled. */
   folder: string | null;
   /** Current `cover_color` preset key, or null for Auto. */
@@ -97,7 +93,6 @@ export function CourseMenu({
   courseTitle,
   favorite,
   pinned,
-  archived,
   folder,
   coverColor,
   knownFolders = [],
@@ -107,6 +102,7 @@ export function CourseMenu({
 }: CourseMenuProps) {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<MenuView>("main");
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [renameValue, setRenameValue] = useState(courseTitle);
   const [renameError, setRenameError] = useState<string | null>(null);
@@ -119,7 +115,6 @@ export function CourseMenu({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const cancelRef = useRef<HTMLButtonElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const initialFocusRef = useRef<"first" | "last">("first");
   const mountedRef = useRef(true);
@@ -178,8 +173,6 @@ export function CourseMenu({
         const target =
           initialFocusRef.current === "last" ? items[items.length - 1] : items[0];
         target?.focus();
-      } else if (view === "confirm-delete") {
-        cancelRef.current?.focus();
       } else {
         inputRef.current?.focus();
         inputRef.current?.select();
@@ -264,13 +257,18 @@ export function CourseMenu({
     }
   }
 
-  /** Await deletion, then close if the card is still mounted. */
+  /** Await deletion from the confirmation dialog, then close if still mounted. */
   async function onConfirmDelete() {
+    if (busy) return;
     setBusy(true);
     try {
       await onDelete(courseId);
+      if (mountedRef.current) {
+        setDeleteOpen(false);
+        setOpen(false);
+      }
     } finally {
-      if (mountedRef.current) resetAndClose();
+      if (mountedRef.current) setBusy(false);
     }
   }
 
@@ -329,31 +327,45 @@ export function CourseMenu({
   }
 
   const menuLabel = `Course actions for ${courseTitle}`;
-  const resolvedPlacement = useViewportPlacement(open, triggerRef, menuRef, placement);
+  const viewportPlacement = useViewportPlacement(
+    open,
+    triggerRef,
+    menuRef,
+    placement,
+    view,
+  );
   const placementClass =
-    resolvedPlacement === "down"
-      ? "top-full mt-1.5 origin-top-right"
-      : "bottom-full mb-1.5 origin-bottom-right";
+    viewportPlacement.placement === "down"
+      ? "top-full mt-2 origin-top-right"
+      : "bottom-full mb-2 origin-bottom-right";
   const itemClass =
     "text-ink2 hover:bg-hover hover:text-ink flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50";
   const activePreset = getCoverPreset(coverColor);
 
   return (
-    <div
-      ref={rootRef}
-      className="relative"
-      onBlur={(event) => {
-        const next = event.relatedTarget as Node | null;
-        // Only close when focus actually leaves the menu container.
-        if (next && !busy && rootRef.current && !rootRef.current.contains(next)) {
-          resetAndClose();
-        }
-      }}
-    >
+    <>
+      <div
+        ref={rootRef}
+        className="relative"
+        onBlur={(event) => {
+          const next = event.relatedTarget as Node | null;
+          // Only close when focus actually leaves the menu container and the
+          // separate delete dialog is not owning focus.
+          if (
+            next &&
+            !busy &&
+            !deleteOpen &&
+            rootRef.current &&
+            !rootRef.current.contains(next)
+          ) {
+            resetAndClose();
+          }
+        }}
+      >
       <button
         ref={triggerRef}
         type="button"
-        className="btn-ghost !h-8 !w-8 !p-0"
+        className="btn-ghost touch-target !h-10 !w-10 !p-0 sm:!h-8 sm:!w-8"
         aria-label={menuLabel}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -380,9 +392,12 @@ export function CourseMenu({
         id={menuId}
         role="menu"
         aria-label={menuLabel}
-        placement={resolvedPlacement === "down" ? "bottom" : "top"}
-        className={`panel absolute right-0 z-30 w-64 p-1.5 shadow-[var(--shadow-pop)] ${placementClass}`}
-        style={{ maxHeight: "min(34rem, calc(100vh - 5rem))", overflowY: "auto" }}
+        placement={viewportPlacement.placement === "down" ? "bottom" : "top"}
+        className={`border-line bg-surface absolute right-0 z-30 w-[min(16rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] rounded-xl border p-1.5 shadow-[var(--shadow-pop)] ${placementClass}`}
+        style={{
+          maxHeight: `min(${viewportPlacement.maxHeight}px, 34rem)`,
+          overflowY: "auto",
+        }}
         onKeyDown={onMenuKeyDown}
       >
             {view === "rename" ? (
@@ -515,41 +530,6 @@ export function CourseMenu({
                   </button>
                 </div>
               </form>
-            ) : view === "confirm-delete" ? (
-              <div
-                role="group"
-                aria-label={`Confirm delete ${courseTitle}`}
-                className="bg-rosebg/60 rounded-lg p-2"
-              >
-                <p className="text-ink px-0.5 text-xs font-semibold">Delete this course?</p>
-                <p className="text-muted mt-0.5 px-0.5 text-xs leading-snug">
-                  This removes its sources, notes, and quiz history.
-                </p>
-                <div className="mt-2 flex items-center gap-1.5">
-                  <button
-                    ref={cancelRef}
-                    type="button"
-                    className="btn-quiet flex-1 justify-center !py-1.5 text-xs"
-                    disabled={busy}
-                    onClick={() => setView("main")}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-danger-ghost !border-roseline !bg-rosebg !text-roseink flex-1 justify-center !py-1.5"
-                    disabled={busy}
-                    onClick={() => void onConfirmDelete()}
-                  >
-                    {busy ? (
-                      <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    )}
-                    Confirm
-                  </button>
-                </div>
-              </div>
             ) : (
               <>
                 <Link
@@ -651,20 +631,6 @@ export function CourseMenu({
                   />
                   Move to folder
                 </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={itemClass}
-                  disabled={busy}
-                  onClick={() => void runUpdate({ archived: !archived })}
-                >
-                  <Archive
-                    className="text-muted h-3.5 w-3.5 shrink-0"
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                  {archived ? "Unarchive" : "Archive"}
-                </button>
                 <div className="border-line my-1 border-t" role="separator" />
 
                 {/* Cover color swatches stay compact and directly clickable. */}
@@ -721,7 +687,11 @@ export function CourseMenu({
                   role="menuitem"
                   className="text-roseink hover:bg-rosebg flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50"
                   disabled={busy}
-                  onClick={() => setView("confirm-delete")}
+                  onClick={() => {
+                    resetAndClose();
+                    triggerRef.current?.focus();
+                    setDeleteOpen(true);
+                  }}
                 >
                   <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   Delete course
@@ -729,6 +699,55 @@ export function CourseMenu({
               </>
             )}
       </DropdownPanel>
-    </div>
+      </div>
+      <AnimatedModal
+        open={deleteOpen}
+        onClose={() => {
+          if (!busy) setDeleteOpen(false);
+        }}
+        ariaLabel={`Delete ${courseTitle}?`}
+        ariaRole="alertdialog"
+        className="border-line !w-[min(94vw,26rem)] rounded-2xl border p-5 text-left sm:p-6"
+      >
+        <div className="flex items-start gap-3">
+          <span
+            className="tint-rose border-roseline flex h-9 w-9 shrink-0 items-center justify-center rounded-full border"
+            aria-hidden="true"
+          >
+            <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-ink text-base font-semibold">Delete this course?</h2>
+            <p className="text-muted mt-1 text-sm leading-relaxed">
+              <span className="text-ink2 font-medium">{courseTitle}</span> and its sources,
+              notes, and quiz history will be permanently removed.
+            </p>
+          </div>
+        </div>
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            className="btn-ghost !py-2 text-sm"
+            disabled={busy}
+            onClick={() => setDeleteOpen(false)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn-danger !py-2 text-sm"
+            disabled={busy}
+            onClick={() => void onConfirmDelete()}
+          >
+            {busy ? (
+              <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Trash2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            )}
+            Delete course
+          </button>
+        </div>
+      </AnimatedModal>
+    </>
   );
 }

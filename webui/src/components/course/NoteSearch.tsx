@@ -146,7 +146,7 @@ export function NoteSearch({ note, onJump }: NoteSearchProps) {
               className="text-muted hover:bg-hover hover:text-ink flex h-7 w-7 items-center justify-center rounded-md transition"
               onClick={clearSearch}
               aria-label="Clear note search"
-              title="Clear search (Esc)"
+              title="Clear search"
             >
               <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             </button>

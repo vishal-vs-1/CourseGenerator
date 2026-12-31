@@ -1,7 +1,11 @@
 # AGENTS.md
 
 Operating rules for AI agents and humans working in this repository.
-Read this file, `docs/HLD.md`, and `docs/LLD.md` before changing anything.
+Read this file, `docs/HLD.md`, `docs/LLD.md`, `docs/DESIGN_SYSTEM.md`, and
+`docs/DECISION_HISTORY.md` before changing anything. **While analyzing issues or
+investigating behavior, read `docs/DECISION_HISTORY.md` first** — it records why
+developer-driven decisions were made, including features/approaches intentionally
+removed; do not revive removed behavior without a new decision recorded there.
 
 ## Project
 
@@ -51,11 +55,18 @@ orchestration), `llm/gateway.py` (HTTP adapter) and `llm/runtime.py`
    No drive-by refactors, renames, formatting churn, or dependency upgrades.
 4. **Comment all code that is written.** Docstrings on every module, class, and
    public function; inline comments explain *why*, not *what*.
-5. **Keep HLD and LLD in sync in the same change — mandatory gate.** `docs/HLD.md`
-   and `docs/LLD.md` are living documents. Every change must update them to match
-   the code (or explicitly record why neither was affected) before the change is
-   considered complete. Any statement in either doc that contradicts the code is
-   a defect. See "HLD / LLD sync gate" below.
+5. **Keep HLD, LLD, and Design System in sync in the same change — mandatory gate.**
+   `docs/HLD.md`, `docs/LLD.md`, and `docs/DESIGN_SYSTEM.md` are living
+   documents. Every change must update every affected doc to match the code
+   (or explicitly record why none were affected) before the change is
+   considered complete. Any statement in any of these docs that contradicts
+   the code is a defect. `docs/DESIGN_SYSTEM.md` must be updated whenever UI
+   layout, components, visual styling, tokens, typography, motion,
+   responsive/mobile behavior, or accessibility conventions change. See
+   "HLD / LLD / Design System sync gate" below.
+   **Record developer-driven decisions and removals in
+   `docs/DECISION_HISTORY.md` in the same change** (reason, what changed,
+   tradeoffs), and treat it as required reading while analyzing issues.
 6. **Leave the repo better than you found it**, without expanding scope.
 
 ## SOLID in this repo
@@ -109,31 +120,37 @@ orchestration), `llm/gateway.py` (HTTP adapter) and `llm/runtime.py`
 - No commented-out code, no stale comments, no noise that restates the code.
 - `TODO(owner): reason` for deferred work; never leave an unexplained TODO.
 
-## HLD / LLD sync gate (mandatory)
+## HLD / LLD / Design System sync gate (mandatory)
 
 Run this gate before finishing **every** change. Missing or stale docs make the
 change incomplete; do not report success until it passes.
 
 1. **Diff-driven updates:** list every file, route, payload, schema, field,
    constant, config/env var, prompt, state, and UI flow changed. Update every
-   affected section of `docs/HLD.md` and `docs/LLD.md` in the same change.
+   affected section of `docs/HLD.md`, `docs/LLD.md`, and
+   `docs/DESIGN_SYSTEM.md` in the same change. Any UI/component/style/token/
+   typography/motion/responsive/accessibility change requires a
+   `docs/DESIGN_SYSTEM.md` update (or an explicit "No design-system impact"
+   reason in the final response).
 2. **Reality check:** re-read the touched doc sections and verify each named file,
    module, route, table, column, env var, constant, schema field, and behavior
    exists and matches the code. Remove or rewrite stale claims — never leave
    outdated "target design" text beside current behavior.
 3. **Same-change rule:** never defer documentation to a follow-up turn or commit,
    never write "docs later"/TODO docs, and never assume small edits (UI copy,
-   payload trimming, defaults, endpoint behavior) are exempt. If behavior or
-   implementation changed, the docs change in the same diff.
-4. **When unsure, update:** update both docs if a change touches architecture,
-   components, data flow, concurrency, storage, external systems, non-functional
-   requirements, interfaces, schemas, algorithms, prompts, error handling, config,
-   dependencies, tests, API payloads, or SPA behavior.
+   payload trimming, defaults, endpoint behavior, visual tweaks) are exempt. If
+   behavior or implementation changed, the docs change in the same diff.
+4. **When unsure, update:** update all three docs if a change touches
+   architecture, components, design tokens/visuals, data flow, concurrency,
+   storage, external systems, non-functional requirements, interfaces, schemas,
+   algorithms, prompts, error handling, config, dependencies, tests, API payloads,
+   or SPA behavior.
 5. **Drift discovered = fix now:** if you find existing doc/code drift while
    working, correct it in the same change before claiming completion.
 6. **Final evidence:** in the final response, state which docs were updated and
    what was verified, or explicitly state "No doc impact: <reason>" when no
-   documentation change was needed.
+   documentation change was needed. Also record any developer decision/reversal
+   in `docs/DECISION_HISTORY.md` and mention it in the final evidence.
 
 ## LLM rules
 
@@ -176,6 +193,7 @@ change incomplete; do not report success until it passes.
 - [ ] `ruff check` and `ruff format --check` are clean.
 - [ ] `mypy` is clean.
 - [ ] Docstrings/comments updated for everything written.
-- [ ] `docs/HLD.md` and `docs/LLD.md` updated in the same diff (or explicit "No doc impact" reason recorded) and verified against the changed code — **hard gate: not done until docs match code**.
+- [ ] `docs/HLD.md`, `docs/LLD.md`, and `docs/DESIGN_SYSTEM.md` updated in the same diff (or explicit "No doc impact" reason recorded) and verified against the changed code — **hard gate: not done until docs match code**.
+- [ ] Developer decisions/reversals recorded in `docs/DECISION_HISTORY.md` when made.
 - [ ] No secrets or generated data staged.
 - [ ] The diff is small enough to review in one sitting.

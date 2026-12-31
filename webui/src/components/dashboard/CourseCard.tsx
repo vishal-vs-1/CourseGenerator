@@ -14,7 +14,7 @@ import type { CourseSummary } from "../../types";
 import { ProgressBar } from "../ui";
 import { CourseMenu } from "./CourseMenu";
 import { coverGlassStyle, coverPresetKey, coverSolidFor } from "./coverPresets";
-import { deriveCourseSignals, formatLastStudied } from "./librarySignals";
+import { courseHasStarted, deriveCourseSignals, formatLastStudied } from "./librarySignals";
 import type { CourseSignals } from "./librarySignals";
 
 /** Props for {@link CourseCard}. */
@@ -23,7 +23,7 @@ export interface CourseCardProps {
   course: CourseSummary;
   /** Delete handler forwarded to the overflow menu. */
   onDelete: (courseId: string) => Promise<void> | void;
-  /** Apply one course PATCH (favorite, rename, folder, cover, archive, pin). */
+  /** Apply one course PATCH (favorite, rename, folder, cover, pin). */
   onUpdate: (courseId: string, patch: CourseUpdateInput) => Promise<void>;
   /** Precomputed processing/failed signals; derived locally when omitted. */
   signals?: CourseSignals;
@@ -66,7 +66,8 @@ export function CourseCard({
   const glassStyle = coverGlassStyle(course.title, course.cover_color);
   const lastTopic = course.last_studied_topic_title?.trim() || null;
   const lastStudied = course.last_studied_at ? formatLastStudied(course.last_studied_at) : null;
-  const readyToStart = course.topic_count > 0 && course.read_topics <= 0;
+  const started = courseHasStarted(course);
+  const readyToStart = course.topic_count > 0 && !started;
   const hasAttention = state.processing || state.failedCount > 0 || course.has_draft_session;
 
   return (
@@ -120,7 +121,6 @@ export function CourseCard({
                 courseTitle={course.title}
                 favorite={course.favorite}
                 pinned={course.pinned}
-                archived={course.archived}
                 folder={folder}
                 coverColor={course.cover_color}
                 knownFolders={knownFolders}
@@ -202,7 +202,7 @@ export function CourseCard({
           className="btn-primary !h-8 min-w-0 flex-1 !py-0 text-xs"
           onClick={recordVisit}
         >
-          {course.read_topics > 0 ? "Continue" : "Start"}
+          {started ? "Continue" : "Start"}
         </Link>
         {course.topic_count > 0 ? (
           <Link

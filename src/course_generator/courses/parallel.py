@@ -10,7 +10,7 @@ deterministic even when a later chunk finishes first.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 
 # Cap for concurrent HTTP-bound build calls in one stage. Higher values mostly
 # add provider rate-limit pressure rather than throughput.
@@ -22,19 +22,25 @@ def run_ordered_parallel[T](
     *,
     max_workers: int,
     on_result: Callable[[int, T], None],
+    preserve_order: bool = True,
 ) -> None:
-    """Run blocking tasks concurrently and commit results in input order.
+    """Run blocking tasks concurrently and deliver results on the caller's thread.
 
-    Workers may finish out of order, but ``on_result`` receives each result
-    only after every earlier task has been delivered. A result from a fast
-    later chunk is buffered in its future until the earlier chunks are done.
+    Workers may finish out of order. With ``preserve_order=True`` (default)
+    ``on_result`` receives each result only after every earlier task has been
+    delivered, so a fast later chunk is buffered until earlier chunks are done.
+    With ``preserve_order=False`` each result is delivered as soon as it
+    finishes (still on the caller's thread, so persistence stays single-
+    threaded) ? used for independent per-topic writes where waiting behind a
+    slow earlier topic would stall progress and writes.
 
     Args:
         tasks: Zero-argument callables executed by worker threads.
         max_workers: Maximum concurrent workers; clamped to the task count.
-        on_result: Called on the caller's thread with ``(index, result)`` in
-            ascending index order. Exceptions propagate and cancel pending
-            tasks.
+        on_result: Called on the caller's thread with ``(index, result)``.
+            Exceptions propagate and cancel pending tasks.
+        preserve_order: True delivers results in ascending task index order;
+            False delivers each result as its task completes.
 
     Raises:
         Exception: Any exception raised by a task or by ``on_result``.
@@ -46,8 +52,17 @@ def run_ordered_parallel[T](
     futures: list[Future[T]] = []
     try:
         futures = [pool.submit(task) for task in tasks]
-        for index, future in enumerate(futures):
-            on_result(index, future.result())
+        if preserve_order:
+            for index, future in enumerate(futures):
+                on_result(index, future.result())
+        else:
+            index_of = {future: index for index, future in enumerate(futures)}
+            pending: set[Future[T]] = set(futures)
+            while pending:
+                done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                # If several finish together, deliver in task order for stability.
+                for future in sorted(done, key=lambda item: index_of[item]):
+                    on_result(index_of[future], future.result())
     except BaseException:
         for future in futures:
             future.cancel()

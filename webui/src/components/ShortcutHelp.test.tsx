@@ -152,7 +152,9 @@ describe("ShortcutHelp dialog", () => {
     const onClose = vi.fn();
     render(<ShortcutHelp open onClose={onClose} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Close keyboard shortcuts" }));
+    const close = screen.getByRole("button", { name: "Close keyboard shortcuts" });
+    expect(close).toHaveAttribute("title", "Close");
+    fireEvent.click(close);
     expect(onClose).toHaveBeenCalledTimes(1);
 
     fireEvent.keyDown(window, { key: "Escape" });

@@ -382,6 +382,20 @@ describe("SessionPage", () => {
     expect(screen.getByText("1 of 2 answered")).toBeInTheDocument();
   });
 
+  it("deep-links Open notes to the question's stable section id", async () => {
+    writeSessionMode(SESSION_ID, "instant");
+    const items = [makeItem("q1", { section_id: "sec_stable" })];
+    vi.mocked(api.getSession).mockResolvedValue(makePayload(items));
+    renderSession();
+
+    fireEvent.click(await screen.findByRole("radio", { name: /Option A/ }));
+    expect(await screen.findByText("Correct")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open notes" })).toHaveAttribute(
+      "href",
+      "/courses/c1?topic=t1#note-section-sec_stable",
+    );
+  });
+
   it("shows a submission summary modal with counts and warning before submitting", async () => {
     const items = [makeItem("q1"), makeItem("q2"), makeItem("q3")];
     vi.mocked(api.getSession).mockResolvedValue(makePayload(items));
@@ -424,6 +438,20 @@ describe("SessionPage", () => {
       `/sessions/${SESSION_ID}/results`,
     );
     expect(api.submitResults).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits inline shortcut hints while keyboard navigation still works", async () => {
+    const items = [makeItem("q1"), makeItem("q2")];
+    vi.mocked(api.getSession).mockResolvedValue(makePayload(items));
+    renderSession();
+    expect(await screen.findByText("Prompt q1")).toBeInTheDocument();
+
+    expect(document.querySelectorAll(".kbd")).toHaveLength(0);
+    expect(screen.queryByText("move")).not.toBeInTheDocument();
+    expect(screen.queryByText("pick")).not.toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByText("2 of 2")).toBeInTheDocument();
   });
 
   it("ignores quiz shortcuts while an overlay dialog is open", async () => {
@@ -717,5 +745,25 @@ describe("SessionPage", () => {
     // A programmatic change after expiry is ignored as well.
     fireEvent.change(input, { target: { value: "Binary search" } });
     expect(input).toHaveValue("Binary");
+  });
+
+  it("shows per-option feedback in instant feedback only after reveal", async () => {
+    writeSessionMode(SESSION_ID, "instant");
+    const items = [
+      makeItem("q1", {
+        option_feedback: {
+          "Option A": "Option A is the right choice.",
+          "Option B": "Option B leaks the buffer.",
+        },
+      }),
+    ];
+    vi.mocked(api.getSession).mockResolvedValue(makePayload(items));
+    renderSession();
+    await screen.findByText("Prompt q1");
+    expect(screen.queryByText("Option B leaks the buffer.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /Option B/ }));
+    expect(await screen.findByText("Not quite")).toBeInTheDocument();
+    expect(screen.getByText("Option A is the right choice.")).toBeInTheDocument();
+    expect(screen.getByText("Option B leaks the buffer.")).toBeInTheDocument();
   });
 });

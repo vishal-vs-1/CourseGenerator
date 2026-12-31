@@ -1,6 +1,14 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { LayoutGroup, MotionConfig, motion } from "framer-motion";
-import { BookOpen, HelpCircle, Moon, Search, Sun } from "lucide-react";
+import {
+  BookOpen,
+  HelpCircle,
+  Moon,
+  Search,
+  Settings as SettingsIcon,
+  Sun,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import {
   Link,
   Navigate,
@@ -47,9 +55,7 @@ const NAV_PILL_TRANSITION = {
 
 /* Appearance preferences are stored in localStorage under shallow string keys
  * so the pre-paint theme bootstrap and Settings page share one contract. */
-const REDUCE_MOTION_KEY = "cg-reduce-motion";
 const READER_WIDTH_KEY = "cg-reader-width";
-const REDUCE_MOTION_CHANGE_EVENT = "cg-reduce-motion-change";
 const READER_WIDTH_CHANGE_EVENT = "cg-reader-width-change";
 
 type ReaderWidth = "normal" | "wide";
@@ -61,16 +67,6 @@ function safeGetItem(key: string): string | null {
   } catch {
     return null;
   }
-}
-
-/** Read the persisted reduce-motion preference (defaults to OS/user setting). */
-function readReduceMotionPreference(): boolean {
-  return safeGetItem(REDUCE_MOTION_KEY) === "true";
-}
-
-/** Apply the reduce-motion preference to the root dataset attribute. */
-function applyReduceMotionPreference(value: boolean): void {
-  document.documentElement.dataset.reduceMotion = value ? "true" : "false";
 }
 
 /** Read the persisted reading-width preference. */
@@ -232,7 +228,7 @@ function BrandMark() {
 /**
  * Discoverable header search trigger: opens the global CommandPalette via the
  * `cg:open-command` window event. Compact icon-only below `md`; expands into a
- * search-field affordance with a `Ctrl K` hint on larger screens.
+ * search-field affordance on larger screens without inline shortcut hints.
  */
 function HeaderSearchTrigger() {
   return (
@@ -241,14 +237,13 @@ function HeaderSearchTrigger() {
       onClick={() => window.dispatchEvent(new Event(OPEN_COMMAND_EVENT))}
       aria-label="Search course content: notes, questions, transcripts, and courses"
       aria-keyshortcuts="Control+K Meta+K"
-      title="Search course content (Ctrl+K)"
+      title="Search course content"
       className="text-muted hover:border-linestrong hover:bg-hover hover:text-ink touch-target inline-flex h-8 w-8 shrink-0 items-center justify-center gap-2 rounded-lg border border-line bg-surface px-0 transition-colors md:w-64 md:justify-start md:px-2.5 lg:w-72"
     >
       <Search className="h-[15px] w-[15px] shrink-0" strokeWidth={1.9} aria-hidden="true" />
       <span className="hidden min-w-0 flex-1 truncate text-left text-[13px] md:block">
         Search course content…
       </span>
-      <kbd className="kbd hidden shrink-0 md:inline-flex">Ctrl K</kbd>
     </button>
   );
 }
@@ -291,32 +286,53 @@ function PrimaryNav({ onOpenHelp }: { onOpenHelp: () => void }) {
     pathname === "/sessions" ||
     pathname.startsWith("/sessions/");
   const settingsActive = pathname === "/settings" || pathname.startsWith("/settings/");
-  const links: Array<{ to: string; label: string; active: boolean }> = [
+  // Settings collapses to an icon-only target below `sm` so Library and the
+  // icon controls still fit a 320px header row.
+  const links: Array<{
+    to: string;
+    label: string;
+    active: boolean;
+    icon?: LucideIcon;
+  }> = [
     { to: "/", label: "Library", active: coursesActive },
-    { to: "/settings", label: "Settings", active: settingsActive },
+    { to: "/settings", label: "Settings", active: settingsActive, icon: SettingsIcon },
   ];
 
   return (
     <nav className="flex items-center gap-0.5 sm:gap-1" aria-label="Primary">
       <LayoutGroup id="primary-nav">
-        {links.map((link) => (
-          <Link
-            key={link.to}
-            to={link.to}
-            aria-current={link.active ? "page" : undefined}
-            className={navLinkClass(link.active)}
-          >
-            {link.active ? (
-              <motion.span
-                layoutId="primary-nav-active-pill"
-                className="bg-accentsoft border-accentline absolute inset-0 rounded-lg border shadow-sm"
-                transition={NAV_PILL_TRANSITION}
-                aria-hidden="true"
-              />
-            ) : null}
-            <span className="relative z-10">{link.label}</span>
-          </Link>
-        ))}
+        {links.map((link) => {
+          const Icon = link.icon;
+          return (
+            <Link
+              key={link.to}
+              to={link.to}
+              aria-label={link.label}
+              title={link.label}
+              aria-current={link.active ? "page" : undefined}
+              className={navLinkClass(link.active)}
+            >
+              {link.active ? (
+                <motion.span
+                  layoutId="primary-nav-active-pill"
+                  className="bg-accentsoft border-accentline absolute inset-0 rounded-lg border shadow-sm"
+                  transition={NAV_PILL_TRANSITION}
+                  aria-hidden="true"
+                />
+              ) : null}
+              {Icon ? (
+                <Icon
+                  className="relative z-10 h-4 w-4 sm:hidden"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              ) : null}
+              <span className={Icon ? "relative z-10 hidden sm:inline" : "relative z-10"}>
+                {link.label}
+              </span>
+            </Link>
+          );
+        })}
       </LayoutGroup>
       <span className="mx-1 hidden h-5 w-px bg-line sm:block" aria-hidden="true" />
       <HelpButton onOpen={onOpenHelp} />
@@ -327,7 +343,6 @@ function PrimaryNav({ onOpenHelp }: { onOpenHelp: () => void }) {
 
 export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
-  const [reduceMotion, setReduceMotion] = useState(readReduceMotionPreference);
   const openHelp = useCallback(() => setHelpOpen(true), []);
   const closeHelp = useCallback(() => setHelpOpen(false), []);
 
@@ -365,27 +380,17 @@ export default function App() {
     return () => window.removeEventListener(READER_WIDTH_CHANGE_EVENT, syncWidth);
   }, []);
 
-  useEffect(() => {
-    applyReduceMotionPreference(reduceMotion);
-  }, [reduceMotion]);
-
   // Keep Appearance settings changed elsewhere (Settings page or another tab)
-  // reflected in MotionConfig and root data attributes without a reload.
+  // reflected in root data attributes without a reload.
   useEffect(() => {
-    const syncMotion = () => setReduceMotion(readReduceMotionPreference());
     const onStorage = (event: StorageEvent) => {
-      if (event.key === REDUCE_MOTION_KEY) syncMotion();
       if (event.key === READER_WIDTH_KEY) applyReaderWidthPreference(readReaderWidthPreference());
       if (event.key === THEME_MODE_KEY || event.key === LEGACY_THEME_KEY) {
         applyThemeMode(readStoredThemeMode(), false);
       }
     };
-    window.addEventListener(REDUCE_MOTION_CHANGE_EVENT, syncMotion);
     window.addEventListener("storage", onStorage);
-    return () => {
-      window.removeEventListener(REDUCE_MOTION_CHANGE_EVENT, syncMotion);
-      window.removeEventListener("storage", onStorage);
-    };
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   // The course workspace is wider than other pages; the header follows it.
@@ -407,9 +412,9 @@ export default function App() {
   }, [helpOpen]);
 
   return (
-    <MotionConfig reducedMotion={reduceMotion ? "always" : "user"}>
+    <MotionConfig reducedMotion="user">
       <ToastProvider>
-        <div className="flex min-h-screen flex-col">
+        <div className="flex min-h-[100dvh] flex-col">
           <a
             href="#main"
             className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-md focus:border focus:border-line focus:bg-surface focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-ink"
@@ -417,7 +422,7 @@ export default function App() {
             Skip to content
           </a>
           {/* `app-header` lets reader focus mode hide global chrome via CSS. */}
-          <header className="app-header glass sticky top-0 z-40 border-b border-line">
+          <header className="app-header glass sticky top-0 z-40 border-b border-line pt-[env(safe-area-inset-top)]">
             <div
               className={`mx-auto flex h-14 w-full items-center gap-1.5 px-3 sm:gap-4 sm:px-6 ${
                 onCoursePage ? "header-wide" : "max-w-6xl"
@@ -443,7 +448,7 @@ export default function App() {
           <main
             id="main"
             tabIndex={-1}
-            className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 focus:outline-none sm:px-6 sm:py-10"
+            className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-[max(2rem,env(safe-area-inset-bottom))] focus:outline-none sm:px-6 sm:py-10"
           >
             <RouteEffects />
             <RoutedContent />

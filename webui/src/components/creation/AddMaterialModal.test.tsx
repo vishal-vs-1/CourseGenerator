@@ -21,8 +21,6 @@ vi.mock("../creation/MaterialComposer", () => ({
       file: null;
       captions: null;
       text?: string;
-      pageStart: string;
-      pageEnd: string;
     }) => { ok: boolean; error?: string };
     onPendingChange?: (
       item: {
@@ -31,8 +29,6 @@ vi.mock("../creation/MaterialComposer", () => ({
         url: string;
         file: null;
         captions: null;
-        pageStart: string;
-        pageEnd: string;
       } | null,
     ) => void;
     disabled?: boolean;
@@ -51,8 +47,6 @@ vi.mock("../creation/MaterialComposer", () => ({
                   url: value,
                   file: null,
                   captions: null,
-                  pageStart: "",
-                  pageEnd: "",
                 }
               : null,
           );
@@ -68,8 +62,6 @@ vi.mock("../creation/MaterialComposer", () => ({
             url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
             file: null,
             captions: null,
-            pageStart: "",
-            pageEnd: "",
           })
         }
       >
@@ -85,8 +77,6 @@ vi.mock("../creation/MaterialComposer", () => ({
             url: "https://example.com/post",
             file: null,
             captions: null,
-            pageStart: "",
-            pageEnd: "",
           })
         }
       >
@@ -103,8 +93,6 @@ vi.mock("../creation/MaterialComposer", () => ({
             file: null,
             captions: null,
             text: "# Pasted notes\nLine two",
-            pageStart: "",
-            pageEnd: "",
           })
         }
       >

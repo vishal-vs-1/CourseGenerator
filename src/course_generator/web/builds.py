@@ -39,21 +39,112 @@ from .events import EventBroker
 
 logger = logging.getLogger(__name__)
 
+
+def _failure_suffix(failures: tuple[str, ...]) -> str:
+    """Build the visible summary of failed topics and their reasons."""
+    if not failures:
+        return ""
+    shown = "; ".join(failures[:5])
+    more = f" (+{len(failures) - 5} more)" if len(failures) > 5 else ""
+    return f" Failed topics: {shown}{more}"
+
+
+def _coverage_gap_suffix(gaps: tuple[str, ...]) -> str:
+    """Build the explicit summary of unresolved quiz coverage gaps."""
+    if not gaps:
+        return ""
+    shown = "; ".join(gaps[:5])
+    more = f" (+{len(gaps) - 5} more)" if len(gaps) > 5 else ""
+    return f" Unresolved quiz coverage: {shown}{more}"
+
+
+def _review_suffix(review: dict[str, Any] | None) -> str:
+    """Build the visible summary of a content-review report."""
+    if not isinstance(review, dict) or str(review.get("mode") or "off") == "off":
+        return ""
+    summary = (
+        f" Review: {int(review.get('reviewed_topics', 0) or 0)} topics reviewed, "
+        f"{int(review.get('issues_corrected', 0) or 0)} issues corrected, "
+        f"{int(review.get('unresolved_count', 0) or 0)} require attention."
+    )
+    blocked = review.get("blocked_topics") or []
+    if isinstance(blocked, list) and blocked:
+        summary += f" Blocked topics: {len(blocked)}."
+    return summary
+
+
+def _saved_count_suffix(review: dict[str, Any] | None, counts: dict[str, int | None] | None) -> str:
+    """Clarify stored note/question totals after blocked-topic rollback.
+
+    A review-blocked topic restores previous content (or removes first-build
+    content), so the generated counts in the completion prefix can exceed what
+    was actually persisted. This suffix reports the saved totals only when
+    review blocked at least one topic.
+    """
+    if not isinstance(review, dict) or str(review.get("mode") or "off") == "off":
+        return ""
+    blocked = review.get("blocked_topics") or []
+    if not isinstance(blocked, list) or not blocked:
+        return ""
+    payload = counts or {}
+    notes = payload.get("notes_count")
+    questions = payload.get("questions_count")
+    parts: list[str] = []
+    if notes is not None:
+        parts.append(f"{int(notes)} notes")
+    if questions is not None:
+        parts.append(f"{int(questions)} questions")
+    if not parts:
+        return ""
+    return f" Saved after rollback: {', '.join(parts)} ({len(blocked)} blocked topics)."
+
+
 _BUILD_STAGE_ORDER: tuple[str, ...] = ("extract", "merge", "outline", "notes", "quiz")
+_BUILD_REVIEW_STAGE_ORDER: tuple[str, ...] = (
+    "extract",
+    "merge",
+    "outline",
+    "notes",
+    "quiz",
+    "review",
+    "repair",
+)
 _BUILD_STAGE_LABELS: dict[str, str] = {
     "extract": "Extracting topics",
     "merge": "Merging topics",
     "outline": "Ordering outline",
     "notes": "Writing notes",
     "quiz": "Writing quiz",
+    "review": "Reviewing content",
+    "repair": "Applying corrections",
 }
 _REGENERATE_STAGE_ORDER: tuple[str, ...] = ("notes", "quiz")
+_REGENERATE_REVIEW_STAGE_ORDER: tuple[str, ...] = ("notes", "quiz", "review", "repair")
 _REGENERATE_STAGE_LABELS: dict[str, str] = {
     "notes": "Rewriting notes",
     "quiz": "Rewriting quiz",
+    "review": "Reviewing content",
+    "repair": "Applying corrections",
 }
+_REVIEW_MODES = frozenset({"off", "standard", "thorough"})
+_REVIEW_THINKING_LEVELS = frozenset({"off", "low", "medium", "high", "xhigh"})
 _BUILD_RESULT_TTL_S = 25.0
 _BUILD_KEEP_S = 600.0
+
+
+def _stage_plan(entry: dict[str, Any]) -> tuple[tuple[str, ...], dict[str, str]]:
+    """Return the ordered stage keys and labels for one progress entry.
+
+    Review-enabled builds append review/repair stages; legacy entries without
+    the flag keep the original stage lists so existing progress UIs/tests do
+    not see phantom steps.
+    """
+    reviewing = str(entry.get("review_mode") or "off") != "off"
+    if entry.get("mode") == "regenerate":
+        order = _REGENERATE_REVIEW_STAGE_ORDER if reviewing else _REGENERATE_STAGE_ORDER
+        return order, _REGENERATE_STAGE_LABELS
+    order = _BUILD_REVIEW_STAGE_ORDER if reviewing else _BUILD_STAGE_ORDER
+    return order, _BUILD_STAGE_LABELS
 
 
 class BuildManager:
@@ -121,6 +212,7 @@ class BuildManager:
         model: str | None = None,
         mode: str = "build",
         thinking: str | None = None,
+        review_mode: str = "off",
     ) -> None:
         """Reset live progress for a newly started build and persist a run row."""
         now = utcnow()
@@ -144,6 +236,7 @@ class BuildManager:
                 "course_title": course_title,
                 "model": model or None,
                 "mode": mode,
+                "review_mode": review_mode,
                 "status": "running",
                 "message": "Starting build...",
                 "stages": {},
@@ -209,9 +302,7 @@ class BuildManager:
             entry = self._progress.get(course_id)
             if entry is None or entry["status"] != "running":
                 return
-            order = (
-                _REGENERATE_STAGE_ORDER if entry.get("mode") == "regenerate" else _BUILD_STAGE_ORDER
-            )
+            order, _labels = _stage_plan(entry)
             if stage in order:
                 now_ts = time.monotonic()
                 done = max(0, int(completed))
@@ -290,6 +381,7 @@ class BuildManager:
         error: str | None = None,
         usage: dict[str, Any] | None = None,
         counts: dict[str, int | None] | None = None,
+        review: dict[str, Any] | None = None,
     ) -> None:
         """Mark a build terminal, persist its run history, and publish an event."""
         now = utcnow()
@@ -314,6 +406,7 @@ class BuildManager:
                     error=error,
                     steps=snapshot["steps"] if snapshot else None,
                     usage=usage or {},
+                    review=review,
                     topics_count=(counts or {}).get("topics_count"),
                     notes_count=(counts or {}).get("notes_count"),
                     questions_count=(counts or {}).get("questions_count"),
@@ -336,9 +429,33 @@ class BuildManager:
             stages = dict(entry["stages"])
             status = str(entry["status"])
             mode = str(entry.get("mode") or "build")
-            order = _REGENERATE_STAGE_ORDER if mode == "regenerate" else _BUILD_STAGE_ORDER
-            labels = _REGENERATE_STAGE_LABELS if mode == "regenerate" else _BUILD_STAGE_LABELS
+            order, labels = _stage_plan(entry)
             current_stage = entry.get("current_stage")
+
+            def _stage_incomplete(key: str) -> bool:
+                """True for a started stage that still has work remaining."""
+                candidate = stages.get(key)
+                if candidate is None:
+                    return False
+                stage_total = int(candidate.get("total") or 0)
+                return stage_total > 0 and int(candidate.get("done") or 0) < stage_total
+
+            if status == "running" and (
+                not current_stage or not _stage_incomplete(str(current_stage))
+            ):
+                # The last callback may have completed one parallel stage (for
+                # example quiz) while its sibling is still writing notes.
+                # Never report a finished stage as the one currently working on;
+                # prefer the most recently updated incomplete stage.
+                incomplete = [(key, stages[key]) for key in order if _stage_incomplete(key)]
+                if incomplete:
+                    current_stage, _ = max(
+                        incomplete,
+                        key=lambda pair: (
+                            float(pair[1].get("updated_ts") or 0),
+                            order.index(pair[0]),
+                        ),
+                    )
             work_done = 0
             work_total = 0
             all_totals_known = bool(order)
@@ -380,7 +497,9 @@ class BuildManager:
                     state = "failed" if current_stage == key or done > 0 else "pending"
                 elif status == "cancelled":
                     state = "cancelled" if current_stage == key or done > 0 else "pending"
-                elif done > 0 or current_stage == key:
+                elif done > 0 or current_stage == key or (status == "running" and total > 0):
+                    # A started but not-yet-finished stage is running even
+                    # before its first work unit commits (parallel notes/quiz).
                     state = "running"
                 else:
                     state = "pending"
@@ -418,6 +537,18 @@ class BuildManager:
             now_ts = float(finished_ts) if finished_ts is not None else time.time()
             elapsed_seconds = max(0, round(now_ts - started_ts))
             current_item = stages.get(str(current_stage)) if current_stage else None
+            message = str(entry["message"])
+            if (
+                status == "running"
+                and current_stage
+                and str(current_stage) != str(entry.get("current_stage"))
+                and current_item is not None
+            ):
+                # The displayed active stage switched to the still-running
+                # sibling; use its latest message instead of the finished one.
+                active_message = str(current_item.get("message") or "")
+                if active_message:
+                    message = active_message
             current_total = int(current_item["total"]) if current_item else 0
             current_done = int(current_item["done"]) if current_item else 0
             indeterminate = bool(status == "running" and not total_work_known)
@@ -446,7 +577,7 @@ class BuildManager:
                 "indeterminate": indeterminate,
                 "work_done": work_done,
                 "work_total": work_total,
-                "message": entry["message"],
+                "message": message,
                 "error": entry["error"],
                 "steps": steps,
                 "current_stage": current_stage,
@@ -485,6 +616,68 @@ class BuildManager:
                 f"current model in Settings (available: {preview}{more})"
             )
 
+    def _require_reviewer_model(self, model: str) -> None:
+        """Refuse an unavailable reviewer override model before starting a build."""
+        explicit_model = model.strip()
+        if not explicit_model or explicit_model == "stub":
+            raise ConfigError(
+                "select a valid reviewer model in Settings, or clear the override "
+                "to reuse the build model"
+            )
+        if self._llm is not None:  # tests inject a deterministic adapter
+            return
+        catalog = self._gateway_models.model_ids()
+        if catalog and explicit_model not in catalog:
+            preview = ", ".join(catalog[:12])
+            more = ", ..." if len(catalog) > 12 else ""
+            raise ConfigError(
+                f"reviewer model {explicit_model!r} is not available on the gateway; "
+                f"choose a current model in Settings (available: {preview}{more})"
+            )
+
+    def _resolve_review_config(
+        self,
+        build_model: str,
+        *,
+        review_mode: str,
+        reviewer_model: str,
+        reviewer_thinking: str,
+    ) -> tuple[str, str, str]:
+        """Resolve effective review mode, reviewer model, and reviewer thinking.
+
+        Request overrides win, then explicitly stored settings; when nothing is
+        stored review stays disabled so existing callers are unaffected. An
+        empty reviewer model reuses the build model, and an empty reviewer
+        thinking reuses the build thinking level.
+        """
+        stored = load_stored_llm(self._settings.data_dir)
+        requested_mode = (review_mode or "").strip().lower()
+        if requested_mode:
+            if requested_mode not in _REVIEW_MODES:
+                raise ConfigError("review_mode must be one of: off, standard, thorough")
+            effective_mode = requested_mode
+        else:
+            stored_mode = (stored.review_mode or "").strip().lower()
+            effective_mode = stored_mode if stored_mode in _REVIEW_MODES else "off"
+        if effective_mode == "off":
+            return "off", build_model, ""
+        requested_reviewer = (reviewer_model or "").strip()
+        stored_reviewer = (stored.reviewer_model or "").strip()
+        effective_reviewer = requested_reviewer or stored_reviewer or build_model
+        if effective_reviewer != build_model:
+            self._require_reviewer_model(effective_reviewer)
+        requested_thinking = (reviewer_thinking or "").strip().lower()
+        stored_thinking = (stored.reviewer_thinking or "").strip().lower()
+        if requested_thinking:
+            if requested_thinking not in _REVIEW_THINKING_LEVELS:
+                raise ConfigError("reviewer_thinking must be one of: off, low, medium, high, xhigh")
+            effective_thinking = requested_thinking
+        elif stored_thinking in _REVIEW_THINKING_LEVELS:
+            effective_thinking = stored_thinking
+        else:
+            effective_thinking = ""
+        return effective_mode, effective_reviewer, effective_thinking
+
     def _run_build(
         self,
         course_id: str,
@@ -493,6 +686,9 @@ class BuildManager:
         batch_size: int | None = None,
         cancel_event: threading.Event | None = None,
         mode: str = "build",
+        review_mode: str = "off",
+        reviewer_model: str = "",
+        reviewer_thinking: str = "",
     ) -> None:
         with self._execution_lock:
             run_llm: LLMPort | None = None
@@ -500,15 +696,41 @@ class BuildManager:
                 # Dedicated adapter + builder per build: live request handlers
                 # keep using runtime_llm/saved settings even while a build runs
                 # with its own model/thinking override.
-                run_llm = self._llm if self._llm is not None else self._new_llm(model, thinking)
+                primary_llm = self._llm if self._llm is not None else self._new_llm(model, thinking)
+                run_llm = primary_llm
+                effective_reviewer_model = reviewer_model or (model or "")
+                effective_reviewer_thinking = reviewer_thinking or (thinking or "")
+                if review_mode != "off" and self._llm is None:
+                    same_as_primary = effective_reviewer_model == (
+                        model or ""
+                    ) and effective_reviewer_thinking == (thinking or "")
+                    if not same_as_primary:
+                        # Route review/repair/verify calls to a dedicated
+                        # adapter so reviewer model/thinking stay independent.
+                        from ..review.routing import RoutedReviewLLM
+
+                        reviewer_llm = self._new_llm(
+                            effective_reviewer_model or None,
+                            effective_reviewer_thinking or None,
+                        )
+                        run_llm = RoutedReviewLLM(primary_llm, reviewer_llm)
                 run_builder = self._new_builder(run_llm)
+                if review_mode != "off":
+                    configure = getattr(run_builder, "configure_review", None)
+                    if callable(configure):
+                        configure(review_mode, effective_reviewer_model)
+                    else:
+                        set_mode = getattr(run_builder, "set_review_mode", None)
+                        if callable(set_mode):
+                            set_mode(review_mode)
                 progress = _BuildProgressReporter(self, course_id)
                 logger.info(
-                    "build %s (%s) with overrides model=%s thinking=%s",
+                    "build %s (%s) with overrides model=%s thinking=%s review=%s",
                     course_id,
                     mode,
                     model or "(saved)",
                     thinking or "(saved)",
+                    review_mode,
                 )
                 if mode == "regenerate":
                     logger.info("regenerate build %s started in background", course_id)
@@ -517,13 +739,19 @@ class BuildManager:
                         progress=progress,
                         cancelled=cancel_event.is_set if cancel_event is not None else None,
                     )
+                    counts = self._course_counts(course_id)
                     self._finish_build(
                         course_id,
                         "complete",
                         f"Regenerate complete: {report.topics} topics kept, "
-                        f"{report.notes} notes and {report.questions} questions rewritten.",
+                        f"{report.notes} notes and {report.questions} questions rewritten."
+                        + _failure_suffix(report.failures)
+                        + _coverage_gap_suffix(report.coverage_gaps)
+                        + _review_suffix(report.review)
+                        + _saved_count_suffix(report.review, counts),
                         usage=self._usage_from_llm(run_llm),
-                        counts=self._course_counts(course_id),
+                        counts=counts,
+                        review=report.review,
                     )
                     return
                 if batch_size and batch_size > 0:
@@ -541,13 +769,19 @@ class BuildManager:
                         progress=progress,
                         cancelled=cancel_event.is_set if cancel_event is not None else None,
                     )
+                counts = self._course_counts(course_id)
                 self._finish_build(
                     course_id,
                     "complete",
                     f"Build complete: {report.topics} topics, {report.notes} notes, "
-                    f"{report.questions} questions.",
+                    f"{report.questions} questions."
+                    + _failure_suffix(report.failures)
+                    + _coverage_gap_suffix(report.coverage_gaps)
+                    + _review_suffix(report.review)
+                    + _saved_count_suffix(report.review, counts),
                     usage=self._usage_from_llm(run_llm),
-                    counts=self._course_counts(course_id),
+                    counts=counts,
+                    review=report.review,
                 )
             except BuildCancelled:
                 logger.info("background %s cancelled for course %s", mode, course_id)
@@ -590,15 +824,28 @@ class BuildManager:
         thinking: str | None = None,
         batch_size: int | None = None,
         mode: str = "build",
+        review_mode: str = "",
+        reviewer_model: str = "",
+        reviewer_thinking: str = "",
     ) -> bool:
         """Start a build thread with an explicit model unless one is running.
 
         The model is mandatory: automated callers and the HTTP route must
         choose a live model explicitly instead of silently inheriting the
-        saved global default.
+        saved global default. Review overrides apply to this run only; empty
+        values fall back to explicitly stored review settings, and builds with
+        no stored or requested review mode stay disabled.
         """
         explicit_model = model.strip()
         self._require_gateway_model(explicit_model)
+        effective_review_mode, effective_reviewer_model, effective_reviewer_thinking = (
+            self._resolve_review_config(
+                explicit_model,
+                review_mode=review_mode,
+                reviewer_model=reviewer_model,
+                reviewer_thinking=reviewer_thinking,
+            )
+        )
         with self._lock:
             existing = self._threads.get(course_id)
             if existing is not None and existing.is_alive():
@@ -606,12 +853,29 @@ class BuildManager:
             course_title = course_id
             with suppress(LookupError):
                 course_title = self._courses.get(course_id).title
-            self._begin_build(course_id, course_title, explicit_model, mode, thinking)
+            self._begin_build(
+                course_id,
+                course_title,
+                explicit_model,
+                mode,
+                thinking,
+                review_mode=effective_review_mode,
+            )
             cancel_event = threading.Event()
             self._cancel_events[course_id] = cancel_event
             thread = threading.Thread(
                 target=self._run_build,
-                args=(course_id, explicit_model, thinking, batch_size, cancel_event, mode),
+                args=(
+                    course_id,
+                    explicit_model,
+                    thinking,
+                    batch_size,
+                    cancel_event,
+                    mode,
+                    effective_review_mode,
+                    effective_reviewer_model,
+                    effective_reviewer_thinking,
+                ),
                 name=f"build-{course_id}",
                 daemon=True,
             )
@@ -621,6 +885,80 @@ class BuildManager:
                 self._events.publish("build.started", snapshot, course_id=course_id)
             thread.start()
         return True
+
+    def retry_review_topic(
+        self,
+        course_id: str,
+        topic_id: str,
+        *,
+        model: str = "",
+        review_mode: str = "",
+        reviewer_model: str = "",
+        reviewer_thinking: str = "",
+    ) -> dict[str, Any]:
+        """Re-review one saved topic draft synchronously and promote it on pass.
+
+        Args:
+            course_id: Course owning the topic and draft.
+            topic_id: Topic whose saved draft should be re-reviewed.
+            model: Optional primary model override; falls back to the stored
+                model then the configured settings model.
+            review_mode: Optional review mode override; falls back to stored
+                settings and must not resolve to ``off``.
+            reviewer_model: Optional reviewer model override.
+            reviewer_thinking: Optional reviewer thinking override.
+
+        Returns:
+            The builder's retry result dict (note/questions are domain objects
+            when promotion succeeds; the HTTP layer serializes them).
+
+        Raises:
+            LookupError: Unknown course/topic or missing review draft.
+            ConfigError: No usable model/key or content review is disabled.
+        """
+        self._courses.get(course_id)
+        stored = load_stored_llm(self._settings.data_dir)
+        build_model = (
+            (model or "").strip()
+            or (stored.model or "").strip()
+            or (self._settings.llm.model or "").strip()
+        )
+        effective_mode, effective_reviewer_model, effective_reviewer_thinking = (
+            self._resolve_review_config(
+                build_model,
+                review_mode=review_mode,
+                reviewer_model=reviewer_model,
+                reviewer_thinking=reviewer_thinking,
+            )
+        )
+        if effective_mode == "off":
+            raise ConfigError("content review is disabled")
+        with self._execution_lock:
+            primary_llm = (
+                self._llm if self._llm is not None else self._new_llm(build_model or None, None)
+            )
+            run_llm = primary_llm
+            if self._llm is None and (
+                effective_reviewer_model != build_model or bool(effective_reviewer_thinking)
+            ):
+                # Route review/repair/verify calls to a dedicated adapter so the
+                # reviewer model/thinking override stays independent.
+                from ..review.routing import RoutedReviewLLM
+
+                reviewer_llm = self._new_llm(
+                    effective_reviewer_model or None,
+                    effective_reviewer_thinking or None,
+                )
+                run_llm = RoutedReviewLLM(primary_llm, reviewer_llm)
+            run_builder = self._new_builder(run_llm)
+            configure = getattr(run_builder, "configure_review", None)
+            if callable(configure):
+                configure(effective_mode, effective_reviewer_model)
+            else:
+                set_mode = getattr(run_builder, "set_review_mode", None)
+                if callable(set_mode):
+                    set_mode(effective_mode)
+            return run_builder.retry_review_topic(course_id, topic_id)
 
     def is_building(self, course_id: str) -> bool:
         """True while the course's build thread is alive."""

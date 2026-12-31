@@ -361,3 +361,41 @@ describe("useCourseReader sources jump", () => {
     panel.remove();
   });
 });
+
+describe("useCourseReader topic filter", () => {
+  it("matches topic search against ordered block text", () => {
+    const topic = makeTopic("t1", "not_started");
+    const { result } = renderHook((props: UseCourseReaderArgs) => useCourseReader(props), {
+      wrapper: Wrapper,
+      initialProps: makeArgs({
+        detail: makeDetail([topic]),
+        notesMap: {
+          t1: {
+            topic_id: "t1",
+            summary: "Summary",
+            sections: [
+              {
+                heading: "Heading",
+                body: "",
+                blocks: [
+                  { type: "paragraph", text: "Unique block phrase alpha" },
+                  { type: "self_check", question: "Self-check beta", answer: "Gamma answer" },
+                ],
+              },
+            ],
+            examples: [],
+            key_points: [],
+            diagram: null,
+            prompt_version: "v3",
+          },
+        },
+      }),
+    });
+    act(() => result.current.setTopicQuery("alpha"));
+    expect(result.current.filteredTopics.map((item) => item.id)).toEqual(["t1"]);
+    act(() => result.current.setTopicQuery("gamma answer"));
+    expect(result.current.filteredTopics.map((item) => item.id)).toEqual(["t1"]);
+    act(() => result.current.setTopicQuery("missing needle"));
+    expect(result.current.filteredTopics).toEqual([]);
+  });
+});

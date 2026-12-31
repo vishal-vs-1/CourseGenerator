@@ -50,6 +50,21 @@ describe.each([
     expect(ratio).toBeGreaterThanOrEqual(4.5);
   });
 
+  const diagramPairs: Array<[string, string]> = [
+    ["diagram-ink", "diagram-surface"],
+    ["diagram-ink", "diagram-surface-2"],
+    ["diagram-ink-2", "diagram-surface"],
+    ["diagram-muted", "diagram-surface"],
+    ["diagram-accent-ink", "diagram-accent"],
+    ["diagram-emphasis-ink", "diagram-emphasis-surface"],
+    ["diagram-warning-ink", "diagram-warning-surface"],
+    ["diagram-failure-ink", "diagram-failure-surface"],
+    ["diagram-success-ink", "diagram-success-surface"],
+  ];
+  it.each(diagramPairs)("diagram %s is readable on %s", (ink, surface) => {
+    expect(contrast(token(block, ink), token(block, surface))).toBeGreaterThanOrEqual(4.5);
+  });
+
   // Success, error, and warning/status inks must stay readable when used as
   // small text directly on any of the three page surfaces.
   const semanticInks = [
@@ -207,6 +222,25 @@ describe("style contracts", () => {
     expect(noteGlow).not.toContain("background-color");
   });
 
+  it("styles all five saved text-highlight pseudo names with theme variables", () => {
+    for (const color of ["yellow", "green", "blue", "pink", "purple"]) {
+      expect(css).toContain(`::highlight(note-highlight-${color})`);
+      expect(css).toContain(`var(--highlight-${color})`);
+      expect(css).toContain(`--highlight-${color}:`);
+    }
+  });
+
+  it("renders the sticky-note marker with dark yellow fill and light outline", () => {
+    expect(css).toMatch(/\.sticky-note-marker\s*\{[^}]*color:\s*var\(--ink\);/s);
+    expect(css).toMatch(/\.sticky-note-marker svg\s*\{[^}]*fill:\s*transparent;/s);
+    expect(css).toMatch(
+      /html\[data-theme="dark"\]\s+\.sticky-note-marker svg\s*\{[^}]*fill:\s*var\(--amber-ink\);/s,
+    );
+    expect(css).not.toMatch(
+      /html\[data-theme="dark"\]\s+\.sticky-note-marker\s*\{[^}]*color:\s*var\(--amber-ink\)/s,
+    );
+  });
+
   it("disables hover transforms under prefers-reduced-motion", () => {
     const reduceBlock = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
     expect(reduceBlock).toMatch(/\.panel-hover:hover[\s\S]*transform:\s*none\s*!important/);
@@ -219,17 +253,7 @@ describe("style contracts", () => {
     expect(reduceBlock).toMatch(/\.slideover-panel[\s\S]*animation:\s*none\s*!important/);
   });
 
-  it("mirrors reduced-motion rules for html[data-reduce-motion=\"true\"]", () => {
-    const attrIndex = css.indexOf('html[data-reduce-motion="true"]');
-    expect(attrIndex).toBeGreaterThan(-1);
-    const attrBlock = css.slice(attrIndex);
-    expect(attrBlock).toMatch(
-      /html\[data-reduce-motion="true"\]\s+\*,\s*html\[data-reduce-motion="true"\]\s+\*::before[\s\S]*animation-duration:\s*0\.01ms\s*!important/,
-    );
-    expect(attrBlock).toContain("transition-duration: 0.01ms !important;");
-    expect(attrBlock).toContain("animation: none !important;");
-    expect(attrBlock).toContain("transform: none !important;");
-    expect(attrBlock).toContain('html[data-reduce-motion="true"] .course-card:hover');
-    expect(attrBlock).toContain('html[data-reduce-motion="true"] [class*=" hover:scale"]:hover');
+  it("has no in-app reduced-motion attribute override", () => {
+    expect(css).not.toContain("data-reduce-motion");
   });
 });

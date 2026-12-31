@@ -45,3 +45,52 @@ def test_short_answer_may_have_no_options() -> None:
     question = make_question(type=QuestionType.SHORT, options=(), answer="gzip")
 
     assert question.options == ()
+
+
+def test_assessment_metadata_defaults_keep_legacy_questions_valid() -> None:
+    """Legacy construction stays valid with safe empty assessment defaults."""
+    question = make_question()
+
+    assert question.category == ""
+    assert question.objective == ""
+    assert question.section == ""
+    assert question.accepted_answers == ()
+    assert question.grading == "exact"
+    assert question.rubric == ()
+    assert question.option_feedback == {}
+
+
+def test_assessment_metadata_accepts_new_fields() -> None:
+    """Generated questions carry category, objective, section, and grading data."""
+    question = make_question(
+        type=QuestionType.SHORT,
+        options=(),
+        answer="gzip",
+        category="recall",
+        objective="Name the fastest codec for tiny payloads",
+        section="Compression basics",
+        accepted_answers=("gzip", "GNU zip"),
+        grading="exact",
+        rubric=(),
+        option_feedback={"gzip": "Fastest on tiny payloads."},
+    )
+
+    assert question.category == "recall"
+    assert question.objective == "Name the fastest codec for tiny payloads"
+    assert question.section == "Compression basics"
+    assert question.accepted_answers == ("gzip", "GNU zip")
+    assert question.option_feedback == {"gzip": "Fastest on tiny payloads."}
+
+
+def test_short_answer_may_use_rubric_grading() -> None:
+    """Rubric short answers carry model-answer criteria without options."""
+    question = make_question(
+        type=QuestionType.SHORT,
+        options=(),
+        answer="A move transfers ownership and invalidates the source.",
+        grading="rubric",
+        rubric=("Mentions transfer", "Mentions source invalidation"),
+    )
+
+    assert question.grading == "rubric"
+    assert question.rubric == ("Mentions transfer", "Mentions source invalidation")

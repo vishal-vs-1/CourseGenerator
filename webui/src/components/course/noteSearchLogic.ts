@@ -1,14 +1,16 @@
 /* Pure in-note search helpers used by the Learn reader's NoteSearch control.
  *
  * Responsibilities:
- * - Search one generated note (summary, section headings/bodies, key points,
- *   and worked examples) case-insensitively and return ordered matches with
- *   their type, section index, heading, and a short context snippet.
+ * - Search one generated note (summary, section headings/text/ordered blocks,
+ *   key points, and worked examples) case-insensitively and return ordered
+ *   matches with their type, section index, heading, and a short context
+ *   snippet.
  * - Map each match to the DOM id the reader scrolls to when clicked.
  *
  * Boundaries:
  * - Pure string/data logic only; no React, DOM scrolling, or network calls. */
 
+import { blockPlainText, noteBlockType } from "../noteBlocks";
 import type { Note } from "../../types";
 
 /** Kinds of locations a note search can match. */
@@ -104,17 +106,79 @@ export function searchNote(note: Note | null | undefined, query: string): NoteSe
 
   (note.sections ?? []).forEach((section, index) => {
     const headingText = section.heading ?? "";
-    const bodyText = section.body ?? "";
-    const headingHit = containsMatch(headingText, needle);
+    const subtopicText = section.subtopic ?? "";
+    const blocks = section.blocks ?? [];
+    const hasBlocks = blocks.length > 0;
+    // New sections keep all prose in ordered blocks; example blocks get their
+    // own example hits (like legacy inline examples), while every other block
+    // contributes to the section-level text and caption search.
+    const blockSectionText = hasBlocks
+      ? blocks
+          .filter((block) => noteBlockType(block) !== "example")
+          .map(blockPlainText)
+          .filter(Boolean)
+          .join(" ")
+      : "";
+    const captionText = hasBlocks ? "" : (section.visual_caption ?? "");
+    const bodyText = hasBlocks ? blockSectionText : (section.body ?? "");
+    const headingHit =
+      containsMatch(headingText, needle) ||
+      containsMatch(subtopicText, needle) ||
+      containsMatch(captionText, needle);
     const bodyHit = containsMatch(bodyText, needle);
-    if (!headingHit && !bodyHit) return;
-    matches.push({
-      type: "section",
-      sectionIndex: index,
-      itemIndex: -1,
-      heading: headingText || `Section ${index + 1}`,
-      // Prefer the body excerpt when the body matched; otherwise the heading itself.
-      snippet: buildMatchSnippet(bodyHit ? bodyText : headingText, needle),
+    if (headingHit || bodyHit) {
+      matches.push({
+        type: "section",
+        sectionIndex: index,
+        itemIndex: -1,
+        heading: headingText || subtopicText || `Section ${index + 1}`,
+        // Prefer the body excerpt when the body matched; otherwise the heading itself.
+        snippet: buildMatchSnippet(
+          bodyHit
+            ? bodyText
+            : containsMatch(headingText, needle)
+              ? headingText
+              : containsMatch(subtopicText, needle)
+                ? subtopicText
+                : captionText,
+          needle,
+        ),
+      });
+    }
+    if (hasBlocks) {
+      let exampleIndex = 0;
+      blocks.forEach((block) => {
+        if (noteBlockType(block) !== "example") return;
+        const currentIndex = exampleIndex;
+        exampleIndex += 1;
+        const title = block.title ?? "";
+        const text = block.text ?? "";
+        const titleHit = containsMatch(title, needle);
+        const textHit = containsMatch(text, needle);
+        if (!titleHit && !textHit) return;
+        matches.push({
+          type: "example",
+          sectionIndex: index,
+          itemIndex: currentIndex,
+          heading: title || `Example ${currentIndex + 1}`,
+          snippet: buildMatchSnippet(textHit ? text : title, needle),
+        });
+      });
+      return;
+    }
+    (section.examples ?? []).forEach((example, exampleIndex) => {
+      const title = example.title ?? "";
+      const body = example.body ?? "";
+      const titleHit = containsMatch(title, needle);
+      const bodyHitExample = containsMatch(body, needle);
+      if (!titleHit && !bodyHitExample) return;
+      matches.push({
+        type: "example",
+        sectionIndex: index,
+        itemIndex: exampleIndex,
+        heading: title || `Example ${exampleIndex + 1}`,
+        snippet: buildMatchSnippet(bodyHitExample ? body : title, needle),
+      });
     });
   });
 
@@ -162,6 +226,8 @@ export function noteMatchTargetId(match: NoteSearchMatch): string {
     return `note-section-${match.sectionIndex}`;
   }
   if (match.type === "key_point") return "note-key-takeaways";
-  if (match.type === "example") return "note-examples";
+  if (match.type === "example") {
+    return match.sectionIndex >= 0 ? `note-section-${match.sectionIndex}` : "note-examples";
+  }
   return "note-summary";
 }

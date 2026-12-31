@@ -23,8 +23,7 @@ _COVER_COLOR_RE = re.compile(r"^[a-z0-9_-]{1,24}$")
 
 # Columns read back into ``Course``; shared by get/list to avoid drift.
 _COURSE_COLUMNS = (
-    "id, title, visual_enabled, visual_timing, visual_height,"
-    " favorite, pinned, archived_at, folder, cover_color"
+    "id, title, visual_enabled, visual_timing, visual_height, favorite, pinned, folder, cover_color"
 )
 
 
@@ -74,8 +73,8 @@ class CourseRepository:
         )
         self._db.execute(
             "INSERT INTO courses (id, title, visual_enabled, visual_timing,"
-            " visual_height, favorite, pinned, archived_at, folder, cover_color,"
-            " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " visual_height, favorite, pinned, folder, cover_color,"
+            " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 course.id,
                 course.title,
@@ -84,7 +83,6 @@ class CourseRepository:
                 course.visual_height,
                 int(course.favorite),
                 int(course.pinned),
-                course.archived_at,
                 course.folder,
                 course.cover_color,
                 utcnow(),
@@ -114,7 +112,6 @@ class CourseRepository:
         title: Any = _UNSET,
         favorite: Any = _UNSET,
         pinned: Any = _UNSET,
-        archived: Any = _UNSET,
         folder: Any = _UNSET,
         cover_color: Any = _UNSET,
     ) -> Course:
@@ -125,7 +122,6 @@ class CourseRepository:
             title: New title; title-cased via ``capitalize_title``.
             favorite: Favorite flag.
             pinned: Pinned flag.
-            archived: When true, stamps ``archived_at``; false clears it.
             folder: Folder label; trimmed, with blank/None clearing it.
             cover_color: Color token matching ``^[a-z0-9_-]{1,24}$`` or None.
 
@@ -152,9 +148,6 @@ class CourseRepository:
         if pinned is not _UNSET:
             assignments.append("pinned = ?")
             params.append(int(bool(pinned)))
-        if archived is not _UNSET:
-            assignments.append("archived_at = ?")
-            params.append(utcnow() if bool(archived) else None)
         if folder is not _UNSET:
             if folder is None:
                 clean_folder: str | None = None
@@ -192,7 +185,6 @@ class CourseRepository:
         title: Any = _UNSET,
         favorite: Any = _UNSET,
         pinned: Any = _UNSET,
-        archived: Any = _UNSET,
         folder: Any = _UNSET,
         cover_color: Any = _UNSET,
     ) -> Course:
@@ -202,7 +194,6 @@ class CourseRepository:
             title=title,
             favorite=favorite,
             pinned=pinned,
-            archived=archived,
             folder=folder,
             cover_color=cover_color,
         )
@@ -286,7 +277,6 @@ class CourseRepository:
             visual_height=int(row["visual_height"]),
             favorite=bool(row["favorite"]),
             pinned=bool(row["pinned"]),
-            archived_at=row["archived_at"],
             folder=row["folder"],
             cover_color=row["cover_color"],
         )

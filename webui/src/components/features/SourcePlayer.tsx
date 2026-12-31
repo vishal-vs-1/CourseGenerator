@@ -653,7 +653,7 @@ export function SourcePlayer({ courseId, sources, reference, onClose }: SourcePl
             type="button"
             className="text-muted hover:bg-hover hover:text-ink flex h-8 w-8 items-center justify-center rounded-lg transition"
             aria-label="Close source player"
-            title="Close (Esc)"
+            title="Close"
             onClick={onClose}
           >
             <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />

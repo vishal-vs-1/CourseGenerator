@@ -336,6 +336,8 @@ def create_app(
     app.state.questions = container.questions
     app.state.events = container.events
     app.state.build_runs = container.build_runs
+    app.state.review_drafts = container.review_drafts
+    app.state.retry_review = container.builds.retry_review_topic
     app.state.start_build = container.builds.start_build
     app.state.is_building = container.builds.is_building
     app.state.wait_for_build = container.builds.wait_for_build

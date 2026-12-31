@@ -1,7 +1,7 @@
 /* Material, source, and Visual OCR actions hook for the course workspace.
  *
  * Owns the Add material form state (tabs, URL, PDF/video/captions files and
- * PDF page range), source list search/state filters, upload/add/retry/delete
+ * source list search/state filters, upload/add/retry/delete
  * requests, Quick Setup staging helpers, and per-course Visual OCR updates.
  * Presentation lives in MaterialCard, VisualCard, and QuickSetup; CoursePage
  * wires the returned state and callbacks into those components. */
@@ -72,8 +72,6 @@ export function useCourseMaterials({
   const [addTab, setAddTab] = useState<AddTab>("youtube");
   const [url, setUrl] = useState("");
   const [pdfFile, setPdfFile] = useState<File | null>(null);
-  const [pdfPageStart, setPdfPageStart] = useState("");
-  const [pdfPageEnd, setPdfPageEnd] = useState("");
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [captionsFile, setCaptionsFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -140,19 +138,9 @@ export function useCourseMaterials({
     setBusy(true);
     setError(null);
     try {
-      const start = pdfPageStart.trim() === "" ? null : Number(pdfPageStart);
-      const end = pdfPageEnd.trim() === "" ? null : Number(pdfPageEnd);
-      if (start !== null && !Number.isInteger(start)) {
-        throw new Error("Starting page must be a whole number.");
-      }
-      if (end !== null && !Number.isInteger(end)) {
-        throw new Error("Ending page must be a whole number.");
-      }
-      const result = await api.uploadPdf(courseId, pdfFile, start, end);
+      const result = await api.uploadPdf(courseId, pdfFile);
       notify(`Uploaded “${result.source.title}” — processing queued.`, "success");
       setPdfFile(null);
-      setPdfPageStart("");
-      setPdfPageEnd("");
       if (pdfInput.current) pdfInput.current.value = "";
       await load();
     } catch (err) {
@@ -206,7 +194,7 @@ export function useCourseMaterials({
         }
         notify(`Added “${result.source.title}”.`, "success");
       } else if (input.file && input.kind === "pdf") {
-        const result = await api.uploadPdf(courseId, input.file, null, null);
+        const result = await api.uploadPdf(courseId, input.file);
         notify(`Uploaded “${result.source.title}” — processing queued.`, "success");
       } else if (input.file && input.kind === "video") {
         const result = await api.uploadVideo(courseId, input.file);
@@ -367,10 +355,6 @@ export function useCourseMaterials({
     setUrl,
     pdfFile,
     setPdfFile,
-    pdfPageStart,
-    setPdfPageStart,
-    pdfPageEnd,
-    setPdfPageEnd,
     videoFile,
     setVideoFile,
     captionsFile,

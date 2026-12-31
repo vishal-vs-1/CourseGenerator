@@ -11,7 +11,7 @@ import type { BuildProgress } from "../../types";
 import { ModelCombobox } from "../ModelCombobox";
 import type { ModelOption } from "../ModelCombobox";
 import { AnimatedModal } from "../motion";
-import { Spinner } from "../ui";
+import { InfoHint, Spinner } from "../ui";
 
 export interface BuildCardProps {
   building: boolean;
@@ -29,8 +29,14 @@ export interface BuildCardProps {
   saveDefaultNotice: string | null;
   saveDefaultError: string | null;
   buildError: string | null;
+  reviewMode: string;
+  reviewerModel: string;
+  reviewerThinking: string;
   onBuildModelChange: (next: string) => void;
   onThinkingChange: (next: string) => void;
+  onReviewModeChange: (next: string) => void;
+  onReviewerModelChange: (next: string) => void;
+  onReviewerThinkingChange: (next: string) => void;
   onSaveAsDefault: () => void | Promise<void>;
   onBuildClick: (mode?: "build" | "regenerate") => void;
   onUseDefault: () => void;
@@ -59,8 +65,14 @@ export function BuildCard({
   saveDefaultNotice,
   saveDefaultError,
   buildError,
+  reviewMode,
+  reviewerModel,
+  reviewerThinking,
   onBuildModelChange,
   onThinkingChange,
+  onReviewModeChange,
+  onReviewerModelChange,
+  onReviewerThinkingChange,
   onSaveAsDefault,
   onBuildClick,
   onUseDefault,
@@ -68,13 +80,24 @@ export function BuildCard({
 }: BuildCardProps) {
   const [advanced, setAdvanced] = useState(false);
   const [confirmRegenerate, setConfirmRegenerate] = useState(false);
+  const [lastEnabledReviewMode, setLastEnabledReviewMode] = useState<"standard" | "thorough">(
+    reviewMode === "thorough" ? "thorough" : "standard",
+  );
   const manualNoteCount = Math.max(0, manualNotes);
   const progressing = building || buildingBusy;
+  const reviewEnabled = reviewMode !== "off";
 
   // Never leave a destructive confirmation open after a run starts elsewhere.
   useEffect(() => {
     if (progressing) setConfirmRegenerate(false);
   }, [progressing]);
+
+  // Remember the last enabled mode so re-checking review restores it.
+  useEffect(() => {
+    if (reviewMode === "standard" || reviewMode === "thorough") {
+      setLastEnabledReviewMode(reviewMode);
+    }
+  }, [reviewMode]);
 
   // Escape closes only this confirmation instead of also closing the parent
   // Generate dialog (both modals listen for window Escape).
@@ -155,6 +178,87 @@ export function BuildCard({
             <option value="xhigh">Max</option>
           </Select>
         </div>
+      </div>
+
+      <div className="border-line space-y-2.5 rounded-lg border p-3">
+        <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+          <input
+            type="checkbox"
+            className="accent-accent mt-0.5 h-4 w-4 shrink-0 rounded"
+            checked={reviewEnabled}
+            disabled={progressing}
+            onChange={(event) =>
+              onReviewModeChange(
+                event.target.checked ? lastEnabledReviewMode : "off",
+              )
+            }
+          />
+          <span className="min-w-0">
+            <span className="text-ink flex items-center gap-1.5 font-medium">
+              Review generated content
+              <InfoHint label="About content review">
+                Reviews lessons and quiz questions, repairs specific issues, and reports
+                unresolved problems.
+              </InfoHint>
+            </span>
+          </span>
+        </label>
+        {reviewEnabled ? (
+          <div className="grid gap-3 sm:grid-cols-[8rem_minmax(0,1fr)_9rem]">
+            <div className="min-w-0">
+              <label
+                htmlFor="build-review-mode"
+                className="text-muted mb-1 block text-xs font-medium"
+              >
+                Mode
+              </label>
+              <Select
+                id="build-review-mode"
+                value={reviewMode === "thorough" ? "thorough" : "standard"}
+                onChange={(event) => onReviewModeChange(event.target.value)}
+                className="input !py-2 text-sm"
+                aria-label="Review mode"
+                disabled={progressing}
+              >
+                <option value="standard">Standard</option>
+                <option value="thorough">Thorough</option>
+              </Select>
+            </div>
+            <div className="min-w-0">
+              <span className="text-muted mb-1 block text-xs font-medium">Reviewer model</span>
+              <ModelCombobox
+                value={reviewerModel}
+                options={modelOptions}
+                onChange={onReviewerModelChange}
+                placeholder="Same as build model"
+                ariaLabel="Reviewer model"
+                disabled={progressing}
+              />
+            </div>
+            <div className="min-w-0">
+              <label
+                htmlFor="build-reviewer-thinking"
+                className="text-muted mb-1 block text-xs font-medium"
+              >
+                Reviewer thinking
+              </label>
+              <Select
+                id="build-reviewer-thinking"
+                value={reviewerThinking}
+                onChange={(event) => onReviewerThinkingChange(event.target.value)}
+                className="input !py-2 text-sm"
+                aria-label="Reviewer thinking"
+                disabled={progressing}
+              >
+                <option value="off">Off</option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="xhigh">Max</option>
+              </Select>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       {!buildModelValid && buildModel ? (

@@ -34,12 +34,18 @@ class _SettingsSave(BaseModel):
 
     Blank ``api_key``/``thinking`` keep the stored values. ``model`` omitted
     (``None``) keeps the stored model; an explicit empty string clears it; a
-    non-empty string replaces it.
+    non-empty string replaces it. The same omission/clear semantics apply to
+    ``reviewer_model`` and ``reviewer_thinking``; ``review_mode`` omitted
+    keeps the stored mode, an explicit empty string disables review (``off``),
+    and an explicit mode must be ``off``, ``standard``, or ``thorough``.
     """
 
     api_key: str = ""
     model: str | None = None
     thinking: str = ""
+    review_mode: str | None = None
+    reviewer_model: str | None = None
+    reviewer_thinking: str | None = None
 
 
 def _model_catalog_view(container: AppContainer) -> list[dict[str, Any]]:
@@ -126,23 +132,67 @@ def _settings_payload(container: AppContainer) -> dict[str, Any]:
         "model_catalog": _model_catalog_view(container) if key_configured else [],
         "model_error": model_error,
         "configured": configured,
+        # Review defaults keep the settings form enabled for new installs;
+        # builds only enable review when the mode is explicitly saved or sent.
+        "review_mode": stored.review_mode or "standard",
+        "reviewer_model": stored.reviewer_model,
+        "reviewer_thinking": stored.reviewer_thinking or "off",
     }
 
 
+_VALID_REVIEW_MODES = frozenset({"off", "standard", "thorough"})
+_VALID_REVIEW_THINKING = frozenset({"off", "low", "medium", "high", "xhigh"})
+
+
 def _persist_settings(
-    container: AppContainer, api_key_raw: str, model_raw: str | None, thinking_raw: str = ""
+    container: AppContainer,
+    api_key_raw: str,
+    model_raw: str | None,
+    thinking_raw: str = "",
+    *,
+    review_mode_raw: str | None = None,
+    reviewer_model_raw: str | None = None,
+    reviewer_thinking_raw: str | None = None,
 ) -> None:
-    """Save key/model/thinking; clear explanations only on key/model change.
+    """Save key/model/thinking/review settings; clear explanations on model change.
 
     ``model_raw is None`` keeps the stored model, an explicit blank string
     clears it, and a non-empty string replaces it. There is no automatic
-    fallback to the first discovered model.
+    fallback to the first discovered model. Review fields use the same
+    omit/keep and empty/clear semantics, except ``review_mode_raw=""`` which
+    explicitly disables review so it cannot silently revert to the form's
+    standard default.
+
+    Raises:
+        ValueError: An explicit review mode or reviewer thinking level is not
+            one of the supported choices.
     """
     settings = container.settings
     stored = load_stored_llm(settings.data_dir)
     key = api_key_raw.strip() or stored.api_key
     chosen_model = stored.model if model_raw is None else model_raw.strip() or None
     chosen_thinking = thinking_raw.strip().lower() or stored.thinking
+    chosen_review_mode = stored.review_mode
+    if review_mode_raw is not None:
+        clean_mode = review_mode_raw.strip().lower()
+        if not clean_mode:
+            chosen_review_mode = "off"
+        elif clean_mode in _VALID_REVIEW_MODES:
+            chosen_review_mode = clean_mode
+        else:
+            raise ValueError("review_mode must be one of: off, standard, thorough")
+    chosen_reviewer_model = stored.reviewer_model
+    if reviewer_model_raw is not None:
+        chosen_reviewer_model = reviewer_model_raw.strip() or None
+    chosen_reviewer_thinking = stored.reviewer_thinking
+    if reviewer_thinking_raw is not None:
+        clean_reviewer_thinking = reviewer_thinking_raw.strip().lower()
+        if not clean_reviewer_thinking:
+            chosen_reviewer_thinking = None
+        elif clean_reviewer_thinking in _VALID_REVIEW_THINKING:
+            chosen_reviewer_thinking = clean_reviewer_thinking
+        else:
+            raise ValueError("reviewer_thinking must be one of: off, low, medium, high, xhigh")
     if key:
         # Reconcile the persisted catalog now (insert new ids, delete
         # removed ones); a failed fetch keeps the stored list.
@@ -150,11 +200,22 @@ def _persist_settings(
             container.sync_gateway_models(key)
         except Exception:
             logger.exception("model sync failed while saving settings")
-    save_stored_llm(settings.data_dir, key, chosen_model, thinking=chosen_thinking)
+    save_stored_llm(
+        settings.data_dir,
+        key,
+        chosen_model,
+        thinking=chosen_thinking,
+        review_mode=chosen_review_mode,
+        # Empty string (not None) clears the stored override; None would mean
+        # "keep what was stored" to the settings store.
+        reviewer_model=chosen_reviewer_model or "",
+        reviewer_thinking=chosen_reviewer_thinking or "",
+    )
     logger.info(
-        "settings saved: model=%s thinking=%s key_configured=%s",
+        "settings saved: model=%s thinking=%s review_mode=%s key_configured=%s",
         chosen_model or "(none)",
         chosen_thinking or "(off)",
+        chosen_review_mode or "(unset)",
         bool(key),
     )
     container.runtime_llm.invalidate()
@@ -242,8 +303,16 @@ def build_settings_router(container: AppContainer) -> APIRouter:
 
     @router.post("/api/settings")
     def api_save_settings(body: _SettingsSave) -> dict[str, Any]:
-        """Persist key/model/thinking; omitted model keeps, empty clears."""
-        _persist_settings(container, body.api_key, body.model, body.thinking)
+        """Persist key/model/thinking/review settings; omitted keeps, empty clears."""
+        _persist_settings(
+            container,
+            body.api_key,
+            body.model,
+            body.thinking,
+            review_mode_raw=body.review_mode,
+            reviewer_model_raw=body.reviewer_model,
+            reviewer_thinking_raw=body.reviewer_thinking,
+        )
         return _settings_payload(container)
 
     @router.post("/api/settings/models/refresh")

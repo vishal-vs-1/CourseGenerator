@@ -64,7 +64,6 @@ afterEach(() => {
   delete document.documentElement.dataset.theme;
   delete document.documentElement.dataset.glass;
   delete document.documentElement.dataset.readerWidth;
-  delete document.documentElement.dataset.reduceMotion;
 });
 
 describe("App header", () => {
@@ -81,17 +80,23 @@ describe("App header", () => {
     const nav = screen.getByRole("navigation", { name: "Primary" });
     expect(nav).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Library" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
+    const settings = screen.getByRole("link", { name: "Settings" });
+    expect(settings).toBeInTheDocument();
 
-    // The keyboard-shortcut help trigger is hidden below `sm` so the compact
-    // header row fits 320px; search and theme controls stay reachable.
+    // The shortcut reference trigger stays beside Settings; inline shortcut
+    // hints such as `Ctrl K` are intentionally absent from the header.
     const help = screen.getByRole("button", { name: "Keyboard shortcuts" });
     expect(help).toHaveClass("hidden", "sm:flex");
+    expect(
+      settings.compareDocumentPosition(help) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(header?.querySelector("kbd")).toBeNull();
+    expect(screen.queryByText("Ctrl K")).not.toBeInTheDocument();
     const search = screen.getByRole("button", {
       name: "Search course content: notes, questions, transcripts, and courses",
     });
     expect(search).toHaveClass("w-8", "shrink-0");
-    expect(search).toHaveAttribute("title", "Search course content (Ctrl+K)");
+    expect(search).toHaveAttribute("title", "Search course content");
     expect(
       screen.getByRole("button", { name: /Switch to (dark|light) mode/ }),
     ).toBeInTheDocument();
@@ -99,14 +104,14 @@ describe("App header", () => {
 });
 
 describe("App appearance preferences", () => {
-  it("applies stored theme, motion, and reading-width preferences at startup", () => {
+  it("applies stored theme and reading-width preferences and ignores legacy reduce-motion", () => {
     window.localStorage.setItem("cg-theme-mode", "light");
     window.localStorage.setItem("cg-reduce-motion", "true");
     window.localStorage.setItem("cg-reader-width", "wide");
     renderApp();
 
     expect(document.documentElement.dataset.theme).toBe("light");
-    expect(document.documentElement.dataset.reduceMotion).toBe("true");
+    expect(document.documentElement.dataset.reduceMotion).toBeUndefined();
     expect(document.documentElement.dataset.readerWidth).toBe("wide");
     expect(
       screen.getByRole("button", { name: "Switch to dark mode" }),
@@ -160,9 +165,8 @@ describe("App appearance preferences", () => {
     expect(screen.getByRole("button", { name: "Switch to dark mode" })).toBeInTheDocument();
   });
 
-  it("keeps reduce-motion and reading-width datasets in sync with preference events", () => {
+  it("keeps the reading-width dataset in sync and ignores legacy reduce-motion events", () => {
     renderApp();
-    expect(document.documentElement.dataset.reduceMotion).toBe("false");
     expect(document.documentElement.dataset.readerWidth).toBe("normal");
 
     act(() => {
@@ -172,7 +176,7 @@ describe("App appearance preferences", () => {
       window.dispatchEvent(new Event("cg-reader-width-change"));
     });
 
-    expect(document.documentElement.dataset.reduceMotion).toBe("true");
+    expect(document.documentElement.dataset.reduceMotion).toBeUndefined();
     expect(document.documentElement.dataset.readerWidth).toBe("wide");
   });
 });

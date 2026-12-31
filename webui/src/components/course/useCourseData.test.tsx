@@ -184,7 +184,6 @@ function makeDetail(overrides: Partial<CourseDetail> = {}): CourseDetail {
     playlist_batches: [],
     favorite: false,
     pinned: false,
-    archived: false,
     folder: null,
     cover_color: null,
     ...overrides,

@@ -13,6 +13,7 @@ import { useNavigate } from "react-router-dom";
 
 import { api } from "../../api";
 import { recordLastVisited } from "../../courseTheme";
+import { blockPlainText } from "../noteBlocks";
 import type { CourseDetail, Note, TopicSummary } from "../../types";
 import type { FallbackPrompt } from "./ModelFallbackModal";
 import { readReadingPositionDetail } from "./readingPosition";
@@ -187,7 +188,14 @@ export function useCourseReader({
       const noteText = note
         ? [
             note.summary,
-            ...(note.sections ?? []).map((s) => `${s.heading} ${s.body}`),
+            ...(note.sections ?? []).flatMap((s) => [
+              s.subtopic ?? "",
+              s.heading,
+              s.body,
+              s.visual_caption ?? "",
+              ...(s.blocks ?? []).map(blockPlainText),
+              ...(s.examples ?? []).map((e) => `${e.title} ${e.body}`),
+            ]),
             ...(note.examples ?? []).map((e) => `${e.title} ${e.body}`),
             ...(note.key_points ?? []),
           ].join(" ")

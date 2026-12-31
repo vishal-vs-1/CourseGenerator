@@ -12,7 +12,7 @@ from course_generator.domain.enums import SegmentKind, SourceKind
 from course_generator.domain.models import Locator, Segment
 from course_generator.exporter import dump_course, import_course
 from course_generator.storage.db import Database
-from course_generator.storage.repos.annotations import HighlightRepository
+from course_generator.storage.repos.annotations import HighlightRepository, StickyNoteRepository
 from course_generator.storage.repositories import (
     CourseRepository,
     NotesRepository,
@@ -48,7 +48,8 @@ def test_learner_data_survives_backup_and_import(db: Database) -> None:
     topic_id = topics.course_topics(course.id)[0].id
     questions = QuestionRepository(db)
     question_id = questions.list_for_course(course.id)[0].id
-    HighlightRepository(db).create(course.id, topic_id, "moves values", note_text="remember this")
+    HighlightRepository(db).create(course.id, topic_id, "moves values")
+    StickyNoteRepository(db).create(course.id, topic_id, "moves values", "remember this")
     topics.save_personal_note(course.id, topic_id, "my own words")
     topics.set_completed(course.id, topic_id, True)
     questions.record_answer(question_id, False)
@@ -75,6 +76,12 @@ def test_learner_data_survives_backup_and_import(db: Database) -> None:
     assert new_topic != topic_id
     [highlight] = HighlightRepository(db).list_for_course(new_course)
     assert (highlight.quote, highlight.topic_id) == ("moves values", new_topic)
+    [sticky] = StickyNoteRepository(db).list_for_course(new_course)
+    assert (sticky.quote, sticky.note_text, sticky.topic_id) == (
+        "moves values",
+        "remember this",
+        new_topic,
+    )
     assert topics.get_personal_note(new_course, new_topic)[0] == "my own words"
     assert topics.completed_topic_ids(new_course) == {new_topic}
     assert NotesRepository(db).manual_topic_ids(new_course) == {new_topic}
@@ -85,6 +92,36 @@ def test_learner_data_survives_backup_and_import(db: Database) -> None:
     assert _count(db, "SELECT COUNT(*) FROM questions WHERE course_id = ? AND flagged", new_course)
     ratings = _count(db, "SELECT COUNT(*) FROM flashcard_stats WHERE course_id = ?", new_course)
     assert ratings == 3
+
+
+def test_legacy_highlight_note_imports_as_sticky_note(db: Database) -> None:
+    """Older backups storing note_text on highlights restore it as a sticky note."""
+    course = CourseRepository(db).create("Legacy")
+    add_source(db, course.id, SourceKind.YOUTUBE_VIDEO, "Video")
+    make_builder(db, BuildLLM()).build(course.id)
+    topic_id = TopicRepository(db).course_topics(course.id)[0].id
+    snapshot = json.loads(json.dumps(dump_course(db, course.id)))
+    snapshot["learner"]["highlights"] = [
+        {
+            "topic_id": topic_id,
+            "section_index": 0,
+            "quote": "moves values",
+            "note_text": "remember this",
+            "color": "yellow",
+            "created_at": "2026-01-01T00:00:00+00:00",
+        }
+    ]
+    snapshot["learner"].pop("sticky_notes", None)
+
+    new_course = import_course(db, snapshot)
+
+    new_topic = TopicRepository(db).course_topics(new_course)[0].id
+    [sticky] = StickyNoteRepository(db).list_for_course(new_course)
+    assert (sticky.quote, sticky.note_text, sticky.topic_id) == (
+        "moves values",
+        "remember this",
+        new_topic,
+    )
 
 
 def test_backup_without_learner_section_still_imports(db: Database) -> None:

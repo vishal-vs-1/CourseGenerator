@@ -482,7 +482,7 @@ export function CommandPalette({ onToggleTheme }: CommandPaletteProps) {
       {open ? (
         <motion.div
           key="command-palette"
-          className="fixed inset-0 z-[80] flex items-start justify-center bg-black/45 p-4 pt-[10vh] backdrop-blur-sm sm:pt-[12vh]"
+          className="fixed inset-0 z-[80] flex items-start justify-center bg-black/45 p-2 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-sm sm:p-4 sm:pt-[10vh]"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -496,7 +496,7 @@ export function CommandPalette({ onToggleTheme }: CommandPaletteProps) {
             role="dialog"
             aria-modal="true"
             aria-label="Command palette"
-            className="panel flex max-h-[min(34rem,calc(100vh-6rem))] w-full max-w-xl flex-col overflow-hidden"
+            className="panel flex max-h-[calc(100dvh-1.5rem)] w-full max-w-xl flex-col overflow-hidden sm:max-h-[min(34rem,calc(100dvh-6rem))]"
             onKeyDown={handlePanelKeyDown}
             initial={reduce ? false : { opacity: 0, scale: 0.97, y: -4 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -538,7 +538,7 @@ export function CommandPalette({ onToggleTheme }: CommandPaletteProps) {
                 <button
                   type="button"
                   aria-label="Clear search"
-                  className="text-faint hover:bg-hover hover:text-ink rounded p-1 transition"
+                  className="text-faint hover:bg-hover hover:text-ink inline-flex h-8 w-8 shrink-0 items-center justify-center rounded transition"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
                     setQuery("");
@@ -549,7 +549,14 @@ export function CommandPalette({ onToggleTheme }: CommandPaletteProps) {
                   <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                 </button>
               ) : null}
-              <kbd className="kbd hidden shrink-0 sm:inline-flex">Esc</kbd>
+              <button
+                type="button"
+                aria-label="Close command palette"
+                className="text-faint hover:bg-hover hover:text-ink touch-target inline-flex h-8 w-8 shrink-0 items-center justify-center rounded transition sm:hidden"
+                onClick={closePalette}
+              >
+                <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              </button>
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
@@ -689,25 +696,6 @@ export function CommandPalette({ onToggleTheme }: CommandPaletteProps) {
                   Type to search across every course — notes, questions, and transcripts.
                 </div>
               )}
-            </div>
-
-            <div className="border-line bg-surface2/60 text-muted flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t px-3.5 py-2 text-xs">
-              <span className="inline-flex items-center gap-1.5">
-                <kbd className="kbd">↑↓</kbd>
-                Navigate
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <kbd className="kbd">Enter</kbd>
-                Open
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <kbd className="kbd">Esc</kbd>
-                Close
-              </span>
-              <span className="ml-auto inline-flex items-center gap-1.5">
-                <kbd className="kbd">Ctrl K</kbd>
-                Toggle
-              </span>
             </div>
           </motion.div>
         </motion.div>

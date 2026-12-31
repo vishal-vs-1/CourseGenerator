@@ -4,8 +4,8 @@
  * - Define the staged-material draft model, material types, and the persisted
  *   `cg-create-prefs` preference shape.
  * - Suggest course titles from file names and URLs, classify dropped files,
- *   canonicalize URLs for duplicate detection, validate staged materials and
- *   PDF page ranges, detect duplicates (including pasted text), and format
+ *   canonicalize URLs for duplicate detection, validate staged materials,
+ *   detect duplicates (including pasted text), and format
  *   queue labels/details.
  * - Execute one staged material addition against the shared `api` client after
  *   the course itself exists.
@@ -43,6 +43,15 @@ export const MATERIAL_TYPE_LABELS: Record<MaterialType, string> = {
   text: "Text / Markdown",
 };
 
+/**
+ * True for material types whose OCR reads video frames (YouTube or local
+ * video). Timing/quality controls only apply to these types; scanned PDF OCR
+ * runs during ingestion without them.
+ */
+export function isVideoMaterialType(type: MaterialType): boolean {
+  return type === "video" || type === "youtube";
+}
+
 /** One staged material draft waiting to be added after course creation. */
 export interface StagedMaterial {
   /** Client-only stable id used for React keys, progress, and error maps. */
@@ -56,10 +65,6 @@ export interface StagedMaterial {
   captions: File | null;
   /** Optional pasted Markdown/plain-text body for type "text" (uploaded as a File). */
   text?: string;
-  /** Raw PDF start-page input kept as text so blank vs invalid stays explicit. */
-  pageStart: string;
-  /** Raw PDF end-page input kept as text so blank vs invalid stays explicit. */
-  pageEnd: string;
 }
 
 /** Visual OCR ingestion timing supported per course. */
@@ -129,8 +134,6 @@ export function emptyStagedMaterial(type: MaterialType): StagedMaterial {
     file: null,
     captions: null,
     text: "",
-    pageStart: "",
-    pageEnd: "",
   };
 }
 
@@ -581,45 +584,6 @@ export function duplicateOf(
   return items.find((item) => item.id !== candidate.id && materialDuplicateKey(item) === key) ?? null;
 }
 
-/** Outcome of parsing optional PDF start/end page inputs. */
-export type PageRangeResult =
-  | { ok: true; start: number | null; end: number | null }
-  | { ok: false; error: string };
-
-/**
- * Parse optional PDF page start/end inputs.
- *
- * Args:
- *   startRaw: Raw start-page input (blank means "from the first page").
- *   endRaw: Raw end-page input (blank means "through the last page").
- *
- * Returns:
- *   Parsed 1-based page numbers, or an inline error message.
- */
-export function parsePageRange(startRaw: string, endRaw: string): PageRangeResult {
-  const parseOne = (
-    value: string,
-    label: string,
-  ): { ok: true; value: number | null } | { ok: false; error: string } => {
-    const text = value.trim();
-    if (!text) return { ok: true, value: null };
-    if (!/^[+-]?\d+$/.test(text)) return { ok: false, error: `${label} must be a whole number.` };
-    const page = Number(text);
-    if (!Number.isInteger(page) || page < 1) {
-      return { ok: false, error: `${label} must be at least 1.` };
-    }
-    return { ok: true, value: page };
-  };
-  const start = parseOne(startRaw, "Start page");
-  if (!start.ok) return start;
-  const end = parseOne(endRaw, "End page");
-  if (!end.ok) return end;
-  if (start.value !== null && end.value !== null && start.value > end.value) {
-    return { ok: false, error: "Start page must be on or before end page." };
-  }
-  return { ok: true, start: start.value, end: end.value };
-}
-
 /** True for PDF files (MIME type or .pdf extension). */
 export function isPdfFile(file: File): boolean {
   return file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
@@ -713,8 +677,6 @@ export function validateMaterial(
     case "pdf": {
       if (!item.file) return "Choose a PDF file.";
       if (!isPdfFile(item.file)) return "Choose a PDF file (.pdf).";
-      const range = parsePageRange(item.pageStart, item.pageEnd);
-      if (!range.ok) return range.error;
       break;
     }
     case "video": {
@@ -828,7 +790,7 @@ export function materialLabel(
 }
 
 /**
- * Short detail line for a staged material row (page range, size, captions…).
+ * Short detail line for a staged material row (size, captions...).
  *
  * Args:
  *   item: Staged material draft.
@@ -849,20 +811,8 @@ export function materialDetails(item: StagedMaterial): string {
       const url = parseUrlLoose(item.url);
       return url ? url.hostname.replace(/^www\./, "") : "Web article";
     }
-    case "pdf": {
-      const size = item.file ? formatFileSize(item.file.size) : "";
-      const start = item.pageStart.trim();
-      const end = item.pageEnd.trim();
-      const range =
-        start && end
-          ? `pages ${start}–${end}`
-          : start
-            ? `from page ${start}`
-            : end
-              ? `up to page ${end}`
-              : "whole book";
-      return size ? `${size} · ${range}` : range;
-    }
+    case "pdf":
+      return item.file ? formatFileSize(item.file.size) : "";
     case "video": {
       const size = item.file ? formatFileSize(item.file.size) : "";
       const captions = item.captions ? `captions ${item.captions.name}` : "no captions";
@@ -912,9 +862,7 @@ export async function addStagedMaterial(
     }
     case "pdf": {
       if (!item.file) throw new Error("Choose a PDF file.");
-      const range = parsePageRange(item.pageStart, item.pageEnd);
-      if (!range.ok) throw new Error(range.error);
-      const result = await api.uploadPdf(courseId, item.file, range.start, range.end);
+      const result = await api.uploadPdf(courseId, item.file);
       return { kind: "added", title: result.source.title };
     }
     case "video": {

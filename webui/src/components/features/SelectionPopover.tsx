@@ -1,12 +1,12 @@
 /* Floating selection toolbar for turning selected note text into a highlight,
- * study action, flashcard, copy, or grounded Ask handoff (P4-03 + reader UX).
+ * sticky note, flashcard, or grounded Ask handoff (P4-03 + reader UX).
  *
- * Actions (in order): Highlight (color + optional personal note), Explain,
- * Simplify, Ask, Card, Copy. Explain/Simplify call `api.askCourse` with the
- * selected quote and render the answer (loading/error/citations) inline in an
- * expanded panel; Card opens an inline flashcard form that saves through
- * `api.createCustomFlashcard`; Copy uses the shared clipboard feedback hook;
- * Ask hands the quote to the host's AskDrawer callback and closes.
+ * Clicking any color swatch applies a highlight immediately (no separate
+ * Highlight button); the transparent slashed swatch erases overlapping
+ * highlights over the selected range. Note opens a sticky-note form saved
+ * separately via `api.createStickyNote`; Ask hands the quote to the host's
+ * AskDrawer callback and closes; Card opens an inline flashcard form that
+ * saves through `api.createCustomFlashcard`.
  *
  * Rendered in a portal and fixed near the selection, clamped to the viewport
  * (and re-measured when panels expand) so it stays usable on mobile. Touch and
@@ -15,21 +15,10 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  Check,
-  Copy,
-  Highlighter,
-  Layers,
-  MessageCircle,
-  Scissors,
-  Sparkles,
-  X,
-} from "lucide-react";
+import { Highlighter, Layers, MessageCircle, StickyNote, X } from "lucide-react";
 
 import { api } from "../../api";
-import type { AskCitation } from "../../types";
-import { useCopyFeedback } from "../clipboard";
-import { HIGHLIGHT_COLORS, highlightColorOption } from "../reader/highlightColors";
+import { HIGHLIGHT_COLORS } from "../reader/highlightColors";
 import type { HighlightColorName } from "../reader/highlightColors";
 import { Spinner } from "../ui";
 
@@ -47,47 +36,29 @@ export interface SelectionPopoverProps {
   quote: string;
   /** Viewport coordinates (clientX/clientY) where the selection ended. */
   position: { x: number; y: number };
+  /** Saved highlights whose rendered ranges intersect the selection. */
+  highlightIds?: readonly string[];
   /** Dismiss the popover without saving. */
   onClose: () => void;
-  /** Called after a successful highlight save so the host refreshes lists. */
+  /** Called after a successful highlight or sticky-note save so the host refreshes. */
   onSaved: () => void;
   /** Open the host's grounded Ask drawer with the selected quote. */
   onAsk?: (quote: string) => void;
-  /** Optional handler for opening a citation from an Explain/Simplify result. */
-  onOpenCitation?: (citation: AskCitation) => void;
   /** Optional transient feedback callback. */
   onToast?: (message: string, tone?: ToastTone) => void;
 }
 
 /** Inline panel currently expanded under the toolbar. */
-type ToolPanel = "explain" | "simplify" | "card" | null;
-
-/** State of the last Explain/Simplify request rendered in the inline panel. */
-interface AskToolState {
-  kind: "explain" | "simplify";
-  status: "loading" | "ready" | "error";
-  answer: string;
-  citations: AskCitation[];
-  grounded: boolean;
-  error: string | null;
-}
+type ToolPanel = "note" | "card" | null;
 
 /** Convert an unknown failure into display text. */
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Human label for a citation chip: title plus timestamp or page when present. */
-function citationLabel(citation: AskCitation): string {
-  if (citation.ts) return `${citation.title} · ${citation.ts}`;
-  if (citation.page !== null && citation.page !== undefined) {
-    return `${citation.title} · p. ${citation.page}`;
-  }
-  return citation.title;
-}
-
 /**
- * Floating selection toolbar with highlight, study tools, flashcard, copy, and ask.
+ * Floating selection toolbar with color-swatch highlights, sticky note, Ask,
+ * and flashcard.
  *
  * Args:
  *   courseId: Course that owns the highlight/flashcard/answer.
@@ -95,11 +66,11 @@ function citationLabel(citation: AskCitation): string {
  *   sectionIndex: Section index stored with the highlight.
  *   quote: Selected text; whitespace is trimmed before use.
  *   position: Viewport anchor point for the popover.
+ *   highlightIds: Saved highlights whose rendered ranges intersect the selection.
  *   onClose: Close handler.
- *   onSaved: Refresh callback after a successful highlight create.
+ *   onSaved: Refresh callback after a successful highlight or sticky-note create.
  *   onAsk: Opens the Ask drawer with the quote; Ask is disabled when omitted.
- *   onOpenCitation: Optional callback turning answer citations into buttons.
- *   onToast: Optional toast callback ("Highlight saved", "Flashcard saved").
+ *   onToast: Optional toast callback ("Highlight saved", "Sticky note added", "Flashcard saved").
  *
  * Returns:
  *   A portal-rendered popover dialog.
@@ -110,20 +81,20 @@ export function SelectionPopover({
   sectionIndex,
   quote,
   position,
+  highlightIds,
   onClose,
   onSaved,
   onAsk,
-  onOpenCitation,
   onToast,
 }: SelectionPopoverProps) {
   const idPrefix = useId();
-  const [color, setColor] = useState<HighlightColorName>("yellow");
-  const [note, setNote] = useState("");
   const [savingHighlight, setSavingHighlight] = useState(false);
   const [highlightError, setHighlightError] = useState<string | null>(null);
 
   const [toolPanel, setToolPanel] = useState<ToolPanel>(null);
-  const [askState, setAskState] = useState<AskToolState | null>(null);
+  const [stickyNoteText, setStickyNoteText] = useState("");
+  const [savingStickyNote, setSavingStickyNote] = useState(false);
+  const [stickyNoteError, setStickyNoteError] = useState<string | null>(null);
 
   const [cardFront, setCardFront] = useState(quote.trim());
   const [cardBack, setCardBack] = useState("");
@@ -131,23 +102,19 @@ export function SelectionPopover({
   const [cardError, setCardError] = useState<string | null>(null);
   const [cardSaved, setCardSaved] = useState(false);
 
-  const [copyState, copy] = useCopyFeedback();
-
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const [coords, setCoords] = useState<{ left: number; top: number } | null>(null);
   const [measureTick, setMeasureTick] = useState(0);
 
   const trimmedQuote = quote.trim();
-  const askLoading = askState?.status === "loading";
-  const busy = savingHighlight || cardSaving || Boolean(askLoading);
+  const busy = savingHighlight || savingStickyNote || cardSaving;
 
   // A new selection (or topic) always starts with fresh toolbar state.
   useEffect(() => {
-    setColor("yellow");
-    setNote("");
     setHighlightError(null);
     setToolPanel(null);
-    setAskState(null);
+    setStickyNoteText("");
+    setStickyNoteError(null);
     setCardFront(quote.trim());
     setCardBack("");
     setCardError(null);
@@ -191,7 +158,8 @@ export function SelectionPopover({
     highlightError,
     savingHighlight,
     toolPanel,
-    askState,
+    stickyNoteError,
+    savingStickyNote,
     cardError,
     cardSaved,
     cardSaving,
@@ -210,7 +178,7 @@ export function SelectionPopover({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose]);
 
-  async function saveHighlight() {
+  async function saveHighlight(chosenColor: HighlightColorName) {
     if (busy) return;
     if (!trimmedQuote) {
       setHighlightError("Select some text before saving a highlight.");
@@ -223,8 +191,7 @@ export function SelectionPopover({
         topic_id: topicId,
         quote: trimmedQuote,
         section_index: sectionIndex,
-        color,
-        note_text: note.trim(),
+        color: chosenColor,
       });
       onToast?.("Highlight saved", "success");
       onSaved();
@@ -236,47 +203,73 @@ export function SelectionPopover({
     }
   }
 
-  async function runAskTool(kind: "explain" | "simplify") {
-    if (busy || !trimmedQuote) return;
-    // Clicking the active tool again collapses its result panel.
-    if (toolPanel === kind && askState?.status === "ready") {
-      setToolPanel(null);
-      setAskState(null);
+  async function removeHighlight() {
+    if (busy) return;
+    if (!trimmedQuote) {
+      setHighlightError("Select some text before removing a highlight.");
       return;
     }
-    const question =
-      kind === "explain"
-        ? `Explain this passage simply: "${trimmedQuote}"`
-        : `Simplify this passage: "${trimmedQuote}"`;
-    setToolPanel(kind);
-    setCardSaved(false);
-    setAskState({
-      kind,
-      status: "loading",
-      answer: "",
-      citations: [],
-      grounded: true,
-      error: null,
-    });
+    setSavingHighlight(true);
+    setHighlightError(null);
     try {
-      const response = await api.askCourse(courseId, { question, topic_id: topicId });
-      setAskState({
-        kind,
-        status: "ready",
-        answer: response.answer ?? "",
-        citations: response.citations ?? [],
-        grounded: response.grounded !== false,
-        error: null,
+      const result = await api.removeHighlight(courseId, {
+        topic_id: topicId,
+        quote: trimmedQuote,
+        section_index: sectionIndex,
+        ...(highlightIds !== undefined ? { highlight_ids: [...highlightIds] } : {}),
       });
+      onToast?.(
+        result.removed > 0 ? "Highlight removed" : "No highlight to remove",
+        result.removed > 0 ? "success" : "info",
+      );
+      onSaved();
+      onClose();
     } catch (err: unknown) {
-      setAskState({
-        kind,
-        status: "error",
-        answer: "",
-        citations: [],
-        grounded: true,
-        error: errorMessage(err),
+      setHighlightError(errorMessage(err));
+    } finally {
+      setSavingHighlight(false);
+    }
+  }
+
+  function toggleNotePanel() {
+    if (busy) return;
+    if (toolPanel === "note") {
+      setToolPanel(null);
+      setStickyNoteError(null);
+      return;
+    }
+    setToolPanel("note");
+    setStickyNoteText("");
+    setStickyNoteError(null);
+  }
+
+  async function saveStickyNote() {
+    if (busy) return;
+    if (!trimmedQuote) {
+      setStickyNoteError("Select some text before adding a note.");
+      return;
+    }
+    const text = stickyNoteText.trim();
+    if (!text) {
+      setStickyNoteError("Add a note before saving.");
+      return;
+    }
+    setSavingStickyNote(true);
+    setStickyNoteError(null);
+    try {
+      await api.createStickyNote(courseId, {
+        topic_id: topicId,
+        quote: trimmedQuote,
+        section_index: sectionIndex,
+        note_text: text,
       });
+      onToast?.("Sticky note added", "success");
+      onSaved();
+      onClose();
+    } catch (err: unknown) {
+      setStickyNoteError(errorMessage(err));
+    } finally {
+      setSavingStickyNote(false);
     }
   }
 
@@ -289,7 +282,6 @@ export function SelectionPopover({
       return;
     }
     setToolPanel("card");
-    setAskState(null);
     setCardFront(trimmedQuote);
     setCardBack("");
     setCardError(null);
@@ -329,14 +321,12 @@ export function SelectionPopover({
     onClose();
   }
 
-  const activeHighlightColor = highlightColorOption(color);
-
   return createPortal(
     <div
       ref={popoverRef}
       role="dialog"
       aria-label="Selection actions"
-      className="border-line bg-surface shadow-pop fixed z-[80] max-h-[calc(100vh-1rem)] w-[min(23rem,calc(100vw-1rem))] overflow-y-auto rounded-xl border p-3"
+      className="border-line bg-surface shadow-pop fixed z-[80] max-h-[calc(100dvh-1rem)] w-[min(23rem,calc(100vw-1rem))] touch-manipulation overflow-y-auto overscroll-contain rounded-xl border p-3"
       style={{
         left: coords?.left ?? position.x,
         top: coords?.top ?? position.y,
@@ -359,10 +349,10 @@ export function SelectionPopover({
         </p>
         <button
           type="button"
-          className="btn-quiet h-9 w-9 shrink-0 touch-manipulation items-center justify-center !p-0"
+          className="btn-quiet h-10 w-10 shrink-0 touch-manipulation items-center justify-center !p-0 sm:h-9 sm:w-9"
           onClick={onClose}
           aria-label="Close selection toolbar"
-          title="Close (Esc)"
+          title="Close"
         >
           <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
         </button>
@@ -373,44 +363,47 @@ export function SelectionPopover({
         role="group"
         aria-label="Highlight color"
       >
-        {HIGHLIGHT_COLORS.map((entry) => {
-          const selected = color === entry.name;
-          return (
-            <button
-              key={entry.name}
-              type="button"
-              className={`touch-manipulation flex h-9 w-9 items-center justify-center rounded-full border transition ${
-                selected
-                  ? "border-accent ring-accentline ring-2"
-                  : "border-line hover:border-linestrong"
-              }`}
-              onClick={() => setColor(entry.name)}
-              disabled={busy}
-              aria-label={`Highlight color ${entry.label}`}
-              aria-pressed={selected}
-              title={entry.label}
-            >
-              <span className={`h-4 w-4 rounded-full ${entry.dot}`} aria-hidden="true" />
-            </button>
-          );
-        })}
-        <span className="text-muted ml-auto text-xs font-medium">
-          {activeHighlightColor.label}
+        {HIGHLIGHT_COLORS.map((entry) => (
+          <button
+            key={entry.name}
+            type="button"
+            className="bg-surface border-line hover:border-linestrong flex h-10 w-10 touch-manipulation items-center justify-center rounded-full border transition disabled:cursor-not-allowed disabled:opacity-45 sm:h-9 sm:w-9"
+            onClick={() => void saveHighlight(entry.name)}
+            disabled={busy || !trimmedQuote}
+            aria-label={`Highlight ${entry.label}`}
+            title={`Highlight ${entry.label}`}
+          >
+            <span className={`h-4 w-4 rounded-full ${entry.dot}`} aria-hidden="true" />
+          </button>
+        ))}
+        <button
+          type="button"
+          className="bg-surface border-line hover:border-linestrong flex h-10 w-10 touch-manipulation items-center justify-center rounded-full border transition disabled:cursor-not-allowed disabled:opacity-45 sm:h-9 sm:w-9"
+          onClick={() => void removeHighlight()}
+          disabled={busy || !trimmedQuote}
+          aria-label="Remove highlight"
+          title="Remove highlight"
+        >
+          <span
+            className="border-linestrong relative h-4 w-4 overflow-hidden rounded-full border bg-transparent"
+            aria-hidden="true"
+          >
+            <span className="bg-roseink absolute top-1/2 left-0 h-0.5 w-full -translate-y-1/2 rotate-45" />
+          </span>
+        </button>
+        <span className="text-muted ml-auto inline-flex items-center gap-1 text-xs font-medium">
+          {savingHighlight ? (
+            <>
+              <Spinner className="h-3 w-3" /> Saving…
+            </>
+          ) : (
+            <>
+              <Highlighter className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              Highlight
+            </>
+          )}
         </span>
       </div>
-
-      <label htmlFor={`${idPrefix}-note`} className="sr-only">
-        Personal note
-      </label>
-      <textarea
-        id={`${idPrefix}-note`}
-        className="input mt-2.5 min-h-16 text-sm"
-        rows={2}
-        placeholder="Add a personal note (optional)…"
-        value={note}
-        onChange={(event) => setNote(event.target.value)}
-        disabled={busy}
-      />
 
       {highlightError ? (
         <p
@@ -428,39 +421,14 @@ export function SelectionPopover({
       >
         <button
           type="button"
-          className="btn-primary min-h-9 touch-manipulation !px-3 !py-1.5 text-xs"
-          onClick={() => void saveHighlight()}
-          disabled={busy || !trimmedQuote}
-          title="Save highlight with the chosen color and optional note"
-        >
-          {savingHighlight ? (
-            <Spinner className="h-3.5 w-3.5" />
-          ) : (
-            <Highlighter className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-          )}
-          Highlight
-        </button>
-        <button
-          type="button"
           className="btn-ghost min-h-9 touch-manipulation !px-2.5 !py-1.5 text-xs"
-          onClick={() => void runAskTool("explain")}
+          onClick={toggleNotePanel}
           disabled={busy || !trimmedQuote}
-          aria-pressed={toolPanel === "explain" && askState?.status === "ready"}
-          title="Explain this passage simply"
+          aria-pressed={toolPanel === "note"}
+          title="Add a sticky note to this passage"
         >
-          <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-          Explain
-        </button>
-        <button
-          type="button"
-          className="btn-ghost min-h-9 touch-manipulation !px-2.5 !py-1.5 text-xs"
-          onClick={() => void runAskTool("simplify")}
-          disabled={busy || !trimmedQuote}
-          aria-pressed={toolPanel === "simplify" && askState?.status === "ready"}
-          title="Simplify this passage"
-        >
-          <Scissors className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-          Simplify
+          <StickyNote className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+          Note
         </button>
         <button
           type="button"
@@ -483,91 +451,63 @@ export function SelectionPopover({
           <Layers className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
           Card
         </button>
-        <button
-          type="button"
-          className="btn-ghost min-h-9 touch-manipulation !px-2.5 !py-1.5 text-xs"
-          onClick={() => copy(trimmedQuote)}
-          disabled={busy || !trimmedQuote}
-          title="Copy the selected quote to the clipboard"
-          aria-live="polite"
-        >
-          {copyState === "copied" ? (
-            <Check className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-          ) : (
-            <Copy className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-          )}
-          {copyState === "copied" ? "Copied ✓" : copyState === "failed" ? "Copy failed" : "Copy"}
-        </button>
       </div>
 
-      {toolPanel === "explain" || toolPanel === "simplify" ? (
-        <div className="border-line bg-surface2/60 mt-2.5 rounded-lg border p-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <p className="eyebrow">
-              {toolPanel === "explain" ? "Explanation" : "Simplified"}
-            </p>
-            {askState?.status === "ready" && askState.citations.length > 0 ? (
-              <span className="text-muted text-xs tabular-nums">
-                {askState.citations.length}{" "}
-                {askState.citations.length === 1 ? "citation" : "citations"}
-              </span>
-            ) : null}
-          </div>
-          {askState?.status === "loading" ? (
-            <p className="text-muted mt-1.5 flex items-center gap-2 text-xs" role="status">
-              <Spinner className="h-3.5 w-3.5" />
-              {toolPanel === "explain" ? "Explaining…" : "Simplifying…"}
-            </p>
-          ) : askState?.status === "error" ? (
+      {toolPanel === "note" ? (
+        <form
+          className="border-amberline bg-amberbg mt-2.5 space-y-2 rounded-lg border p-2.5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void saveStickyNote();
+          }}
+        >
+          <p className="eyebrow">New sticky note</p>
+          <label htmlFor={`${idPrefix}-sticky-note`} className="sr-only">
+            Sticky note
+          </label>
+          <textarea
+            id={`${idPrefix}-sticky-note`}
+            className="input min-h-20 text-sm"
+            rows={3}
+            placeholder="Write a note for this passage…"
+            value={stickyNoteText}
+            onChange={(event) => {
+              setStickyNoteText(event.target.value);
+              setStickyNoteError(null);
+            }}
+            disabled={busy}
+            autoFocus
+          />
+          {stickyNoteError ? (
             <p
               role="alert"
-              className="tint-rose mt-1.5 rounded-md border px-2.5 py-1.5 text-xs leading-relaxed break-words"
+              className="tint-rose rounded-md border px-2.5 py-1.5 text-xs leading-relaxed break-words"
             >
-              {askState.error}
+              {stickyNoteError}
             </p>
-          ) : askState?.status === "ready" ? (
-            <>
-              <p className="text-ink2 mt-1.5 text-xs leading-relaxed break-words whitespace-pre-wrap">
-                {askState.answer}
-              </p>
-              {!askState.grounded ? (
-                <p className="text-amberink mt-1.5 text-xs leading-relaxed">
-                  Not grounded in this course's sources — treat this as general knowledge.
-                </p>
-              ) : null}
-              {askState.citations.length > 0 ? (
-                <ul className="mt-2 flex flex-wrap gap-1" aria-label="Citations">
-                  {askState.citations.map((citation, index) => {
-                    const label = citationLabel(citation);
-                    const chipClass =
-                      "chip tint-neutral !py-0 text-xs max-w-full truncate";
-                    return (
-                      <li
-                        key={`${citation.source_id}-${citation.segment_id}-${index}`}
-                        className="min-w-0 max-w-full"
-                      >
-                        {onOpenCitation ? (
-                          <button
-                            type="button"
-                            className={`${chipClass} hover:border-accentline`}
-                            onClick={() => onOpenCitation(citation)}
-                            title={`Open citation: ${label}`}
-                          >
-                            {label}
-                          </button>
-                        ) : (
-                          <span className={chipClass} title={citation.excerpt || label}>
-                            {label}
-                          </span>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : null}
-            </>
           ) : null}
-        </div>
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <button
+              type="button"
+              className="btn-quiet min-h-9 touch-manipulation !px-2.5 !py-1.5 text-xs"
+              onClick={() => {
+                setToolPanel(null);
+                setStickyNoteError(null);
+              }}
+              disabled={busy}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="btn-primary min-h-9 touch-manipulation !px-3 !py-1.5 text-xs"
+              disabled={busy}
+            >
+              {savingStickyNote ? <Spinner className="h-3.5 w-3.5" /> : null}
+              Save note
+            </button>
+          </div>
+        </form>
       ) : null}
 
       {toolPanel === "card" ? (

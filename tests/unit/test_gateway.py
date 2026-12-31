@@ -1,6 +1,7 @@
 """Unit tests for the real gateway adapter using a mocked HTTP transport."""
 
 import json
+import logging
 
 import httpx
 import pytest
@@ -77,6 +78,85 @@ def test_complete_posts_openai_payload(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "x-opencode-session" not in captured["headers"]
     assert captured["body"]["model"] == "test-model"
     assert llm.usage_by_task["explain"]["total_tokens"] == 5
+
+
+def test_default_llm_timeout_is_five_minutes() -> None:
+    """Long model answers get a five-minute client bound, never an infinite wait."""
+    assert LLMSettings().timeout_s == 300.0
+
+
+def test_transport_timeout_reports_client_cause(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A timeout must surface the httpx class, request path, and attempt in logs."""
+    monkeypatch.setenv("OPENCODE_API_KEY", "test-key")
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        raise httpx.ReadTimeout("timed out waiting for response", request=request)
+
+    llm = make_llm(handler)
+    with caplog.at_level(logging.WARNING), pytest.raises(TransientError) as info:
+        llm.complete(
+            task="explain",
+            prompt_version="v",
+            messages=explain_messages("Q?", "A", None, "simple", "x"),
+            schema=ExplanationSchema,
+        )
+
+    message = str(info.value)
+    assert attempts == 3
+    assert "ReadTimeout" in message
+    assert "POST /openai/v1/chat/completions" in message
+    assert "attempt 3/3" in message
+    assert "ReadTimeout" in caplog.text
+    assert "retrying in" in caplog.text
+
+
+def test_complete_uses_client_timeout_and_explicit_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Omitted timeout must use the client's configured timeout, not disable it."""
+    monkeypatch.setenv("OPENCODE_API_KEY", "test-key")
+    seen: dict[str, dict[str, float | None]] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        timeout = request.extensions.get("timeout", {})
+        if request.url.path.endswith("/v1/models"):
+            seen["models"] = dict(timeout)
+            return httpx.Response(200, json={"data": [{"id": "test-model"}]})
+        seen["chat"] = dict(timeout)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": json.dumps({"text": "ok"})}}]},
+        )
+
+    client = httpx.Client(
+        transport=httpx.MockTransport(handler),
+        base_url="https://gateway.test",
+        timeout=httpx.Timeout(7.0),
+    )
+    llm = GatewayLLM(
+        LLMSettings(base_url="https://gateway.test", model="test-model"),
+        client=client,
+        sleep=lambda _seconds: None,
+    )
+
+    # Explicit per-request timeout is used for discovery.
+    assert llm.models(timeout_s=3.0) == ["test-model"]
+    # Completion passes no per-request timeout, so the 7 s client timeout applies.
+    result = llm.complete(
+        task="explain",
+        prompt_version="v",
+        messages=explain_messages("Q?", "A", None, "simple", "x"),
+        schema=ExplanationSchema,
+    )
+
+    assert result.text == "ok"
+    assert seen["models"] == {"connect": 3.0, "read": 3.0, "write": 3.0, "pool": 3.0}
+    assert seen["chat"] == {"connect": 7.0, "read": 7.0, "write": 7.0, "pool": 7.0}
 
 
 def test_opencode_host_sends_session_header(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -378,40 +458,34 @@ def test_reasoning_effort_stripped_and_retried_on_400(
 
 
 def test_question_schema_tolerates_missing_answer() -> None:
-    """Live batched responses omit `answer`; schema must not fail the batch.
+    """Live quiz responses may omit `answer`; schema must not fail the response.
 
-    Regression: every question in two live batched chunks lacked `answer`,
-    killing the whole chunk at validation. Missing now defaults to "" and
-    the question is dropped individually downstream.
+    Missing now defaults to "" and the question is dropped individually
+    downstream instead of killing the whole topic's quiz set.
     """
-    from course_generator.llm.schemas import BatchQuizSchema
+    from course_generator.llm.schemas import QuizSchema
 
-    parsed = BatchQuizSchema.model_validate(
+    parsed = QuizSchema.model_validate(
         {
-            "topics": [
+            "questions": [
                 {
-                    "topic_id": "T1",
-                    "questions": [
-                        {
-                            "type": "mcq",
-                            "prompt": "Why?",
-                            "options": ["A", "B"],
-                            "explanation": "Because.",
-                        },
-                        {
-                            "type": "mcq",
-                            "prompt": "What?",
-                            "options": ["X", "Y"],
-                            "correct_answer": "X",
-                            "explanation": "Because X.",
-                        },
-                    ],
-                }
+                    "type": "mcq",
+                    "prompt": "Why?",
+                    "options": ["A", "B"],
+                    "explanation": "Because.",
+                },
+                {
+                    "type": "mcq",
+                    "prompt": "What?",
+                    "options": ["X", "Y"],
+                    "correct_answer": "X",
+                    "explanation": "Because X.",
+                },
             ]
         }
     )
 
-    first, second = parsed.topics[0].questions
+    first, second = parsed.questions
     assert first.answer == ""
     assert second.answer == "X"
 
@@ -470,8 +544,8 @@ def test_content_subtopic_accepts_lesson_number_and_research_terms() -> None:
     assert parsed.topics[0].subtopics[0].source == 2
 
 
-def test_notes_schema_requires_sections_and_examples() -> None:
-    """Thin notes are invalid; loose string lists are coerced, not rejected."""
+def test_notes_schema_requires_sections_and_rejects_string_sections() -> None:
+    """Thin notes and bare string sections are invalid; only examples coerce."""
     from pydantic import ValidationError as PydanticValidationError
 
     from course_generator.llm.schemas import NotesSchema
@@ -479,53 +553,23 @@ def test_notes_schema_requires_sections_and_examples() -> None:
     with pytest.raises(PydanticValidationError):
         NotesSchema.model_validate({"topic": "T", "summary": "S"})
 
+    with pytest.raises(PydanticValidationError):
+        NotesSchema.model_validate(
+            {"topic": "T", "summary": "S", "sections": ["Plain string section"]}
+        )
+
     parsed = NotesSchema.model_validate(
         {
             "topic": "T",
             "summary": "S",
-            "sections": ["Plain string section"],
+            "sections": [{"heading": "Heading", "body": "Body"}],
             "examples": ["Plain string example"],
         }
     )
-    assert parsed.sections[0].heading == "Overview"
-    assert parsed.sections[0].body == "Plain string section"
+    assert parsed.sections[0].heading == "Heading"
+    assert parsed.sections[0].body == "Body"
     assert parsed.examples[0].title == "Example"
     assert parsed.examples[0].body == "Plain string example"
-
-
-def test_batch_note_accepts_topic_alias() -> None:
-    """Batched notes may label the key as topic/id instead of topic_id."""
-    from course_generator.llm.schemas import BatchNotesSchema
-
-    raw = (
-        '{"notes": [{"topic": "T1", "topic_name": "x", "summary": "s",'
-        ' "sections": [{"heading": "H", "body": "B"}],'
-        ' "examples": [{"title": "E", "body": "Code"}],'
-        ' "key_points": [], "gaps": {}, "timestamps": []}]}'
-    )
-    parsed = BatchNotesSchema.model_validate_json(raw)
-
-    assert parsed.notes[0].topic_id == "T1"
-
-
-def test_batch_note_accepts_topic_id_without_echoed_topic() -> None:
-    """Batch note items may omit unused ``topic`` and carry only ``topic_id``."""
-    from course_generator.llm.schemas import BatchNotesSchema
-
-    parsed = BatchNotesSchema.model_validate(
-        {
-            "notes": [
-                {
-                    "topic_id": "T1",
-                    "summary": "S",
-                    "sections": [{"heading": "H", "body": "B"}],
-                    "examples": [{"title": "E", "body": "Code"}],
-                }
-            ]
-        }
-    )
-    assert parsed.notes[0].topic_id == "T1"
-    assert parsed.notes[0].topic == ""
 
 
 def test_merge_batch_schema_accepts_live_model_aliases() -> None:
